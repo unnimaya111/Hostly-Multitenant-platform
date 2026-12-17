@@ -1,6 +1,6 @@
 # Hostly
 
-Multi-tenant AI receptionist and visitor management platform (Flask, PostgreSQL, scikit-learn).
+Multi-tenant receptionist and visitor management platform (Flask, PostgreSQL, SQLAlchemy, Alembic).
 
 ## 1. Create the PostgreSQL databases (once)
 In psql or pgAdmin, as a superuser:
@@ -27,9 +27,8 @@ pytest
 Tests use `TEST_DATABASE_URL` and refuse to run against `DATABASE_URL`.
 
 ## 4. Database migrations
-Run once, after deleting the empty `migrations/` folder, then after every model change:
+Never delete `migrations/` and never run `flask --app wsgi db init`. Applied migrations must stay unchanged; always add new chained migrations:
 ```
-flask --app wsgi db init
 flask --app wsgi db migrate -m "describe the change"
 flask --app wsgi db upgrade
 ```

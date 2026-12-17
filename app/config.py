@@ -33,6 +33,10 @@ class Config:
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = "Lax"
     RATELIMIT_STORAGE_URI = "memory://"
+    CONTACT_EMAIL = (os.environ.get("CONTACT_EMAIL") or "").strip() or None
+    CONTACT_PHONE = (os.environ.get("CONTACT_PHONE") or "").strip() or None
+    CONTACT_HOURS = (os.environ.get("CONTACT_HOURS") or "").strip() or None
+    CONTACT_ADDRESS = (os.environ.get("CONTACT_ADDRESS") or "").strip() or None
 
     @classmethod
     def validate(cls) -> None:

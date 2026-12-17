@@ -5,12 +5,14 @@
 <header class="site-header">
   <div class="site-header-inner">
     {{ brand(url_for('public.home')) }}
-    <nav class="site-nav" aria-label="Main">
+    <button class="btn btn-secondary menu" type="button" aria-expanded="false" aria-controls="site-nav">Menu</button>
+    <nav id="site-nav" class="site-nav" aria-label="Main">
       <a href="{{ url_for('public.home') }}"{% if ep == 'public.home' %} aria-current="page"{% endif %}>Home</a>
       <a href="{{ url_for('public.about') }}"{% if ep == 'public.about' %} aria-current="page"{% endif %}>About</a>
       <a href="{{ url_for('public.features') }}"{% if ep == 'public.features' %} aria-current="page"{% endif %}>Features</a>
       <a href="{{ url_for('public.how_it_works') }}"{% if ep == 'public.how_it_works' %} aria-current="page"{% endif %}>How It Works</a>
-      <a class="btn btn-primary" href="{{ url_for('public.access') }}">Access Portal</a>
+      <a href="{{ url_for('public.contact') }}"{% if ep == 'public.contact' %} aria-current="page"{% endif %}>Contact</a>
+      <a class="btn btn-primary" href="{{ url_for('public.access') }}"{% if ep == 'public.access' %} aria-current="page"{% endif %}>Access Portal</a>
     </nav>
   </div>
 </header>
@@ -25,6 +27,8 @@
       <a href="{{ url_for('public.about') }}">About</a>
       <a href="{{ url_for('public.features') }}">Features</a>
       <a href="{{ url_for('public.how_it_works') }}">How It Works</a>
+      <a href="{{ url_for('public.companies') }}">Find a company</a>
+      <a href="{{ url_for('public.contact') }}">Contact</a>
       <a href="{{ url_for('public.access') }}">Access Portal</a>
     </nav>
   </div>

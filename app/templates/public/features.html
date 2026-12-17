@@ -3,47 +3,131 @@
 {% block content %}
 <section class="page-head">
   <h1>Everything reception needs, in one place</h1>
-  <p class="lead">{{ config.PRODUCT_NAME }} is being built in stages. This page describes the platform as designed. The Access Portal shows what is open today.</p>
+  <p class="lead">{{ config.PRODUCT_NAME }} is being built in stages. Capabilities marked Available are live today; features marked Planned open in upcoming releases.</p>
 </section>
 
-<div class="list-group">
-  <h2>Reception and visitors</h2>
-  <div class="list">
-    <div class="list-row"><h3>Walk-in registration</h3><p>Register an unexpected visitor in a few fields and record why they came.</p></div>
-    <div class="list-row"><h3>Check-in and check-out</h3><p>Record arrival and departure, with the length of each visit kept for reporting.</p></div>
-    <div class="list-row"><h3>QR visitor passes</h3><p>Each pass holds a random code, never personal details. It expires and works once per check-in.</p></div>
-    <div class="list-row"><h3>Who is on site</h3><p>A list of visitors currently checked in, for authorised staff to use in an emergency.</p></div>
-    <div class="list-row"><h3>Returning visitors</h3><p>Visitors who sign in do not have to retype their details.</p></div>
+<section class="section">
+  <div class="section-head">
+    <h2>Companies and the platform</h2>
   </div>
-</div>
+  <div class="g g-3">
+    <article class="panel panel-sage">
+      <div class="feature-card-head"><span class="icon-badge icon-badge-forest"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/></svg></span><span class="pill">Available</span></div>
+      <h3 class="card-title">Separate workspaces</h3>
+      <p class="muted">Each company has its own staff, directory, records and settings protected by row-level security.</p>
+    </article>
+    <article class="panel panel-sage">
+      <div class="feature-card-head"><span class="icon-badge icon-badge-forest"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span><span class="pill">Available</span></div>
+      <h3 class="card-title">Departments and employees</h3>
+      <p class="muted">Organise departments and employee directory records. Employees are directory entries, never sign-in accounts.</p>
+    </article>
+    <article class="panel panel-sage">
+      <div class="feature-card-head"><span class="icon-badge icon-badge-forest"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M9 13h6M9 17h4"/></svg></span><span class="pill">Available</span></div>
+      <h3 class="card-title">Audit log</h3>
+      <p class="muted">Append-only audit trail recording sign-ins, directory changes and administrative events.</p>
+    </article>
+    <article class="panel">
+      <div class="feature-card-head"><span class="icon-badge icon-badge-cream"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3"/></svg></span><span class="pill">Planned</span></div>
+      <h3 class="card-title">Branding and kiosks</h3>
+      <p class="muted">Company display branding and activated guest arrival kiosks limited to arrival workflows.</p>
+    </article>
+    <article class="panel">
+      <div class="feature-card-head"><span class="icon-badge icon-badge-blue"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19h16"/><path d="M7 15V9M12 15V5M17 15v-3"/></svg></span><span class="pill">Planned</span></div>
+      <h3 class="card-title">Feedback and reports</h3>
+      <p class="muted">Visit ratings and reports built strictly from recorded data, noting small samples honestly.</p>
+    </article>
+    <article class="panel">
+      <div class="feature-card-head"><span class="icon-badge icon-badge-blue"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span><span class="pill">Planned</span></div>
+      <h3 class="card-title">Waiting-time estimates</h3>
+      <p class="muted">Approximate median wait per department, shown only once 20 or more recorded samples exist.</p>
+    </article>
+  </div>
+</section>
 
-<div class="list-group">
-  <h2>Appointments</h2>
-  <div class="list">
-    <div class="list-row"><h3>Requests to a department or person</h3><p>Visitors choose who they want to meet and a time that suits them.</p></div>
-    <div class="list-row"><h3>Working hours and availability</h3><p>Times outside working hours or already taken are not offered.</p></div>
-    <div class="list-row"><h3>Clear statuses</h3><p>Pending, Approved, Rejected, Reschedule Requested, Cancelled and Completed, with a history of every change.</p></div>
-    <div class="list-row"><h3>Updates and reminders</h3><p>Visitors are told when a request is decided, moved or coming up.</p></div>
+<section class="section">
+  <div class="section-head">
+    <h2>Reception and visitors</h2>
+    <span class="pill">Planned</span>
   </div>
-</div>
+  <div class="g g-3">
+    <article class="panel">
+      <div class="feature-card-head"><span class="icon-badge"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><path d="M20 8v6M23 11h-6"/></svg></span><span class="pill">Planned</span></div>
+      <h3 class="card-title">Walk-in registration</h3>
+      <p class="muted">Register an unexpected visitor in a few fields and record who they came to meet.</p>
+    </article>
+    <article class="panel">
+      <div class="feature-card-head"><span class="icon-badge icon-badge-blue"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span><span class="pill">Planned</span></div>
+      <h3 class="card-title">Check-in and check-out</h3>
+      <p class="muted">Record arrival and departure with server timestamps, keeping visit duration for reporting.</p>
+    </article>
+    <article class="panel">
+      <div class="feature-card-head"><span class="icon-badge icon-badge-cream"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><path d="M14 14h2v2h-2zM18 14h2v6h-6v-2"/></svg></span><span class="pill">Planned</span></div>
+      <h3 class="card-title">QR visitor passes</h3>
+      <p class="muted">Each pass holds an opaque signed token, never personal details. It expires and works once per check-in.</p>
+    </article>
+    <article class="panel">
+      <div class="feature-card-head"><span class="icon-badge icon-badge-sage"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg></span><span class="pill">Planned</span></div>
+      <h3 class="card-title">Visitors and history</h3>
+      <p class="muted">Searchable company visit records and current on-site visibility for authorised reception staff.</p>
+    </article>
+    <article class="panel">
+      <div class="feature-card-head"><span class="icon-badge"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="3"/><path d="M10 7h4M9 12h6M9 16h4"/></svg></span><span class="pill">Planned</span></div>
+      <h3 class="card-title">Returning visitors</h3>
+      <p class="muted">Visitors who sign in to their own portal do not have to retype their contact details.</p>
+    </article>
+  </div>
+</section>
 
-<div class="list-group">
-  <h2>The assistant</h2>
-  <div class="list">
-    <div class="list-row"><h3>English and Malayalam</h3><p>Visitors can write in either language, including Malayalam script.</p></div>
-    <div class="list-row"><h3>Approved answers only</h3><p>It answers from the company's own FAQs and details. It never invents hours, prices, names or confirmations.</p></div>
-    <div class="list-row"><h3>Routing and handover</h3><p>It points visitors to the right department, and passes unclear or urgent matters to a receptionist with a short summary.</p></div>
+<section class="section">
+  <div class="section-head">
+    <h2>Appointments</h2>
+    <span class="pill">Planned</span>
   </div>
-</div>
+  <div class="g g-2">
+    <article class="panel">
+      <div class="feature-card-head"><span class="icon-badge"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></svg></span><span class="pill">Planned</span></div>
+      <h3 class="card-title">Requests to a department or person</h3>
+      <p class="muted">Visitors choose a department and an optional host at an available time slot.</p>
+    </article>
+    <article class="panel">
+      <div class="feature-card-head"><span class="icon-badge icon-badge-cream"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span><span class="pill">Planned</span></div>
+      <h3 class="card-title">Working hours and availability</h3>
+      <p class="muted">Slots outside working hours, on holidays or at full capacity are never offered.</p>
+    </article>
+    <article class="panel">
+      <div class="feature-card-head"><span class="icon-badge icon-badge-blue"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></span><span class="pill">Planned</span></div>
+      <h3 class="card-title">Clear statuses</h3>
+      <p class="muted">Pending, Approved, Rejected, Reschedule Requested, Cancelled, Not Attended and Completed, with append-only history.</p>
+    </article>
+    <article class="panel">
+      <div class="feature-card-head"><span class="icon-badge icon-badge-sage"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg></span><span class="pill">Planned</span></div>
+      <h3 class="card-title">In-app updates</h3>
+      <p class="muted">Visitors and staff receive in-app notifications whenever requests are decided or updated.</p>
+    </article>
+  </div>
+</section>
 
-<div class="list-group">
-  <h2>Companies and the platform</h2>
-  <div class="list">
-    <div class="list-row"><h3>Separate workspaces</h3><p>Each company has its own staff, records and settings. Nothing is shared between companies.</p></div>
-    <div class="list-row"><h3>Branding</h3><p>Each company adds its logo, colours and chat greeting to its public pages.</p></div>
-    <div class="list-row"><h3>Feedback and analytics</h3><p>Ratings with sentiment, and reports built only from real records. Where there is too little data, Hostly says so.</p></div>
-    <div class="list-row"><h3>Waiting-time estimates</h3><p>Shown only when enough past visits exist, and always marked approximate.</p></div>
-    <div class="list-row"><h3>Plans, usage and audit</h3><p>Plan limits and usage per company, and a record of important actions.</p></div>
+<section class="section">
+  <div class="section-head">
+    <h2>The assistant</h2>
+    <span class="pill">Planned</span>
   </div>
-</div>
+  <div class="g g-3">
+    <article class="panel">
+      <div class="feature-card-head"><span class="icon-badge icon-badge-rose"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span><span class="pill">Planned</span></div>
+      <h3 class="card-title">English and Malayalam</h3>
+      <p class="muted">Visitors can write in English, Malayalam script or Manglish.</p>
+    </article>
+    <article class="panel">
+      <div class="feature-card-head"><span class="icon-badge icon-badge-sage"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M9.5 12l2 2 3.5-4"/></svg></span><span class="pill">Planned</span></div>
+      <h3 class="card-title">Approved answers only</h3>
+      <p class="muted">Answers strictly from that company's approved FAQs and stored phrasing variants—never invented.</p>
+    </article>
+    <article class="panel">
+      <div class="feature-card-head"><span class="icon-badge icon-badge-rose"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/></svg></span><span class="pill">Planned</span></div>
+      <h3 class="card-title">Routing and handover</h3>
+      <p class="muted">Uncertain or urgent enquiries are handed over to reception with purpose, needs and context.</p>
+    </article>
+  </div>
+</section>
 {% endblock %}

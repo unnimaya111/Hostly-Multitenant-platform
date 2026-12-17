@@ -12,7 +12,21 @@
     <button class="btn btn-danger">Reject request</button>
     <button class="btn btn-primary" disabled>Saving</button></div></section>
   <section><h2>Appointment status</h2><div class="row">
-    {% for s in ['Pending','Approved','Rejected','Reschedule Requested','Cancelled','Completed'] %}{{ status_chip(s) }}{% endfor %}</div></section>
+    {% for s in ['Pending','Approved','Rejected','Reschedule Requested','Cancelled','Not Attended','Completed'] %}{{ status_chip(s) }}{% endfor %}</div></section>
+  <section><h2>Pills</h2><div class="row">
+    <span class="pill">Available now</span>
+    <span class="pill">Planned</span></div></section>
+  <section><h2>Pastel surfaces and icon accents</h2><div class="g g-4">
+    <article class="panel panel-sage"><span class="icon-badge icon-badge-forest"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/></svg></span><h3 class="card-title">Soft sage</h3><p class="muted">Supporting pastel surface.</p></article>
+    <article class="panel panel-cream"><span class="icon-badge icon-badge-cream"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span><h3 class="card-title">Warm cream</h3><p class="muted">Subtle process & highlight card.</p></article>
+    <article class="panel panel-blue"><span class="icon-badge icon-badge-blue"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h6v6H9z"/></svg></span><h3 class="card-title">Pale blue</h3><p class="muted">Information & pass highlight.</p></article>
+    <article class="panel panel-rose"><span class="icon-badge icon-badge-rose"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span><h3 class="card-title">Muted rose</h3><p class="muted">Escalation & handover cue.</p></article>
+  </div></section>
+  <section><h2>Card grid</h2><div class="g g-3">
+    <article class="panel"><h3 class="card-title">Card one</h3><p class="muted">Cards use 12px radius and light border.</p></article>
+    <article class="panel"><h3 class="card-title">Card two</h3><p class="muted">Adapts to 3 columns, 2 on tablet, 1 on mobile.</p></article>
+    <article class="panel"><h3 class="card-title">Card three</h3><p class="muted">Used only for distinct objects.</p></article>
+  </div></section>
   <section><h2>Form fields</h2><div class="panel">
     {{ field('Full name', 'name') }}{{ field('Email', 'email', 'email', hint='We send your pass here.') }}
     {{ field('Phone', 'phone', error='Enter a phone number with at least 10 digits.') }}</div></section>

@@ -3,38 +3,46 @@
 {% block content %}
 <section class="page-head">
   <h1>How {{ config.PRODUCT_NAME }} works</h1>
-  <p class="lead">Three short stories: a company joining, a visitor coming in, and the assistant answering a question.</p>
+  <p class="lead">Follow the complete lifecycle across three connected workflows: a company onboarding, a visit from request to check-out, and an assistant handover.</p>
 </section>
 
 <section class="section">
-  <h2>A company joins</h2>
-  <ol class="journey journey-4">
-    <li><h3>Applies</h3><p>The company submits its details and waits as Pending.</p></li>
-    <li><h3>Is reviewed</h3><p>The platform team approves, rejects with a reason, or asks for more information.</p></li>
-    <li><h3>Gets a workspace</h3><p>An invitation lets the first Company Admin set a password.</p></li>
-    <li><h3>Sets up reception</h3><p>Departments, employee records, FAQs, hours and receptionists.</p></li>
-  </ol>
+  <div class="panel panel-sage">
+    <h2>1. A company joins</h2>
+    <p class="muted">From application submission to a configured front-desk workspace.</p>
+    <ol class="journey journey-4">
+      <li><h3>Registration</h3><p>The company submits its details and supporting documents, receiving a reference number.</p></li>
+      <li><h3>Approval</h3><p>The platform team reviews the application and approves, requests information, or rejects with a reason.</p></li>
+      <li><h3>Workspace created</h3><p>Approval activates the company workspace and issues a one-time invitation for the first Company Admin.</p></li>
+      <li><h3>Setup</h3><p>The admin configures working hours, holidays, departments, employees, FAQs and receptionist accounts.</p></li>
+    </ol>
+  </div>
 </section>
 
 <section class="section">
-  <h2>A visit</h2>
-  <p class="muted">Walk-ins start at the third stage.</p>
-  <ol class="journey">
-    <li><h3>Requested</h3><p>A visitor asks for a meeting online or through the assistant.</p></li>
-    <li><h3>Approved</h3><p>A receptionist or admin accepts, rejects or reschedules. Nothing is confirmed before this.</p></li>
-    <li><h3>Pass issued</h3><p>The visitor receives a pass with a secure one-time code.</p></li>
-    <li><h3>Checked in</h3><p>Reception scans the pass and records the arrival.</p></li>
-    <li><h3>Checked out</h3><p>The visit is closed and its length kept for reporting.</p></li>
-  </ol>
+  <div class="panel">
+    <h2>2. A visit from request to history</h2>
+    <p class="muted">Walk-ins register directly with reception or at an activated kiosk.</p>
+    <ol class="journey">
+      <li><h3>Request</h3><p>A visitor chooses a department and available time slot, entering their purpose.</p></li>
+      <li><h3>Approve or reschedule</h3><p>Staff approve, reject with a reason, or ask the visitor to reschedule to another slot.</p></li>
+      <li><h3>Arrival and pass check</h3><p>The visitor arrives and presents their QR pass code; reception validates it and confirms check-in.</p></li>
+      <li><h3>Meeting and check-out</h3><p>Staff record when the meeting starts and check the visitor out when they leave.</p></li>
+      <li><h3>History and feedback</h3><p>The completed visit stays on record, and the visitor can submit one rating and comment.</p></li>
+    </ol>
+  </div>
 </section>
 
 <section class="section">
-  <h2>How the assistant answers</h2>
-  <ol class="journey journey-4">
-    <li><h3>Understands</h3><p>It works out what the visitor wants and in which language.</p></li>
-    <li><h3>Checks</h3><p>It looks only at that company's approved FAQs and details.</p></li>
-    <li><h3>Answers or hands over</h3><p>If it is not sure, or the matter is urgent, it says so and passes to a receptionist.</p></li>
-    <li><h3>Records</h3><p>The conversation is stored with the company so reception can read a summary.</p></li>
-  </ol>
+  <div class="panel panel-cream">
+    <h2>3. Assistant handover</h2>
+    <p class="muted">Approved-FAQ answers when clear; human handover when uncertain or urgent.</p>
+    <ol class="journey journey-4">
+      <li><h3>Understands</h3><p>Visitors ask questions in English, Malayalam script or Manglish.</p></li>
+      <li><h3>Checks</h3><p>It searches only that company's approved FAQs and stored phrasing variants.</p></li>
+      <li><h3>Answers or hands over</h3><p>If it is unsure or the request is urgent, it creates a handover with purpose, needs and context.</p></li>
+      <li><h3>Reception follows up</h3><p>Reception staff see the handover in their workspace and mark it handled.</p></li>
+    </ol>
+  </div>
 </section>
 {% endblock %}

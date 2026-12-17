@@ -3,8 +3,9 @@ from pathlib import Path
 
 import pytest
 
-PUBLIC_PAGES = ["/", "/about", "/features", "/how-it-works", "/access"]
+PUBLIC_PAGES = ["/", "/about", "/features", "/how-it-works", "/contact", "/companies", "/access"]
 TOKENS = Path(__file__).resolve().parents[2] / "app" / "static" / "css" / "tokens.css"
+LAYOUTS = Path(__file__).resolve().parents[2] / "app" / "static" / "css" / "layouts.css"
 
 
 def test_homepage_states_the_company_value(client):
@@ -19,9 +20,23 @@ def test_homepage_no_longer_uses_the_chat_panel(client):
     assert "bubble" not in html
 
 
-def test_homepage_is_concise_and_leaves_detail_to_other_pages(client):
+def test_homepage_includes_required_sections_and_links(client):
     html = client.get("/").get_data(as_text=True)
-    assert html.count("<section") <= 4
+    assert html.count("<section") == 6
+    for heading in ("Find your company", "Everything for a visit", "How it works", "Who it helps", "Three ways in"):
+        assert heading in html
+    for capability in (
+        "Appointments",
+        "Reception",
+        "Check-in and check-out",
+        "QR passes",
+        "Bilingual assistant",
+        "Company workspaces",
+    ):
+        assert capability in html
+    for group in ("Companies", "Reception", "Visitors", "Platform managers"):
+        assert group in html
+    assert 'action="/companies"' in html
     assert 'href="/features"' in html and 'href="/how-it-works"' in html
 
 
@@ -30,8 +45,11 @@ def test_every_public_page_renders_with_shared_navigation(client, path):
     response = client.get(path)
     assert response.status_code == 200
     html = response.get_data(as_text=True)
-    for link in ("/about", "/features", "/how-it-works", "/access"):
+    for link in ("/about", "/features", "/how-it-works", "/contact", "/companies", "/access"):
         assert f'href="{link}"' in html
+    assert 'aria-controls="site-nav"' in html
+    assert "<script defer src=" in html
+    assert "<style" not in html.lower()
 
 
 def test_current_page_is_marked_in_navigation(client):
@@ -39,19 +57,23 @@ def test_current_page_is_marked_in_navigation(client):
     assert 'href="/features" aria-current="page"' in html
 
 
-def test_access_portal_has_three_cards_and_no_employee_login(client):
+def test_access_portal_has_three_tabs_and_no_employee_login(client):
     html = client.get("/access").get_data(as_text=True)
-    assert html.count('class="panel portal-card"') == 3
-    for label in ("Platform Manager", "Company Portal", "Visitor Portal"):
+    assert "Welcome to Hostly" in html
+    assert html.count('role="tab"') == 3
+    assert html.count('role="tabpanel"') == 3
+    assert html.count('class="panel portal-panel"') == 3
+    for label in ("Platform Manager", "Company Login", "Visitor Sign In"):
         assert label in html
     assert "Employee Portal" not in html and "Employee sign-in" not in html
     assert "They do not sign in" in html
 
 
-def test_access_portal_separates_existing_and_new_companies(client):
-    html = client.get("/access").get_data(as_text=True)
-    assert "Existing company" in html and "New company" in html
+def test_access_portal_separates_company_login_and_registration(client):
+    html = client.get("/access?tab=company").get_data(as_text=True)
+    assert "Company Login" in html and "Register your company" in html
     assert html.count("Register your company") == 1
+    assert 'data-active-tab="company"' in html
 
 
 def test_platform_manager_has_no_public_registration(client):
@@ -62,10 +84,28 @@ def test_platform_manager_has_no_public_registration(client):
 
 def test_access_portal_enables_only_the_entry_points_that_work(client):
     html = client.get("/access").get_data(as_text=True)
-    assert 'href="/platform/login"' in html
+    assert 'action="/platform/login"' in html
+    assert 'name="email"' in html and 'name="password"' in html
     assert 'action="/access/company"' in html
-    assert html.count("disabled") == 2  # company registration and visitor sign-in come later
+    assert html.count("disabled") == 2  # company registration (Stage 2) and visitor sign-in (Stage 4)
     assert "opens in the next release" in html.lower()
+
+
+def test_access_portal_tab_query_selects_only_one_visible_panel(client):
+    visitor = client.get("/access?tab=visitor").get_data(as_text=True)
+    assert 'data-active-tab="visitor"' in visitor
+    assert 'id="panel-platform"\n    class="panel portal-panel"\n    role="tabpanel"\n    aria-labelledby="tab-platform"\n    data-portal-panel="platform"\n    hidden' in visitor
+    assert 'id="panel-visitor"\n    class="panel portal-panel"\n    role="tabpanel"\n    aria-labelledby="tab-visitor"\n    data-portal-panel="visitor"\n    \n  >' in visitor
+
+
+def test_access_portal_platform_login_form_authenticates(client, seed):
+    from tests.conftest import PASSWORD
+
+    seed.manager("pm@hostly.test")
+    page = client.get("/access").get_data(as_text=True)
+    assert 'action="/platform/login"' in page
+    resp = client.post("/platform/login", data={"email": "pm@hostly.test", "password": PASSWORD})
+    assert resp.status_code == 302 and resp.headers["Location"].endswith("/platform/")
 
 
 def test_company_address_lookup(client, seed):
@@ -73,8 +113,10 @@ def test_company_address_lookup(client, seed):
     found = client.get("/access/company?slug=Acme")
     assert found.status_code == 302 and found.headers["Location"].endswith("/c/acme/login")
     missing = client.get("/access/company?slug=nothing-here")
+    html = missing.get_data(as_text=True)
     assert missing.status_code == 404
-    assert "couldn't find a company" in missing.get_data(as_text=True)
+    assert 'data-active-tab="company"' in html
+    assert "couldn't find a company" in html
 
 
 TAGLINE = "From first enquiry to check-out, every visit on record."
@@ -134,3 +176,94 @@ def test_hero_image_has_alt_text(client):
 def test_error_page_uses_a_page_title(client):
     html = client.get("/nope").get_data(as_text=True)
     assert "<h1>We couldn" in html
+
+
+def test_public_pages_omit_untrue_claims_and_label_planned_features(client):
+    for path in PUBLIC_PAGES:
+        html = client.get(path).get_data(as_text=True).lower()
+        assert "scikit-learn" not in html
+        assert "plan limits" not in html
+        assert "plans, usage" not in html
+    features_html = client.get("/features").get_data(as_text=True)
+    assert "Planned" in features_html and "Available" in features_html
+
+
+def test_how_it_works_covers_company_visit_and_assistant_handover(client):
+    html = client.get("/how-it-works").get_data(as_text=True).lower()
+    for term in ("registration", "approval", "setup", "request", "reschedule", "pass", "check-out", "handover"):
+        assert term in html
+
+
+def test_contact_page_shows_only_configured_details(client, app):
+    empty_html = client.get("/contact").get_data(as_text=True)
+    assert "not set up yet" in empty_html
+    app.config["CONTACT_EMAIL"] = "support@hostly.test"
+    app.config["CONTACT_PHONE"] = None
+    configured_html = client.get("/contact").get_data(as_text=True)
+    assert "support@hostly.test" in configured_html
+    assert "Phone" not in configured_html
+
+
+def test_company_search_validates_length_and_excludes_non_active(client, seed):
+    seed.company(slug="acme-active", status="active", name="Acme Active Corp")
+    seed.company(slug="acme-inactive", status="inactive", name="Acme Inactive Corp")
+    seed.company(slug="acme-suspended", status="suspended", name="Acme Suspended Corp")
+    seed.company(slug="acme-cancelled", status="cancelled", name="Acme Cancelled Corp")
+
+    too_short = client.get("/companies?q=a")
+    assert too_short.status_code == 200
+    assert "between 2 and 100" in too_short.get_data(as_text=True)
+
+    too_long = client.get(f"/companies?q={'x' * 101}")
+    assert too_long.status_code == 200
+    assert "between 2 and 100" in too_long.get_data(as_text=True)
+
+    wildcard = client.get("/companies?q=%%")
+    assert "No company found" in wildcard.get_data(as_text=True)
+
+    found = client.get("/companies?q=Acme")
+    html = found.get_data(as_text=True)
+    assert found.status_code == 200
+    assert "Acme Active Corp" in html
+    assert 'href="/c/acme-active"' in html
+    assert "Acme Inactive Corp" not in html
+    assert "Acme Suspended Corp" not in html
+    assert "Acme Cancelled Corp" not in html
+
+
+def test_company_search_caps_at_20_and_is_rate_limited(seed, strict_app):
+    for i in range(25):
+        seed.company(slug=f"searchco-{i:02d}", status="active", name=f"SearchCo {i:02d}")
+    client = strict_app.test_client()
+    page = client.get("/companies?q=SearchCo")
+    assert page.status_code == 200
+    assert page.get_data(as_text=True).count("Open company page") == 20
+    statuses = [client.get("/companies?q=SearchCo").status_code for _ in range(21)]
+    assert 429 in statuses
+
+
+def test_company_public_page_only_opens_for_active_companies(client, seed):
+    seed.company(slug="acme", status="active", name="Acme Holdings")
+    seed.company(slug="pending-co", status="inactive", name="Pending Co")
+    seed.company(slug="paused-co", status="suspended", name="Paused Co")
+
+    active = client.get("/c/acme")
+    html = active.get_data(as_text=True)
+    assert active.status_code == 200
+    assert "Acme Holdings" in html
+    assert 'href="/c/acme/login"' in html
+    assert "disabled" in html
+
+    assert client.get("/c/pending-co").status_code == 404
+    assert client.get("/c/paused-co").status_code == 404
+    assert client.get("/c/pending-co/login").status_code == 200
+
+
+def test_responsive_breakpoints_and_static_js(client):
+    css = LAYOUTS.read_text()
+    assert "@media (min-width: 821px) and (max-width: 1024px)" in css
+    assert "@media (max-width: 820px)" in css
+    js = client.get("/static/js/app.js")
+    assert js.status_code == 200
+    design_html = client.get("/_design").get_data(as_text=True)
+    assert "Not Attended" in design_html and "Card grid" in design_html and "Pills" in design_html

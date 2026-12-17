@@ -5,8 +5,11 @@
 {% block body %}
 <div class="shell">
   <aside class="sidebar">
-    {{ brand() }}
-    <nav aria-label="Main" class="stack">
+    <div class="row">
+      {{ brand() }}
+      <button class="btn btn-secondary menu" type="button" aria-expanded="false" aria-controls="workspace-nav">Menu</button>
+    </div>
+    <nav id="workspace-nav" aria-label="Main" class="stack">
       {% for item in nav_items|default([]) %}
         <a href="{{ item.href }}"{% if item.key == active %} aria-current="page"{% endif %}>{{ item.label }}</a>
       {% endfor %}

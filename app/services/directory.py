@@ -49,9 +49,12 @@ def clean_status(raw) -> str:
     return raw if raw in STATUSES else "all"
 
 
-def _like(text: str) -> str:
+def like_pattern(text: str) -> str:
     escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     return f"%{escaped}%"
+
+
+_like = like_pattern
 
 
 def _text(form, name, label, maximum, errors, required=False) -> str | None:

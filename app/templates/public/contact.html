@@ -1,0 +1,30 @@
+{% extends "layouts/public.html" %}
+{% from "components/macros.html" import empty_state %}
+{% block title %}Contact | {{ config.PRODUCT_NAME }}{% endblock %}
+{% block content %}
+<section class="page-head">
+  <h1>Contact</h1>
+  <p class="lead">Reach the {{ config.PRODUCT_NAME }} platform team using the configured contact details below.</p>
+</section>
+
+{% if contact_items %}
+<section class="section" aria-labelledby="contact-details-heading">
+  <h2 id="contact-details-heading">Platform contact details</h2>
+  <div class="g g-2">
+    {% for label, value in contact_items %}
+    <article class="panel panel-sage">
+      <span class="icon-badge icon-badge-forest"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4z"/><path d="M4 7l8 6 8-6"/></svg></span>
+      <h3 class="card-title">{{ label }}</h3>
+      <p>{% if label == 'Email' %}<a href="mailto:{{ value }}">{{ value }}</a>{% else %}{{ value }}{% endif %}</p>
+    </article>
+    {% endfor %}
+  </div>
+</section>
+{% else %}
+<section class="section">
+  <div class="panel panel-sage">
+    {{ empty_state('Contact details are not set up yet', 'Please check back later.') }}
+  </div>
+</section>
+{% endif %}
+{% endblock %}

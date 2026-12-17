@@ -3,7 +3,7 @@
 {% endmacro %}
 
 {% macro status_chip(status) %}
-{% set css = {'Pending':'pending','Approved':'approved','Rejected':'rejected','Reschedule Requested':'reschedule','Cancelled':'cancelled','Completed':'completed'} %}
+{% set css = {'Pending':'pending','Approved':'approved','Rejected':'rejected','Reschedule Requested':'reschedule','Cancelled':'cancelled','Not Attended':'na','Completed':'completed'} %}
 <span class="chip chip-{{ css.get(status, 'cancelled') }}">{{ status }}</span>
 {% endmacro %}
 

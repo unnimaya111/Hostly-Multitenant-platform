@@ -1,48 +1,132 @@
 {% extends "layouts/public.html" %}
+{% from "components/macros.html" import field %}
 {% block title %}Access Portal | {{ config.PRODUCT_NAME }}{% endblock %}
 {% block content %}
-<section class="page-head">
-  <h1>Access Portal</h1>
-  <p class="lead">{{ config.PRODUCT_NAME }} has three separate ways in. A visitor never reaches a staff workspace, and company staff never share a sign-in with the platform team.</p>
-</section>
+{% set current_tab = active_tab|default('platform') %}
+<div class="portal-center" data-portal-root data-active-tab="{{ current_tab }}">
+  <section class="portal-head">
+    <h1>Welcome to {{ config.PRODUCT_NAME }}</h1>
+    <p class="lead">Choose your portal below. Platform managers, company staff and visitors each use their own separate way in.</p>
+  </section>
 
-<div class="portal-grid">
-  <article class="panel portal-card" aria-labelledby="portal-platform">
-    <span class="icon-badge"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M9.5 12l2 2 3.5-4"/></svg></span>
-    <h2 class="card-title" id="portal-platform">Platform Manager</h2>
-    <p>For the {{ config.PRODUCT_NAME }} platform team: company applications, plans, usage and audit logs.</p>
-    <a class="btn btn-secondary" href="{{ url_for('platform.login') }}">Platform sign in</a>
+  <div class="portal-tabs" role="tablist" aria-label="Portal access options">
+    <button
+      id="tab-platform"
+      class="portal-tab{% if current_tab == 'platform' %} is-active{% endif %}"
+      type="button"
+      role="tab"
+      data-portal-tab="platform"
+      aria-controls="panel-platform"
+      aria-selected="{{ 'true' if current_tab == 'platform' else 'false' }}"
+      tabindex="{{ '0' if current_tab == 'platform' else '-1' }}"
+    >
+      <span class="icon-badge icon-badge-forest"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M9.5 12l2 2 3.5-4"/></svg></span>
+      <span>Platform Manager</span>
+    </button>
+
+    <button
+      id="tab-company"
+      class="portal-tab{% if current_tab == 'company' %} is-active{% endif %}"
+      type="button"
+      role="tab"
+      data-portal-tab="company"
+      aria-controls="panel-company"
+      aria-selected="{{ 'true' if current_tab == 'company' else 'false' }}"
+      tabindex="{{ '0' if current_tab == 'company' else '-1' }}"
+    >
+      <span class="icon-badge"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21V7l8-4 8 4v14"/><path d="M9 21v-5h6v5"/><path d="M9 10h.01M12 10h.01M15 10h.01"/></svg></span>
+      <span>Company Login</span>
+    </button>
+
+    <button
+      id="tab-visitor"
+      class="portal-tab{% if current_tab == 'visitor' %} is-active{% endif %}"
+      type="button"
+      role="tab"
+      data-portal-tab="visitor"
+      aria-controls="panel-visitor"
+      aria-selected="{{ 'true' if current_tab == 'visitor' else 'false' }}"
+      tabindex="{{ '0' if current_tab == 'visitor' else '-1' }}"
+    >
+      <span class="icon-badge icon-badge-sage"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="3"/><path d="M10 7h4M9 12h6M9 16h4"/></svg></span>
+      <span>Visitor Sign In</span>
+    </button>
+  </div>
+
+  <section
+    id="panel-platform"
+    class="panel portal-panel"
+    role="tabpanel"
+    aria-labelledby="tab-platform"
+    data-portal-panel="platform"
+    {% if current_tab != 'platform' %}hidden{% endif %}
+  >
+    <div class="portal-panel-head">
+      <span class="icon-badge icon-badge-forest"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M9.5 12l2 2 3.5-4"/></svg></span>
+      <h2>Platform Manager</h2>
+    </div>
+    <p class="portal-panel-desc">For the {{ config.PRODUCT_NAME }} platform team: company applications, company status oversight and platform audit logs.</p>
+    <form class="form" method="post" action="{{ url_for('platform.login') }}" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      {{ field('Email', 'email', type='email', autocomplete='username', required=True) }}
+      {{ field('Password', 'password', type='password', autocomplete='current-password', required=True) }}
+      <button class="btn btn-primary btn-lg" type="submit">Sign in</button>
+    </form>
     <p class="portal-note">There is no public registration for this role.</p>
-  </article>
+  </section>
 
-  <article class="panel portal-card" aria-labelledby="portal-company">
-    <span class="icon-badge"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21V7l8-4 8 4v14"/><path d="M9 21v-5h6v5"/><path d="M9 10h.01M12 10h.01M15 10h.01"/></svg></span>
-    <h2 class="card-title" id="portal-company">Company Portal</h2>
-    <div class="portal-section">
-      <h3>Existing company</h3>
-      <p>Company Admins and Receptionists sign in here with their own accounts. Your role decides what you see.</p>
-      <form class="portal-form" method="get" action="{{ url_for('public.find_company') }}">
+  <section
+    id="panel-company"
+    class="panel portal-panel"
+    role="tabpanel"
+    aria-labelledby="tab-company"
+    data-portal-panel="company"
+    {% if current_tab != 'company' %}hidden{% endif %}
+  >
+    <div class="portal-panel-head">
+      <span class="icon-badge"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21V7l8-4 8 4v14"/><path d="M9 21v-5h6v5"/><path d="M9 10h.01M12 10h.01M15 10h.01"/></svg></span>
+      <h2>Company Portal</h2>
+    </div>
+    <div class="portal-subactions" aria-label="Company Portal options">
+      <a class="btn btn-secondary is-selected" href="#company-address">Company Login</a>
+      <button class="btn btn-secondary" type="button" disabled>Register your company</button>
+    </div>
+    <p class="portal-panel-desc">Company Admins and Receptionists enter their company address below to sign in. Your role decides what you see.</p>
+    <form class="form" method="get" action="{{ url_for('public.find_company') }}">
+      <div class="field">
         <label for="company-address">Company address</label>
         <input class="input" id="company-address" name="slug" value="{{ slug|default('') }}" placeholder="your-company" autocomplete="off" required{% if company_error %} aria-invalid="true" aria-describedby="company-error"{% endif %}>
-        {% if company_error %}<span class="hint" id="company-error">We couldn't find a company with that address.</span>{% endif %}
-        <button class="btn btn-primary" type="submit">Company sign in</button>
-      </form>
+        {% if company_error %}<span class="error" id="company-error">We couldn't find a company with that address.</span>{% endif %}
+      </div>
+      <button class="btn btn-primary btn-lg" type="submit">Company sign in</button>
+    </form>
+    <div class="row portal-note">
+      <a class="btn btn-quiet" href="{{ url_for('public.companies') }}">Search companies by name</a>
+      <span class="muted">Registration opens in the next release (Stage 2).</span>
     </div>
-    <div class="portal-section">
-      <h3>New company</h3>
-      <p>Register, upload your company documents, and wait for the platform team to review your application.</p>
-      <button class="btn btn-secondary" disabled>Register your company</button>
-    </div>
-    <p class="portal-note">Registration opens in the next release.</p>
-  </article>
+  </section>
 
-  <article class="panel portal-card" aria-labelledby="portal-visitor">
-    <span class="icon-badge"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="3"/><path d="M10 7h4"/><path d="M9 12h6M9 16h4"/></svg></span>
-    <h2 class="card-title" id="portal-visitor">Visitor Portal</h2>
-    <p>Visiting a company? Register, request an appointment, check its status, get your pass and leave feedback.</p>
-    <button class="btn btn-secondary" disabled>Visitor sign in</button>
-    <p class="portal-note">Opens in the next release. Each company has its own visitor page.</p>
-  </article>
+  <section
+    id="panel-visitor"
+    class="panel portal-panel"
+    role="tabpanel"
+    aria-labelledby="tab-visitor"
+    data-portal-panel="visitor"
+    {% if current_tab != 'visitor' %}hidden{% endif %}
+  >
+    <div class="portal-panel-head">
+      <span class="icon-badge icon-badge-sage"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="3"/><path d="M10 7h4M9 12h6M9 16h4"/></svg></span>
+      <h2>Visitor Sign In</h2>
+    </div>
+    <p class="portal-panel-desc">Visiting a company? Register, request an appointment, check its status, get your pass and leave feedback.</p>
+    <div class="alert alert-info">Visitor accounts and online booking open in a later release (Stage 4). No visitor sign-in is active yet.</div>
+    <div class="stack form">
+      <button class="btn btn-secondary btn-lg" type="button" disabled>Visitor sign in</button>
+      <a class="btn btn-primary btn-lg" href="{{ url_for('public.companies') }}">Find a company</a>
+    </div>
+    <p class="portal-note">Opens in the next release. Each active company also has its own public page.</p>
+  </section>
+
+  <p class="muted">Employees are records kept by their company, not accounts. They do not sign in.</p>
 </div>
-<p class="muted">Employees are records kept by their company, not accounts. They do not sign in.</p>
 {% endblock %}

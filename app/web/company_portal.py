@@ -1,5 +1,5 @@
 """Company Portal: one sign-in for Company Admins and Receptionists, then role-based pages."""
-from flask import Blueprint, g, redirect, render_template, request, url_for
+from flask import Blueprint, abort, g, redirect, render_template, request, url_for
 from sqlalchemy import func, select
 
 from app.extensions import db, limiter
@@ -37,6 +37,13 @@ def load_company(endpoint, values):
 def add_slug(endpoint, values):
     if "slug" not in values and getattr(g, "company", None) is not None:
         values["slug"] = g.company.slug
+
+
+@bp.get("/")
+def public_page_redirect():
+    if g.company.status != CompanyStatus.ACTIVE.value:
+        abort(404)
+    return redirect(url_for("public.company_page", slug=g.company.slug))
 
 
 @bp.route("/login", methods=["GET", "POST"])

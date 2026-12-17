@@ -1,0 +1,37 @@
+{% extends "layouts/public.html" %}
+{% from "components/macros.html" import field, empty_state %}
+{% block title %}Find your company | {{ config.PRODUCT_NAME }}{% endblock %}
+{% block content %}
+<section class="page-head">
+  <h1>Find your company</h1>
+  <p class="lead">Search active companies on {{ config.PRODUCT_NAME }} by name to open their company page.</p>
+</section>
+
+<div class="stack">
+  <form class="panel panel-sage form-panel" method="get" action="{{ url_for('public.companies') }}" role="search" novalidate>
+    {{ field('Company name', 'q', type='search', value=q, error=error or '', hint='Enter between 2 and 100 characters. Only active companies appear.', required=True) }}
+    <div class="row-actions">
+      <button class="btn btn-primary" type="submit">Find company</button>
+      {% if q %}<a class="btn btn-quiet" href="{{ url_for('public.companies') }}">Clear</a>{% endif %}
+    </div>
+  </form>
+
+  {% if results %}
+  <p class="muted" aria-live="polite">Showing {{ results|length }} active compan{{ 'y' if results|length == 1 else 'ies' }} (maximum 20).</p>
+  <div class="g g-3">
+    {% for company in results %}
+    <article class="panel">
+      <span class="icon-badge icon-badge-sage"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21V7l8-4 8 4v14"/><path d="M9 21v-5h6v5"/></svg></span>
+      <h2 class="card-title">{{ company.display_name }}</h2>
+      {% if company.legal_name != company.display_name %}<p class="muted">{{ company.legal_name }}</p>{% endif %}
+      <div><a class="btn btn-secondary" href="{{ url_for('public.company_page', slug=company.slug) }}">Open company page</a></div>
+    </article>
+    {% endfor %}
+  </div>
+  {% elif searched %}
+  <div class="panel">
+    {{ empty_state('No company found', 'Check the spelling or ask the company for its link.') }}
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

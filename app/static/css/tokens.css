@@ -1,0 +1,89 @@
+/* Design tokens. Every colour, size and space in the app comes from here. */
+:root {
+  --ink: #14231c;
+  --ink-soft: #3f5348;
+  --mist: #f3f7f4;
+  --surface: #ffffff;
+  --line: #d6e2d9;
+  --teal: #0b5f58;
+  --teal-strong: #08443f;
+  --teal-tint: #e3f1e7;
+  --on-teal: #ffffff;
+  --forest: #123d2e;
+  --sage: #7f9b8b;
+  --brass: #c98a2b;
+  --brass-tint: #f8ecd6;
+  --success: #2e7d4f;
+  --success-tint: #e1f1e7;
+  --warning: #a9650f;
+  --warning-tint: #fbedd5;
+  --danger: #b3402e;
+  --danger-tint: #f8e1dd;
+  --info: #3f6b58;
+  --info-tint: #e4eee8;
+  --muted: #5a6e62;
+
+  --font-display: "Bricolage Grotesque", "Manrope", "Noto Sans Malayalam", system-ui, sans-serif;
+  --font-ui: "Manrope", "Noto Sans Malayalam", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-md: 1rem;
+  --text-lg: 1.25rem;
+  --text-xl: 1.75rem;
+  --text-2xl: 2.5rem;
+
+  /* Type scale: brand > page title > section > card > body. Change sizes here only. */
+  --fs-hero: clamp(2.25rem, 4.4vw, 3.25rem);       /* homepage headline */
+  --fs-tagline: clamp(1.05rem, 1.8vw, 1.3rem);    /* always smaller than every heading and the header brand */
+  --fs-brand: 1.75rem;
+  --fs-brand-header: 2.25rem;                     /* the brand in the top header */
+  --fs-h1: clamp(2.4rem, 4.6vw, 3.5rem);
+  --fs-page: 1.75rem;
+  --fs-h2: clamp(1.4rem, 2vw, 1.625rem);
+  --fs-h3: 1.1875rem;
+  --fs-card: 1rem;
+  --fs-lead: 1.125rem;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --space-8: 72px;
+
+  --radius-control: 8px;
+  --radius-panel: 12px;
+  --shadow-1: 0 1px 2px rgba(19, 32, 31, 0.06), 0 10px 28px rgba(19, 32, 31, 0.07);
+  --focus: 0 0 0 3px rgba(11, 95, 88, 0.35);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --ink: #e6efe9;
+    --ink-soft: #b3c6ba;
+    --mist: #0e1713;
+    --surface: #15211b;
+    --line: #263a2f;
+    --teal: #3fb3a8;
+    --teal-strong: #6cd0c6;
+    --teal-tint: #14301f;
+    --on-teal: #0f1716;
+    --forest: #a9d4bd;
+    --sage: #7f9b8b;
+    --brass: #e0a64a;
+    --brass-tint: #33290f;
+    --success: #5cc48a;
+    --success-tint: #12301f;
+    --warning: #e0a64a;
+    --warning-tint: #33290f;
+    --danger: #ef8b7a;
+    --danger-tint: #3a1c17;
+    --info: #8fc2a8;
+    --info-tint: #17291f;
+    --muted: #8fa597;
+    --shadow-1: none;
+    --focus: 0 0 0 3px rgba(63, 179, 168, 0.45);
+  }
+}

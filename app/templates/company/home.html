@@ -1,0 +1,7 @@
+{% extends "layouts/workspace.html" %}
+{% block title %}{{ page_title }} | {{ company_name }}{% endblock %}
+{% block content %}
+<h1>{{ page_title }}</h1>
+<p class="lead">Welcome, {{ user_name }}. You are signed in to {{ company_name }} as {{ user_role }}.</p>
+<p class="muted">This workspace is being built in stages.</p>
+{% endblock %}

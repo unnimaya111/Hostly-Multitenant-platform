@@ -1,0 +1,73 @@
+{% extends "layouts/workspace.html" %}
+{% from "components/macros.html" import field, select_field, active_chip, flash_messages, empty_state %}
+{% block title %}Departments | {{ company_name }}{% endblock %}
+{% block content %}
+<div class="stack">
+  <div>
+    <h1>Departments</h1>
+    <p class="muted">Group the people in your company. Departments are made inactive, never deleted, so history is kept.</p>
+  </div>
+  {{ flash_messages() }}
+
+  <section class="panel form-panel" aria-labelledby="dept-form-title">
+    <h2 id="dept-form-title">{{ 'Edit department' if editing else 'Add a department' }}</h2>
+    <form method="post" action="{{ url_for('directory.department_update', department_id=editing.id) if editing else url_for('directory.department_create') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      {{ field('Department name', 'name', value=form.name, error=errors.get('name', ''), required=True) }}
+      {{ field('Description (optional)', 'description', value=form.description, error=errors.get('description', '')) }}
+      <div class="row-actions">
+        <button class="btn btn-primary" type="submit">{{ 'Save changes' if editing else 'Add department' }}</button>
+        {% if editing %}<a class="btn btn-secondary" href="{{ url_for('directory.departments') }}">Cancel</a>{% endif %}
+      </div>
+    </form>
+  </section>
+
+  <form class="filter-bar" method="get" action="{{ url_for('directory.departments') }}" role="search">
+    <div class="field field-grow">
+      <label for="q">Search departments</label>
+      <input class="input" id="q" name="q" type="search" value="{{ q }}" maxlength="100">
+    </div>
+    {{ select_field('Status', 'status', [('all', 'All'), ('active', 'Active'), ('inactive', 'Inactive')], status) }}
+    <button class="btn btn-secondary" type="submit">Search</button>
+    {% if q or status != 'all' %}<a class="btn btn-quiet" href="{{ url_for('directory.departments') }}">Clear</a>{% endif %}
+  </form>
+
+  {% if rows %}
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th>Department</th><th>Status</th><th class="num">Active employees</th><th class="num">Total employees</th><th>Actions</th></tr></thead>
+    <tbody>
+    {% for row in rows %}
+      {% set d = row.Department %}
+      <tr>
+        <td><strong>{{ d.name }}</strong>{% if d.description %}<br><span class="muted">{{ d.description }}</span>{% endif %}</td>
+        <td>{{ active_chip(d.is_active) }}</td>
+        <td class="num">{{ row.active_count }}</td>
+        <td class="num">{{ row.total_count }}</td>
+        <td>
+          <div class="row-actions">
+            <a class="btn btn-secondary btn-sm" href="{{ url_for('directory.employees', department=d.id) }}">Employees</a>
+            <a class="btn btn-secondary btn-sm" href="{{ url_for('directory.departments', edit=d.id) }}">Edit</a>
+            {% if d.is_active %}
+            <form method="post" action="{{ url_for('directory.department_deactivate', department_id=d.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button class="btn btn-secondary btn-sm" type="submit"{% if row.active_count %} disabled title="Move or deactivate its active employees first"{% endif %}>Deactivate</button>
+            </form>
+            {% else %}
+            <form method="post" action="{{ url_for('directory.department_activate', department_id=d.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button class="btn btn-secondary btn-sm" type="submit">Activate</button>
+            </form>
+            {% endif %}
+          </div>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% elif q or status != 'all' %}
+  <div class="panel">{{ empty_state('No departments match', 'Try a different search or clear the filters.') }}</div>
+  {% else %}
+  <div class="panel">{{ empty_state('No departments yet', 'Add your first department above. Every employee belongs to one.') }}</div>
+  {% endif %}
+</div>
+{% endblock %}

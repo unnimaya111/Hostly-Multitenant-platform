@@ -1,0 +1,171 @@
+"""Companies and their registration applications.
+
+Two separate statuses are kept on purpose:
+- Company.status is the operational state of the tenant (inactive until approved).
+- CompanyApplication.status is where the registration review stands.
+"""
+import enum
+import uuid
+from datetime import datetime
+
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    ForeignKeyConstraint,
+    String,
+    Text,
+    UniqueConstraint,
+    Uuid,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.extensions import db
+from app.models.base import TenantMixin, TimestampMixin, UUIDMixin, check_in
+
+
+class CompanyStatus(str, enum.Enum):
+    INACTIVE = "inactive"  # exists (so its status page works) but is not approved yet
+    ACTIVE = "active"
+    SUSPENDED = "suspended"
+    CANCELLED = "cancelled"
+
+
+class ApplicationStatus(str, enum.Enum):
+    PENDING = "pending"
+    UNDER_REVIEW = "under_review"
+    INFORMATION_REQUESTED = "information_requested"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    CANCELLED = "cancelled"
+
+
+class ReviewAction(str, enum.Enum):
+    SUBMITTED = "submitted"
+    REVIEW_STARTED = "review_started"
+    INFORMATION_REQUESTED = "information_requested"
+    INFORMATION_PROVIDED = "information_provided"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    CANCELLED = "cancelled"
+
+
+class Company(UUIDMixin, TimestampMixin, db.Model):
+    """The tenant. Holds identity only; it has no RLS so a company's public status page can be found by slug."""
+
+    __tablename__ = "companies"
+
+    slug: Mapped[str] = mapped_column(String(63), nullable=False, unique=True)
+    legal_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    display_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default=CompanyStatus.INACTIVE.value
+    )
+    activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    application: Mapped["CompanyApplication | None"] = relationship(
+        back_populates="company", uselist=False
+    )
+
+    __table_args__ = (
+        CheckConstraint(check_in("status", CompanyStatus), name="ck_companies_status"),
+        CheckConstraint(
+            "slug ~ '^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$'", name="ck_companies_slug_format"
+        ),
+    )
+
+
+class CompanyApplication(UUIDMixin, TimestampMixin, TenantMixin, db.Model):
+    __tablename__ = "company_applications"
+
+    reference: Mapped[str] = mapped_column(String(24), nullable=False, unique=True)
+    status: Mapped[str] = mapped_column(
+        String(30), nullable=False, default=ApplicationStatus.PENDING.value
+    )
+    # Company details as submitted
+    company_type: Mapped[str] = mapped_column(String(60), nullable=False)
+    industry: Mapped[str] = mapped_column(String(80), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text)
+    website: Mapped[str | None] = mapped_column(String(255))
+    business_email: Mapped[str] = mapped_column(String(254), nullable=False)
+    business_phone: Mapped[str | None] = mapped_column(String(30))
+    country: Mapped[str] = mapped_column(String(80), nullable=False)
+    state_region: Mapped[str | None] = mapped_column(String(80))
+    city: Mapped[str] = mapped_column(String(80), nullable=False)
+    address: Mapped[str] = mapped_column(Text, nullable=False)
+    # Authorised representative (becomes the first Company Admin)
+    rep_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    rep_designation: Mapped[str] = mapped_column(String(80), nullable=False)
+    rep_email: Mapped[str] = mapped_column(String(254), nullable=False)
+    rep_phone: Mapped[str | None] = mapped_column(String(30))
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    company: Mapped[Company] = relationship(back_populates="application")
+    documents: Mapped[list["ApplicationDocument"]] = relationship(back_populates="application")
+    reviews: Mapped[list["ApplicationReview"]] = relationship(
+        back_populates="application", order_by="ApplicationReview.created_at"
+    )
+
+    __table_args__ = (
+        UniqueConstraint("company_id", name="uq_company_applications_company"),
+        UniqueConstraint("company_id", "id", name="uq_company_applications_company_id_id"),
+        CheckConstraint(check_in("status", ApplicationStatus), name="ck_company_applications_status"),
+    )
+
+
+class ApplicationDocument(UUIDMixin, TimestampMixin, TenantMixin, db.Model):
+    """Metadata only. The file itself is stored outside the web root under stored_name."""
+
+    __tablename__ = "application_documents"
+
+    application_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False, index=True)
+    doc_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    original_filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    stored_name: Mapped[str] = mapped_column(String(80), nullable=False, unique=True)
+    content_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+
+    application: Mapped[CompanyApplication] = relationship(back_populates="documents")
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["company_id", "application_id"],
+            ["company_applications.company_id", "company_applications.id"],
+            name="fk_application_documents_application",
+        ),
+        CheckConstraint("size_bytes > 0", name="ck_application_documents_size"),
+    )
+
+
+class ApplicationReview(UUIDMixin, TenantMixin, db.Model):
+    """Append-only history of everything that happened to an application."""
+
+    __tablename__ = "application_reviews"
+
+    application_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False, index=True)
+    action: Mapped[str] = mapped_column(String(30), nullable=False)
+    message: Mapped[str | None] = mapped_column(Text)
+    reviewer_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("platform_managers.id", ondelete="RESTRICT")
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    application: Mapped[CompanyApplication] = relationship(back_populates="reviews")
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["company_id", "application_id"],
+            ["company_applications.company_id", "company_applications.id"],
+            name="fk_application_reviews_application",
+        ),
+        CheckConstraint(check_in("action", ReviewAction), name="ck_application_reviews_action"),
+        # A rejection reason or an information request can never be empty.
+        CheckConstraint(
+            "action NOT IN ('rejected', 'information_requested') "
+            "OR (message IS NOT NULL AND length(btrim(message)) > 0)",
+            name="ck_application_reviews_message_required",
+        ),
+    )

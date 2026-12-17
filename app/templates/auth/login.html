@@ -1,0 +1,23 @@
+{% extends "layouts/auth.html" %}
+{% from "components/macros.html" import field %}
+{% block title %}{{ heading }} | {{ config.PRODUCT_NAME }}{% endblock %}
+{% block content %}
+<h1>{{ heading }}</h1>
+<p class="muted">{{ intro }}</p>
+{% if error %}<div class="alert alert-error" role="alert">{{ error }}</div>{% endif %}
+<form method="post" action="{{ action }}" class="form" novalidate>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  {{ field('Email', 'email', 'email', value=email, autocomplete='username', required=True) }}
+  {{ field('Password', 'password', 'password', autocomplete='current-password', required=True) }}
+  <button class="btn btn-primary btn-lg" type="submit">Sign in</button>
+</form>
+{% endblock %}
+{% block below %}
+{% if status %}
+<section class="status-panel status-{{ status.tone }}" aria-labelledby="status-title">
+  <h2 id="status-title">{{ status.title }}</h2>
+  <p>{{ status.message }}</p>
+  {% if status.reason %}<blockquote class="status-reason">{{ status.reason }}</blockquote>{% endif %}
+</section>
+{% endif %}
+{% endblock %}

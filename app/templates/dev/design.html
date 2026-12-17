@@ -1,0 +1,28 @@
+{% extends "layouts/public.html" %}
+{% from "components/macros.html" import status_chip, field, empty_state %}
+{% block title %}Design preview | {{ config.PRODUCT_NAME }}{% endblock %}
+{% block content %}
+<div class="gallery">
+  <h1>Design preview</h1>
+  <p class="muted">Development only. Compare this page with the Figma components.</p>
+  <section><h2>Buttons</h2><div class="row">
+    <button class="btn btn-primary">Approve request</button>
+    <button class="btn btn-secondary">Reschedule</button>
+    <button class="btn btn-quiet">View details</button>
+    <button class="btn btn-danger">Reject request</button>
+    <button class="btn btn-primary" disabled>Saving</button></div></section>
+  <section><h2>Appointment status</h2><div class="row">
+    {% for s in ['Pending','Approved','Rejected','Reschedule Requested','Cancelled','Completed'] %}{{ status_chip(s) }}{% endfor %}</div></section>
+  <section><h2>Form fields</h2><div class="panel">
+    {{ field('Full name', 'name') }}{{ field('Email', 'email', 'email', hint='We send your pass here.') }}
+    {{ field('Phone', 'phone', error='Enter a phone number with at least 10 digits.') }}</div></section>
+  <section><h2>Messages</h2><div class="stack">
+    <div class="alert alert-success">Appointment request sent. It is waiting for approval.</div>
+    <div class="alert alert-info">Waiting time is approximate and based on recent visits.</div>
+    <div class="alert alert-error">This pass has expired. Ask reception for a new one.</div></div></section>
+  <section><h2>Table</h2><div class="table-wrap"><table class="table">
+    <thead><tr><th>Visitor</th><th>Department</th><th>Time</th><th>Status</th></tr></thead>
+    <tbody><tr><td>Example visitor</td><td>HR</td><td class="num">10:30</td><td>{{ status_chip('Pending') }}</td></tr></tbody></table></div></section>
+  <section><h2>Empty state</h2><div class="panel">{{ empty_state('No visitors yet today', 'Visitors appear here when they check in.') }}</div></section>
+</div>
+{% endblock %}

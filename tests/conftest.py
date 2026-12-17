@@ -1,0 +1,186 @@
+
+import uuid
+
+import pytest
+from flask import g
+from flask_migrate import upgrade
+from sqlalchemy import text
+
+from app import create_app
+from app.config import TestingConfig
+from app.extensions import db, limiter
+from app.models import (
+    ApplicationReview,
+    Company,
+    CompanyApplication,
+    Department,
+    Employee,
+    PlatformManager,
+    StaffUser,
+)
+from app.models.base import utcnow
+from app.security.auth import hash_password
+from app.security.tenancy import platform_context
+
+PASSWORD = "correct horse battery staple"
+ALL_TABLES = (
+    "audit_logs, application_reviews, application_documents, company_applications, "
+    "employees, departments, staff_users, auth_sessions, platform_managers, companies"
+)
+
+@pytest.fixture()
+def app():
+    return create_app("testing")
+
+@pytest.fixture()
+def client(app):
+    return app.test_client()
+
+@pytest.fixture(scope="session")
+def _schema():
+    """Build the test database from the real migrations, so migration problems fail the tests."""
+    app = create_app("testing")
+    with app.app_context():
+        # Safety: this fixture drops every table, so it only ever runs on a database whose name
+        # ends in "_test". The development database "hostly" can never be touched from here.
+        database_name = db.engine.url.database or ""
+        if not database_name.endswith("_test"):
+            raise RuntimeError(f"Refusing to rebuild {database_name!r}: not a test database.")
+
+        db.session.execute(text("DROP SCHEMA public CASCADE"))
+        db.session.execute(text("CREATE SCHEMA public"))
+        db.session.commit()
+        upgrade(directory="migrations")
+        db.session.remove()
+        db.engine.dispose()
+    yield
+
+@pytest.fixture(scope="session")
+def password_hash():
+    return hash_password(PASSWORD)
+
+class Seed:
+    """Creates test records. Each call uses its own app context and returns plain ids."""
+
+    def __init__(self, app, password_hash):
+        self.app = app
+        self.password_hash = password_hash
+
+    def _save(self, obj):
+        with self.app.app_context(), platform_context():
+            db.session.add(obj)
+            db.session.flush()
+            new_id = obj.id
+            db.session.commit()
+        return new_id
+
+    def company(self, slug="acme", status="active", name="Acme Ltd"):
+        return self._save(Company(slug=slug, legal_name=name, display_name=name, status=status))
+
+    def application(self, company_id, status="pending", reference=None):
+        return self._save(
+            CompanyApplication(
+                company_id=company_id,
+                reference=reference or f"HST-{uuid.uuid4().hex[:8].upper()}",
+                status=status,
+                company_type="Private limited",
+                industry="Software",
+                business_email="office@example.test",
+                country="India",
+                city="Kochi",
+                address="1 Example Road",
+                rep_name="Asha Rep",
+                rep_designation="Director",
+                rep_email="asha@example.test",
+                submitted_at=utcnow(),
+            )
+        )
+
+    def review(self, company_id, application_id, action, message=None):
+        return self._save(
+            ApplicationReview(
+                company_id=company_id,
+                application_id=application_id,
+                action=action,
+                message=message,
+                created_at=utcnow(),
+            )
+        )
+
+    def staff(self, company_id, email, role="company_admin", status="active", name="Test Person"):
+        return self._save(
+            StaffUser(
+                company_id=company_id,
+                email=email,
+                full_name=name,
+                password_hash=self.password_hash,
+                role=role,
+                status=status,
+            )
+        )
+
+    def department(self, company_id, name="Sales", active=True, description=None):
+        return self._save(
+            Department(company_id=company_id, name=name, is_active=active, description=description)
+        )
+
+    def employee(self, company_id, department_id, name="Eve Employee", active=True, **fields):
+        return self._save(
+            Employee(
+                company_id=company_id,
+                department_id=department_id,
+                full_name=name,
+                is_active=active,
+                **fields,
+            )
+        )
+
+    def set_active(self, model, record_id, active):
+        """Change a department or employee status directly (as a maintenance task would)."""
+        with self.app.app_context(), platform_context():
+            db.session.get(model, record_id).is_active = active
+            db.session.commit()
+
+    def manager(self, email="pm@hostly.test"):
+        return self._save(
+            PlatformManager(email=email, full_name="Pat Manager", password_hash=self.password_hash)
+        )
+
+    def read(self, fn):
+        """Run a read as the platform so row level security does not hide anything."""
+        with self.app.app_context(), platform_context():
+            return fn()
+
+def _wipe(app):
+    """Empty every table (the tables stay). Safe to call at any time on the test database."""
+    with app.app_context():
+        g.platform_access = True
+        db.session.rollback()
+        db.session.execute(text(f"TRUNCATE {ALL_TABLES} CASCADE"))
+        db.session.commit()
+        db.session.remove()
+
+@pytest.fixture()
+def seed(app, _schema, password_hash):
+    # Clean before the test as well as after it, so one failed test (or a crashed earlier run)
+    # can never leave records behind that break every test after it.
+    _wipe(app)
+    try:
+        yield Seed(app, password_hash)
+    finally:
+        _wipe(app)
+
+@pytest.fixture()
+def strict_app(monkeypatch, _schema):
+    """An app with rate limiting switched on (it is off in other tests). Create `seed` first."""
+    monkeypatch.setattr(TestingConfig, "RATELIMIT_ENABLED", True)
+    app = create_app("testing")
+    limiter.reset()
+    yield app
+    limiter.reset()
+
+def login_platform(client, email="pm@hostly.test", password=PASSWORD):
+    return client.post("/platform/login", data={"email": email, "password": password})
+
+def login_staff(client, slug, email, password=PASSWORD):
+    return client.post(f"/c/{slug}/login", data={"email": email, "password": password})

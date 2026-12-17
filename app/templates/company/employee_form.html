@@ -1,0 +1,32 @@
+{% extends "layouts/workspace.html" %}
+{% from "components/macros.html" import field, select_field, flash_messages %}
+{% block title %}{{ page_title }} | {{ company_name }}{% endblock %}
+{% block content %}
+{% set back = url_for('directory.employee_detail', employee_id=employee.id) if employee else url_for('directory.employees') %}
+<div class="stack">
+  <div>
+    <h1>{{ page_title }}</h1>
+    <p><a href="{{ back }}">{{ 'Back to employee' if employee else 'Back to employees' }}</a></p>
+  </div>
+  {{ flash_messages() }}
+  {% if not has_departments %}
+  <div class="alert alert-info" role="status">Add a department before adding employees. Every employee belongs to one. <a href="{{ url_for('directory.departments') }}">Go to departments</a></div>
+  {% else %}
+  <section class="panel form-panel">
+    <form method="post" action="{{ url_for('directory.employee_update', employee_id=employee.id) if employee else url_for('directory.employee_create') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      {{ field('Full name', 'full_name', value=form.full_name, error=errors.get('full_name', ''), required=True) }}
+      {{ field('Employee ID (optional)', 'employee_code', value=form.employee_code, error=errors.get('employee_code', ''), hint='Must be unique in your company when given.') }}
+      {{ field('Job title (optional)', 'job_title', value=form.job_title, error=errors.get('job_title', '')) }}
+      {{ select_field('Department', 'department_id', department_options, form.department_id, errors.get('department_id', ''), required=True, hint='Only active departments can be chosen.') }}
+      {{ field('Work email (optional)', 'work_email', 'email', value=form.work_email, error=errors.get('work_email', ''), autocomplete='off') }}
+      {{ field('Work phone (optional)', 'work_phone', 'tel', value=form.work_phone, error=errors.get('work_phone', ''), autocomplete='off') }}
+      <div class="row-actions">
+        <button class="btn btn-primary" type="submit">{{ 'Save changes' if employee else 'Add employee' }}</button>
+        <a class="btn btn-secondary" href="{{ back }}">Cancel</a>
+      </div>
+    </form>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

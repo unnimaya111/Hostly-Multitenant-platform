@@ -1,0 +1,26 @@
+{% extends "layouts/base.html" %}
+{% from "components/macros.html" import brand %}
+{# Shared shell for Platform Manager, Company Admin and Receptionist. Set `nav_items` and `active` in the route. #}
+{% block body_class %}{{ shell_class|default('') }}{% endblock %}
+{% block body %}
+<div class="shell">
+  <aside class="sidebar">
+    {{ brand() }}
+    <nav aria-label="Main" class="stack">
+      {% for item in nav_items|default([]) %}
+        <a href="{{ item.href }}"{% if item.key == active %} aria-current="page"{% endif %}>{{ item.label }}</a>
+      {% endfor %}
+    </nav>
+    {% if logout_url is defined %}
+    <div class="sidebar-user">
+      <p><strong>{{ user_name }}</strong><br><span class="sidebar-role">{{ user_role }}</span></p>
+      <form method="post" action="{{ logout_url }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="btn btn-secondary" type="submit">Sign out</button>
+      </form>
+    </div>
+    {% endif %}
+  </aside>
+  <main id="main" class="workspace-main">{% block content %}{% endblock %}</main>
+</div>
+{% endblock %}

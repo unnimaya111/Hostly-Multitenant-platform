@@ -1,0 +1,40 @@
+{% extends "layouts/public.html" %}
+{% block title %}How It Works | {{ config.PRODUCT_NAME }}{% endblock %}
+{% block content %}
+<section class="page-head">
+  <h1>How {{ config.PRODUCT_NAME }} works</h1>
+  <p class="lead">Three short stories: a company joining, a visitor coming in, and the assistant answering a question.</p>
+</section>
+
+<section class="section">
+  <h2>A company joins</h2>
+  <ol class="journey journey-4">
+    <li><h3>Applies</h3><p>The company submits its details and waits as Pending.</p></li>
+    <li><h3>Is reviewed</h3><p>The platform team approves, rejects with a reason, or asks for more information.</p></li>
+    <li><h3>Gets a workspace</h3><p>An invitation lets the first Company Admin set a password.</p></li>
+    <li><h3>Sets up reception</h3><p>Departments, employee records, FAQs, hours and receptionists.</p></li>
+  </ol>
+</section>
+
+<section class="section">
+  <h2>A visit</h2>
+  <p class="muted">Walk-ins start at the third stage.</p>
+  <ol class="journey">
+    <li><h3>Requested</h3><p>A visitor asks for a meeting online or through the assistant.</p></li>
+    <li><h3>Approved</h3><p>A receptionist or admin accepts, rejects or reschedules. Nothing is confirmed before this.</p></li>
+    <li><h3>Pass issued</h3><p>The visitor receives a pass with a secure one-time code.</p></li>
+    <li><h3>Checked in</h3><p>Reception scans the pass and records the arrival.</p></li>
+    <li><h3>Checked out</h3><p>The visit is closed and its length kept for reporting.</p></li>
+  </ol>
+</section>
+
+<section class="section">
+  <h2>How the assistant answers</h2>
+  <ol class="journey journey-4">
+    <li><h3>Understands</h3><p>It works out what the visitor wants and in which language.</p></li>
+    <li><h3>Checks</h3><p>It looks only at that company's approved FAQs and details.</p></li>
+    <li><h3>Answers or hands over</h3><p>If it is not sure, or the matter is urgent, it says so and passes to a receptionist.</p></li>
+    <li><h3>Records</h3><p>The conversation is stored with the company so reception can read a summary.</p></li>
+  </ol>
+</section>
+{% endblock %}

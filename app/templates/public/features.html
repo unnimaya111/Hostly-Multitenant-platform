@@ -1,0 +1,49 @@
+{% extends "layouts/public.html" %}
+{% block title %}Features | {{ config.PRODUCT_NAME }}{% endblock %}
+{% block content %}
+<section class="page-head">
+  <h1>Everything reception needs, in one place</h1>
+  <p class="lead">{{ config.PRODUCT_NAME }} is being built in stages. This page describes the platform as designed. The Access Portal shows what is open today.</p>
+</section>
+
+<div class="list-group">
+  <h2>Reception and visitors</h2>
+  <div class="list">
+    <div class="list-row"><h3>Walk-in registration</h3><p>Register an unexpected visitor in a few fields and record why they came.</p></div>
+    <div class="list-row"><h3>Check-in and check-out</h3><p>Record arrival and departure, with the length of each visit kept for reporting.</p></div>
+    <div class="list-row"><h3>QR visitor passes</h3><p>Each pass holds a random code, never personal details. It expires and works once per check-in.</p></div>
+    <div class="list-row"><h3>Who is on site</h3><p>A list of visitors currently checked in, for authorised staff to use in an emergency.</p></div>
+    <div class="list-row"><h3>Returning visitors</h3><p>Visitors who sign in do not have to retype their details.</p></div>
+  </div>
+</div>
+
+<div class="list-group">
+  <h2>Appointments</h2>
+  <div class="list">
+    <div class="list-row"><h3>Requests to a department or person</h3><p>Visitors choose who they want to meet and a time that suits them.</p></div>
+    <div class="list-row"><h3>Working hours and availability</h3><p>Times outside working hours or already taken are not offered.</p></div>
+    <div class="list-row"><h3>Clear statuses</h3><p>Pending, Approved, Rejected, Reschedule Requested, Cancelled and Completed, with a history of every change.</p></div>
+    <div class="list-row"><h3>Updates and reminders</h3><p>Visitors are told when a request is decided, moved or coming up.</p></div>
+  </div>
+</div>
+
+<div class="list-group">
+  <h2>The assistant</h2>
+  <div class="list">
+    <div class="list-row"><h3>English and Malayalam</h3><p>Visitors can write in either language, including Malayalam script.</p></div>
+    <div class="list-row"><h3>Approved answers only</h3><p>It answers from the company's own FAQs and details. It never invents hours, prices, names or confirmations.</p></div>
+    <div class="list-row"><h3>Routing and handover</h3><p>It points visitors to the right department, and passes unclear or urgent matters to a receptionist with a short summary.</p></div>
+  </div>
+</div>
+
+<div class="list-group">
+  <h2>Companies and the platform</h2>
+  <div class="list">
+    <div class="list-row"><h3>Separate workspaces</h3><p>Each company has its own staff, records and settings. Nothing is shared between companies.</p></div>
+    <div class="list-row"><h3>Branding</h3><p>Each company adds its logo, colours and chat greeting to its public pages.</p></div>
+    <div class="list-row"><h3>Feedback and analytics</h3><p>Ratings with sentiment, and reports built only from real records. Where there is too little data, Hostly says so.</p></div>
+    <div class="list-row"><h3>Waiting-time estimates</h3><p>Shown only when enough past visits exist, and always marked approximate.</p></div>
+    <div class="list-row"><h3>Plans, usage and audit</h3><p>Plan limits and usage per company, and a record of important actions.</p></div>
+  </div>
+</div>
+{% endblock %}

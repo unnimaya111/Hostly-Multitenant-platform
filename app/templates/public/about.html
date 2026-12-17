@@ -1,0 +1,24 @@
+{% extends "layouts/public.html" %}
+{% block title %}About | {{ config.PRODUCT_NAME }}{% endblock %}
+{% block content %}
+<section class="page-head">
+  <h1>About {{ config.PRODUCT_NAME }}</h1>
+  <p class="hero-tagline">From first enquiry to check-out, every visit on record.</p>
+  <p class="lead">{{ config.PRODUCT_NAME }} brings visitor records, appointments and an assistant together, so reception spends less time on repeated questions and paperwork.</p>
+</section>
+
+<section class="section">
+  <h2>What we hold to</h2>
+  <div class="list">
+    <div class="list-row"><h3>Companies stay separate</h3><p>One platform, many companies, and no shared records. The server checks company ownership on every request.</p></div>
+    <div class="list-row"><h3>The assistant never guesses</h3><p>It answers from what a company has approved, and hands over when it cannot.</p></div>
+    <div class="list-row"><h3>Numbers are real</h3><p>Reports use actual records. When there is not enough data, the page says so.</p></div>
+    <div class="list-row"><h3>Only the data needed</h3><p>Visitor information is limited to what a visit requires.</p></div>
+  </div>
+</section>
+
+<section class="section">
+  <h2>Built with</h2>
+  <p>Python and Flask, PostgreSQL, and scikit-learn for the language models, with English and Malayalam supported. {{ config.PRODUCT_NAME }} is under active development.</p>
+</section>
+{% endblock %}

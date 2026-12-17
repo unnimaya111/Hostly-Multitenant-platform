@@ -1,0 +1,11 @@
+{% extends "layouts/base.html" %}
+{% from "components/macros.html" import brand %}
+{% block body %}
+<main id="main" class="auth-wrap">
+  <div class="auth-card stack">
+    {{ brand() }}
+    <div class="panel">{% block content %}{% endblock %}</div>
+    {% block below %}{% endblock %}
+  </div>
+</main>
+{% endblock %}

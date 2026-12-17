@@ -1,0 +1,48 @@
+{% extends "layouts/public.html" %}
+{% block title %}Access Portal | {{ config.PRODUCT_NAME }}{% endblock %}
+{% block content %}
+<section class="page-head">
+  <h1>Access Portal</h1>
+  <p class="lead">{{ config.PRODUCT_NAME }} has three separate ways in. A visitor never reaches a staff workspace, and company staff never share a sign-in with the platform team.</p>
+</section>
+
+<div class="portal-grid">
+  <article class="panel portal-card" aria-labelledby="portal-platform">
+    <span class="icon-badge"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M9.5 12l2 2 3.5-4"/></svg></span>
+    <h2 class="card-title" id="portal-platform">Platform Manager</h2>
+    <p>For the {{ config.PRODUCT_NAME }} platform team: company applications, plans, usage and audit logs.</p>
+    <a class="btn btn-secondary" href="{{ url_for('platform.login') }}">Platform sign in</a>
+    <p class="portal-note">There is no public registration for this role.</p>
+  </article>
+
+  <article class="panel portal-card" aria-labelledby="portal-company">
+    <span class="icon-badge"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21V7l8-4 8 4v14"/><path d="M9 21v-5h6v5"/><path d="M9 10h.01M12 10h.01M15 10h.01"/></svg></span>
+    <h2 class="card-title" id="portal-company">Company Portal</h2>
+    <div class="portal-section">
+      <h3>Existing company</h3>
+      <p>Company Admins and Receptionists sign in here with their own accounts. Your role decides what you see.</p>
+      <form class="portal-form" method="get" action="{{ url_for('public.find_company') }}">
+        <label for="company-address">Company address</label>
+        <input class="input" id="company-address" name="slug" value="{{ slug|default('') }}" placeholder="your-company" autocomplete="off" required{% if company_error %} aria-invalid="true" aria-describedby="company-error"{% endif %}>
+        {% if company_error %}<span class="hint" id="company-error">We couldn't find a company with that address.</span>{% endif %}
+        <button class="btn btn-primary" type="submit">Company sign in</button>
+      </form>
+    </div>
+    <div class="portal-section">
+      <h3>New company</h3>
+      <p>Register, upload your company documents, and wait for the platform team to review your application.</p>
+      <button class="btn btn-secondary" disabled>Register your company</button>
+    </div>
+    <p class="portal-note">Registration opens in the next release.</p>
+  </article>
+
+  <article class="panel portal-card" aria-labelledby="portal-visitor">
+    <span class="icon-badge"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="3"/><path d="M10 7h4"/><path d="M9 12h6M9 16h4"/></svg></span>
+    <h2 class="card-title" id="portal-visitor">Visitor Portal</h2>
+    <p>Visiting a company? Register, request an appointment, check its status, get your pass and leave feedback.</p>
+    <button class="btn btn-secondary" disabled>Visitor sign in</button>
+    <p class="portal-note">Opens in the next release. Each company has its own visitor page.</p>
+  </article>
+</div>
+<p class="muted">Employees are records kept by their company, not accounts. They do not sign in.</p>
+{% endblock %}

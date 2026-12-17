@@ -1,0 +1,49 @@
+{% extends "layouts/public.html" %}
+{% block title %}{{ config.PRODUCT_NAME }}: visitor and appointment management for companies{% endblock %}
+{% block content %}
+<section class="hero">
+  <div class="stack">
+    <h1 class="hero-title">A calmer front desk for every company</h1>
+    <p class="hero-tagline">From first enquiry to check-out, every visit on record.</p>
+    <p class="lead">{{ config.PRODUCT_NAME }} gives each company one workspace for visitors, appointments and reception, with an assistant that answers from approved FAQs and calls in a person when it should.</p>
+    <div class="row">
+      <a class="btn btn-primary btn-lg" href="{{ url_for('public.access') }}">Open the Access Portal</a>
+      <a class="btn btn-secondary btn-lg" href="{{ url_for('public.how_it_works') }}">See how it works</a>
+    </div>
+    <p class="note">Works in English and Malayalam. Every company's records stay inside its own workspace.</p>
+  </div>
+  <img class="hero-art" src="{{ url_for('static', filename='brand/hostly-hero.svg') }}" width="520" height="440" alt="A visitor's route from an approved appointment, through a visitor pass, to the reception desk">
+</section>
+
+<section class="section">
+  <div class="section-head">
+    <h2>What {{ config.PRODUCT_NAME }} does</h2>
+    <a href="{{ url_for('public.features') }}">See every feature</a>
+  </div>
+  <div class="points">
+    <div><h3>Appointments</h3><p>Visitors ask for a meeting with a department or a person. Reception approves, declines or reschedules.</p></div>
+    <div><h3>Reception</h3><p>Walk-ins, check-in and check-out, and secure QR passes in one daily workspace.</p></div>
+    <div><h3>Assistant</h3><p>A bilingual assistant answers from approved FAQs and hands over to reception with a summary.</p></div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="section-head">
+    <h2>How it works</h2>
+    <a href="{{ url_for('public.how_it_works') }}">The full picture</a>
+  </div>
+  <ol class="journey journey-3">
+    <li><h3>A company joins</h3><p>It applies, and the platform team approves it. It gets its own separate workspace.</p></li>
+    <li><h3>It sets up reception</h3><p>Departments, employee records, FAQs, working hours and receptionist accounts.</p></li>
+    <li><h3>Visitors come in</h3><p>They request, check in, and leave feedback, and every step is recorded.</p></li>
+  </ol>
+</section>
+
+<section class="cta">
+  <div>
+    <h2>Three ways in</h2>
+    <p>Platform Manager, Company Portal and Visitor Portal, each kept separate.</p>
+  </div>
+  <a class="btn btn-primary btn-lg" href="{{ url_for('public.access') }}">Open the Access Portal</a>
+</section>
+{% endblock %}

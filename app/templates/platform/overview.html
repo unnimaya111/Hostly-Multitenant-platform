@@ -1,0 +1,18 @@
+{% extends "layouts/workspace.html" %}
+{% from "components/macros.html" import empty_state %}
+{% block title %}Platform overview | {{ config.PRODUCT_NAME }}{% endblock %}
+{% block content %}
+<h1>Platform overview</h1>
+{% if total_companies == 0 %}
+<div class="panel">{{ empty_state('No companies yet', 'Company applications will appear here once registration opens.') }}</div>
+{% else %}
+<div class="table-wrap"><table class="table">
+  <thead><tr><th>Measure</th><th>Count</th></tr></thead>
+  <tbody>
+    <tr><td>Companies</td><td class="num">{{ total_companies }}</td></tr>
+    <tr><td>Active companies</td><td class="num">{{ active_companies }}</td></tr>
+    <tr><td>Applications waiting for review</td><td class="num">{{ waiting }}</td></tr>
+  </tbody>
+</table></div>
+{% endif %}
+{% endblock %}

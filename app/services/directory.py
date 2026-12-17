@@ -1,0 +1,414 @@
+"""Departments and employees: validation, rules and audit entries for the Company Admin directory.
+
+Every function takes the company from the signed-in staff user's company context, never from a
+form. Records are never deleted. A department or employee is made inactive instead, and the
+database refuses DELETE as a second wall (see the departments_and_employees migration).
+
+Rules kept here (and repeated by database triggers as a backstop):
+- Department names are unique per company ignoring case; an inactive department keeps its name.
+- A department with active employees cannot be made inactive. Nothing is deactivated for you.
+- An employee must be placed in an active department when created, moved or reactivated.
+  An employee who is already inactive keeps their department even if it later becomes inactive.
+"""
+import re
+import uuid
+
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import joinedload
+
+from app.extensions import db
+from app.models.directory import Department, Employee
+from app.services import audit
+
+PAGE_SIZE = 25
+STATUSES = ("all", "active", "inactive")
+
+EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+PHONE_PATTERN = re.compile(r"^[0-9+().\-\s]+$")
+CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
+
+DEPARTMENT_FIELDS = ("name", "description")
+EMPLOYEE_FIELDS = ("full_name", "employee_code", "job_title", "work_email", "work_phone")
+
+
+# ---------------------------------------------------------------- small helpers
+
+def parse_uuid(raw) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(str(raw))
+    except (ValueError, AttributeError, TypeError):
+        return None
+
+
+def clean_filter(raw, maximum: int = 100) -> str:
+    return " ".join((raw or "").split())[:maximum]
+
+
+def clean_status(raw) -> str:
+    return raw if raw in STATUSES else "all"
+
+
+def _like(text: str) -> str:
+    escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
+def _text(form, name, label, maximum, errors, required=False) -> str | None:
+    """One single-line text field: trimmed, inner spaces collapsed, no control characters."""
+    raw = form.get(name, "") or ""
+    if CONTROL_CHARS.search(raw.replace("\t", " ").replace("\r", " ").replace("\n", " ")):
+        errors[name] = f"{label} contains characters that are not allowed."
+        return None
+    value = " ".join(raw.split())
+    if not value:
+        if required:
+            errors[name] = f"{label} is required."
+        return None
+    if len(value) > maximum:
+        errors[name] = f"{label} must be at most {maximum} characters."
+        return None
+    return value
+
+
+def _constraint(error: IntegrityError) -> str | None:
+    return getattr(getattr(error.orig, "diag", None), "constraint_name", None)
+
+
+def _log(user, company, action, target_type, target, detail=None) -> None:
+    audit.record(
+        action,
+        actor_audience="staff",
+        actor_id=user.id,
+        company_id=company.id,
+        target_type=target_type,
+        target_id=target.id,
+        detail=detail or {},
+    )
+
+
+# ---------------------------------------------------------------- departments
+
+def clean_department(form) -> tuple[dict, dict]:
+    errors: dict = {}
+    values = {
+        "name": _text(form, "name", "Department name", 100, errors, required=True),
+        "description": _text(form, "description", "Description", 500, errors),
+    }
+    return values, errors
+
+
+def list_departments(company_id, q: str = "", status: str = "all"):
+    """Departments with their real active and total employee counts."""
+    active = func.count(Employee.id).filter(Employee.is_active.is_(True))
+    stmt = (
+        select(Department, active.label("active_count"), func.count(Employee.id).label("total_count"))
+        .outerjoin(
+            Employee,
+            (Employee.department_id == Department.id) & (Employee.company_id == Department.company_id),
+        )
+        .where(Department.company_id == company_id)
+        .group_by(Department.id)
+        .order_by(func.lower(Department.name), Department.id)
+    )
+    if q:
+        pattern = _like(q)
+        stmt = stmt.where(
+            Department.name.ilike(pattern, escape="\\")
+            | Department.description.ilike(pattern, escape="\\")
+        )
+    if status == "active":
+        stmt = stmt.where(Department.is_active.is_(True))
+    elif status == "inactive":
+        stmt = stmt.where(Department.is_active.is_(False))
+    return db.session.execute(stmt).all()
+
+
+def get_department(company_id, department_id) -> Department | None:
+    return db.session.execute(
+        select(Department).where(Department.company_id == company_id, Department.id == department_id)
+    ).scalar_one_or_none()
+
+
+def _name_problem(company_id, name: str, exclude_id=None) -> str | None:
+    stmt = select(Department.is_active).where(
+        Department.company_id == company_id, func.lower(Department.name) == func.lower(name)
+    )
+    if exclude_id is not None:
+        stmt = stmt.where(Department.id != exclude_id)
+    found = db.session.execute(stmt).first()
+    if found is None:
+        return None
+    if found[0]:
+        return "A department with this name already exists."
+    return "An inactive department already uses this name. Inactive names stay reserved."
+
+
+def _flush(errors: dict, constraints: dict) -> bool:
+    """Write pending changes. A unique-constraint race becomes a field error, not a crash."""
+    try:
+        with db.session.begin_nested():
+            db.session.flush()
+    except IntegrityError as error:
+        field_and_message = constraints.get(_constraint(error))
+        if field_and_message is None:
+            raise
+        errors[field_and_message[0]] = field_and_message[1]
+        return False
+    return True
+
+
+DEPARTMENT_CONSTRAINTS = {
+    "uq_departments_company_name": ("name", "A department with this name already exists."),
+}
+EMPLOYEE_CONSTRAINTS = {
+    "uq_employees_company_employee_code": (
+        "employee_code",
+        "Another employee in this company already has this Employee ID.",
+    ),
+}
+
+
+def create_department(user, company, form) -> tuple[Department | None, dict, dict]:
+    """Returns (department or None, field errors, the cleaned values for re-display)."""
+    values, errors = clean_department(form)
+    if not errors and (problem := _name_problem(company.id, values["name"])):
+        errors["name"] = problem
+    if errors:
+        return None, errors, values
+    department = Department(company_id=company.id, **values, is_active=True)
+    db.session.add(department)
+    if not _flush(errors, DEPARTMENT_CONSTRAINTS):
+        db.session.rollback()
+        return None, errors, values
+    _log(user, company, "department.created", "department", department)
+    db.session.commit()
+    return department, {}, values
+
+
+def update_department(user, company, department, form) -> tuple[dict, list[str], dict]:
+    """Returns (field errors, names of the fields that changed, the cleaned values)."""
+    values, errors = clean_department(form)
+    if not errors and (problem := _name_problem(company.id, values["name"], department.id)):
+        errors["name"] = problem
+    if errors:
+        return errors, [], values
+    changed = [f for f in DEPARTMENT_FIELDS if getattr(department, f) != values[f]]
+    if not changed:
+        return {}, [], values
+    for field in changed:
+        setattr(department, field, values[field])
+    if not _flush(errors, DEPARTMENT_CONSTRAINTS):
+        db.session.rollback()
+        return errors, [], values
+    _log(user, company, "department.updated", "department", department, {"changed": changed})
+    db.session.commit()
+    return {}, changed, values
+
+
+def set_department_active(user, company, department, active: bool) -> str | None:
+    """Returns a plain-language reason if the change is not allowed, otherwise None."""
+    # Lock the department row so a request that is adding an employee cannot slip past this check.
+    db.session.refresh(department, with_for_update=True)
+    if department.is_active == active:
+        db.session.rollback()
+        return None
+    if not active:
+        active_employees = db.session.scalar(
+            select(func.count(Employee.id)).where(
+                Employee.company_id == company.id,
+                Employee.department_id == department.id,
+                Employee.is_active.is_(True),
+            )
+        )
+        if active_employees:
+            db.session.rollback()
+            noun = "employee" if active_employees == 1 else "employees"
+            return (
+                f"{department.name} still has {active_employees} active {noun}. "
+                "Move or deactivate them first. Nothing was changed."
+            )
+    department.is_active = active
+    db.session.flush()
+    _log(
+        user, company, "department.activated" if active else "department.deactivated",
+        "department", department,
+    )
+    db.session.commit()
+    return None
+
+
+# ---------------------------------------------------------------- employees
+
+def clean_employee(form) -> tuple[dict, dict]:
+    errors: dict = {}
+    values = {
+        "full_name": _text(form, "full_name", "Full name", 120, errors, required=True),
+        "employee_code": _text(form, "employee_code", "Employee ID", 50, errors),
+        "job_title": _text(form, "job_title", "Job title", 120, errors),
+        "work_email": _text(form, "work_email", "Work email", 254, errors),
+        "work_phone": _text(form, "work_phone", "Work phone", 30, errors),
+    }
+    email = values["work_email"]
+    if email and "work_email" not in errors:
+        if not EMAIL_PATTERN.match(email):
+            errors["work_email"] = "Enter a valid work email address."
+        else:
+            values["work_email"] = email.lower()
+    phone = values["work_phone"]
+    if (
+        phone
+        and "work_phone" not in errors
+        and (not PHONE_PATTERN.match(phone) or sum(c.isdigit() for c in phone) < 5)
+    ):
+        errors["work_phone"] = "Enter a phone number with at least 5 digits."
+    return values, errors
+
+
+def list_employees(company_id, q="", department_id=None, status="all", page=1):
+    """One page of employees plus the total count and the page actually shown."""
+    conditions = [Employee.company_id == company_id]
+    if q:
+        pattern = _like(q)
+        conditions.append(
+            Employee.full_name.ilike(pattern, escape="\\")
+            | Employee.employee_code.ilike(pattern, escape="\\")
+            | Employee.job_title.ilike(pattern, escape="\\")
+            | Employee.work_email.ilike(pattern, escape="\\")
+        )
+    if department_id is not None:
+        conditions.append(Employee.department_id == department_id)
+    if status == "active":
+        conditions.append(Employee.is_active.is_(True))
+    elif status == "inactive":
+        conditions.append(Employee.is_active.is_(False))
+    total = db.session.scalar(select(func.count(Employee.id)).where(*conditions)) or 0
+    pages = max(1, -(-total // PAGE_SIZE))
+    page = min(max(1, page), pages)
+    rows = db.session.scalars(
+        select(Employee)
+        .options(joinedload(Employee.department))
+        .where(*conditions)
+        .order_by(func.lower(Employee.full_name), Employee.id)
+        .limit(PAGE_SIZE)
+        .offset((page - 1) * PAGE_SIZE)
+    ).all()
+    return rows, total, page, pages
+
+
+def get_employee(company_id, employee_id) -> Employee | None:
+    return db.session.execute(
+        select(Employee)
+        .options(joinedload(Employee.department))
+        .where(Employee.company_id == company_id, Employee.id == employee_id)
+    ).scalar_one_or_none()
+
+
+def all_departments(company_id) -> list[Department]:
+    return list(
+        db.session.scalars(
+            select(Department)
+            .where(Department.company_id == company_id)
+            .order_by(func.lower(Department.name), Department.id)
+        )
+    )
+
+
+def department_choices(company_id, current: Department | None = None) -> list[Department]:
+    """Departments an employee can be placed in: the active ones, plus the one they already have."""
+    return [
+        d for d in all_departments(company_id)
+        if d.is_active or (current is not None and d.id == current.id)
+    ]
+
+
+def _lock_target_department(company_id, raw_id, current_id, errors) -> Department | None:
+    """Find the chosen department in this company and lock it so it stays active until we commit.
+
+    An unchanged department is accepted as it is (an inactive employee may keep an inactive one).
+    Any other choice must be an active department of this company.
+    """
+    department_id = parse_uuid(raw_id)
+    department = None
+    if department_id is not None:
+        department = db.session.execute(
+            select(Department)
+            .where(Department.company_id == company_id, Department.id == department_id)
+            .with_for_update(read=True)
+        ).scalar_one_or_none()
+    if department is None:
+        errors["department_id"] = "Choose a department from the list."
+        return None
+    if department.id != current_id and not department.is_active:
+        errors["department_id"] = "Choose an active department. Inactive departments cannot receive employees."
+        return None
+    return department
+
+
+def create_employee(user, company, form) -> tuple[Employee | None, dict, dict]:
+    values, errors = clean_employee(form)
+    department = _lock_target_department(company.id, form.get("department_id"), None, errors)
+    if errors:
+        db.session.rollback()
+        return None, errors, values
+    employee = Employee(company_id=company.id, department_id=department.id, is_active=True, **values)
+    db.session.add(employee)
+    if not _flush(errors, EMPLOYEE_CONSTRAINTS):
+        db.session.rollback()
+        return None, errors, values
+    _log(user, company, "employee.created", "employee", employee, {"department_id": str(department.id)})
+    db.session.commit()
+    return employee, {}, values
+
+
+def update_employee(user, company, employee, form) -> tuple[dict, list[str], dict]:
+    """Edit details. Status is changed only by set_employee_active."""
+    values, errors = clean_employee(form)
+    department = _lock_target_department(
+        company.id, form.get("department_id"), employee.department_id, errors
+    )
+    if errors:
+        db.session.rollback()
+        return errors, [], values
+    old_department_id = employee.department_id
+    changed = [f for f in EMPLOYEE_FIELDS if getattr(employee, f) != values[f]]
+    if department.id != old_department_id:
+        changed.append("department")
+    if not changed:
+        db.session.rollback()
+        return {}, [], values
+    for field in EMPLOYEE_FIELDS:
+        setattr(employee, field, values[field])
+    employee.department_id = department.id
+    if not _flush(errors, EMPLOYEE_CONSTRAINTS):
+        db.session.rollback()
+        return errors, [], values
+    detail = {"changed": changed}
+    if department.id != old_department_id:
+        detail |= {"from_department_id": str(old_department_id), "to_department_id": str(department.id)}
+    _log(user, company, "employee.updated", "employee", employee, detail)
+    db.session.commit()
+    return {}, changed, values
+
+
+def set_employee_active(user, company, employee, active: bool) -> str | None:
+    """Returns a plain-language reason if the change is not allowed, otherwise None."""
+    if employee.is_active == active:
+        return None
+    if active:
+        department = db.session.execute(
+            select(Department)
+            .where(Department.company_id == company.id, Department.id == employee.department_id)
+            .with_for_update(read=True)
+        ).scalar_one()
+        if not department.is_active:
+            db.session.rollback()
+            return (
+                f"The department {department.name} is inactive. Activate it first, or edit this "
+                "employee and choose an active department."
+            )
+    employee.is_active = active
+    db.session.flush()
+    _log(user, company, "employee.activated" if active else "employee.deactivated", "employee", employee)
+    db.session.commit()
+    return None

@@ -1,0 +1,27 @@
+/* Fonts live in app/static/fonts/. If a file is missing the browser falls back to the system font. */
+@font-face { font-family: "Bricolage Grotesque"; src: url("../fonts/bricolage-grotesque.ttf") format("truetype"); font-weight: 200 800; font-display: swap; }
+@font-face { font-family: "Manrope"; src: url("../fonts/manrope.ttf") format("truetype"); font-weight: 200 800; font-display: swap; }
+@font-face { font-family: "Noto Sans Malayalam"; src: url("../fonts/noto-sans-malayalam.ttf") format("truetype"); font-weight: 100 900; font-display: swap; unicode-range: U+0D00-0D7F, U+200C-200D; }
+
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; }
+body {
+  margin: 0; font-family: var(--font-ui); font-size: var(--text-md); line-height: 1.6;
+  color: var(--ink); background: var(--mist);
+}
+h1, h2, h3 { font-family: var(--font-display); line-height: 1.15; margin: 0 0 var(--space-3); font-weight: 700; letter-spacing: -0.02em; }
+h1 { font-size: var(--fs-h1); font-weight: 800; }
+h2 { font-size: var(--fs-h2); }
+h3 { font-size: var(--fs-h3); }
+p { margin: 0 0 var(--space-4); max-width: 68ch; }
+a { color: var(--teal); text-underline-offset: 3px; }
+a:hover { color: var(--teal-strong); }
+:focus-visible { outline: none; box-shadow: var(--focus); border-radius: var(--radius-control); }
+.skip-link { position: absolute; left: -999px; top: 0; background: var(--surface); padding: var(--space-3); }
+.skip-link:focus { left: var(--space-3); top: var(--space-3); z-index: 10; }
+.muted { color: var(--muted); }
+.lead { font-size: var(--fs-lead); line-height: 1.55; color: var(--ink-soft); }
+.stack > * + * { margin-top: var(--space-4); }
+.row { display: flex; gap: var(--space-3); flex-wrap: wrap; align-items: center; }
+.num { font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }

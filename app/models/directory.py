@@ -1,0 +1,73 @@
+"""Company directory: departments and the employees who belong to them.
+
+Employees are directory records, not accounts. They never sign in, and they are not a fifth
+user category. Neither table ever loses rows: records are made inactive, never deleted (a
+database trigger refuses DELETE, see the departments_and_employees migration).
+"""
+import uuid
+
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    ForeignKeyConstraint,
+    Index,
+    String,
+    UniqueConstraint,
+    Uuid,
+    func,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.extensions import db
+from app.models.base import TenantMixin, TimestampMixin, UUIDMixin
+
+
+class Department(UUIDMixin, TimestampMixin, TenantMixin, db.Model):
+    __tablename__ = "departments"
+
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    description: Mapped[str | None] = mapped_column(String(500))
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+    employees: Mapped[list["Employee"]] = relationship(back_populates="department")
+
+    __table_args__ = (
+        # Names are unique per company ignoring case. Inactive departments keep their name reserved.
+        Index("uq_departments_company_name", "company_id", func.lower(name), unique=True),
+        # Target of the composite foreign key from employees (blocks cross-company links).
+        UniqueConstraint("company_id", "id", name="uq_departments_company_id_id"),
+        CheckConstraint("length(btrim(name)) > 0", name="ck_departments_name_not_blank"),
+    )
+
+
+class Employee(UUIDMixin, TimestampMixin, TenantMixin, db.Model):
+    __tablename__ = "employees"
+
+    department_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False, index=True)
+    full_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    employee_code: Mapped[str | None] = mapped_column(String(50))  # shown as "Employee ID"
+    job_title: Mapped[str | None] = mapped_column(String(120))
+    work_email: Mapped[str | None] = mapped_column(String(254))
+    work_phone: Mapped[str | None] = mapped_column(String(30))
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+    department: Mapped[Department] = relationship(back_populates="employees")
+
+    __table_args__ = (
+        # An employee can only belong to a department of the same company.
+        ForeignKeyConstraint(
+            ["company_id", "department_id"],
+            ["departments.company_id", "departments.id"],
+            name="fk_employees_department",
+            ondelete="RESTRICT",
+        ),
+        # Employee ID is optional; when given it is unique per company (NULLs never collide).
+        Index(
+            "uq_employees_company_employee_code", "company_id", func.lower(employee_code), unique=True
+        ),
+        CheckConstraint("length(btrim(full_name)) > 0", name="ck_employees_full_name_not_blank"),
+        CheckConstraint(
+            "employee_code IS NULL OR length(btrim(employee_code)) > 0",
+            name="ck_employees_employee_code_not_blank",
+        ),
+    )

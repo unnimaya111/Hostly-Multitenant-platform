@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" role="img" aria-label="Hostly">
+  <style>
+    .arch { fill: #0b5f58; }
+    .glyph { fill: #ffffff; }
+    .guest { fill: #e0a64a; }
+    @media (prefers-color-scheme: dark) {
+      .arch { fill: #3fb3a8; }
+      .glyph { fill: #0f1716; }
+      .guest { fill: #0f1716; }
+    }
+  </style>
+  <path class="arch" d="M4 29V15a12 12 0 0 1 24 0v14z"/>
+  <rect class="glyph" x="9.5" y="11" width="3" height="13" rx="1.5"/>
+  <rect class="glyph" x="19.5" y="11" width="3" height="13" rx="1.5"/>
+  <rect class="glyph" x="9.5" y="16" width="7.1" height="3" rx="1.5"/>
+  <circle class="guest" cx="18.05" cy="17.5" r="1.15"/>
+</svg>

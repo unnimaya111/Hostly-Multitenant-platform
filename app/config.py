@@ -1,0 +1,90 @@
+"""Configuration classes. Secrets and database URLs come from environment variables only.
+
+Hostly uses PostgreSQL in every environment. There is no SQLite fallback.
+"""
+import os
+
+from dotenv import load_dotenv
+
+# Load .env before any class below reads the environment.
+load_dotenv()
+
+POSTGRES_DRIVER_PREFIX = "postgresql+psycopg://"
+
+
+def normalise_database_url(url: str | None) -> str | None:
+    """Return a SQLAlchemy URL that uses the psycopg 3 driver, or None if empty."""
+    url = (url or "").strip()
+    if not url:
+        return None
+    for prefix in ("postgres://", "postgresql://"):
+        if url.startswith(prefix):
+            return POSTGRES_DRIVER_PREFIX + url[len(prefix):]
+    return url
+
+
+class Config:
+    PRODUCT_NAME = "Hostly"
+    SECRET_KEY = os.environ.get("SECRET_KEY")
+    SQLALCHEMY_DATABASE_URI = normalise_database_url(os.environ.get("DATABASE_URL"))
+    SQLALCHEMY_ENGINE_OPTIONS = {"pool_pre_ping": True}  # noqa: RUF012
+    SQLALCHEMY_TRACK_MODIFICATIONS = False
+    MAX_CONTENT_LENGTH = 2 * 1024 * 1024
+    SESSION_COOKIE_HTTPONLY = True
+    SESSION_COOKIE_SAMESITE = "Lax"
+    RATELIMIT_STORAGE_URI = "memory://"
+
+    @classmethod
+    def validate(cls) -> None:
+        uri = cls.SQLALCHEMY_DATABASE_URI
+        if not uri:
+            raise RuntimeError(
+                "DATABASE_URL is not set. Copy .env.example to .env and point it at PostgreSQL."
+            )
+        if not uri.startswith(POSTGRES_DRIVER_PREFIX):
+            raise RuntimeError("Hostly requires PostgreSQL (postgresql+psycopg://).")
+
+
+class DevelopmentConfig(Config):
+    ENVIRONMENT = "development"
+    DEBUG = True
+    SECRET_KEY = os.environ.get("SECRET_KEY") or "dev-only-not-for-production"
+
+
+class TestingConfig(Config):
+    ENVIRONMENT = "testing"
+    TESTING = True
+    SECRET_KEY = "test-secret"
+    # A separate PostgreSQL database, so tests can never touch development data.
+    SQLALCHEMY_DATABASE_URI = normalise_database_url(
+        os.environ.get("TEST_DATABASE_URL")
+    ) or "postgresql+psycopg://hostly_test:hostly_test@localhost:5432/hostly_test"
+    WTF_CSRF_ENABLED = False
+    RATELIMIT_ENABLED = False
+
+    @classmethod
+    def validate(cls) -> None:
+        super().validate()
+        if cls.SQLALCHEMY_DATABASE_URI == normalise_database_url(os.environ.get("DATABASE_URL")):
+            raise RuntimeError("TEST_DATABASE_URL must not be the same as DATABASE_URL.")
+
+
+class ProductionConfig(Config):
+    ENVIRONMENT = "production"
+    SESSION_COOKIE_SECURE = True
+    PREFERRED_URL_SCHEME = "https"
+
+    @classmethod
+    def validate(cls) -> None:
+        if not os.environ.get("SECRET_KEY"):
+            raise RuntimeError("SECRET_KEY must be set in production.")
+        if not os.environ.get("DATABASE_URL"):
+            raise RuntimeError("DATABASE_URL must be set in production.")
+        super().validate()
+
+
+CONFIGS = {
+    "development": DevelopmentConfig,
+    "testing": TestingConfig,
+    "production": ProductionConfig,
+}

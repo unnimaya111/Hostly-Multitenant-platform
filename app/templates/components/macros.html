@@ -34,6 +34,15 @@
 <span class="chip {{ 'chip-approved' if is_active else 'chip-cancelled' }}">{{ 'Active' if is_active else 'Inactive' }}</span>
 {% endmacro %}
 
+{% macro textarea_field(label, name, rows=3, hint='', error='', value='', required=False) %}
+<div class="field">
+  <label for="{{ name }}">{{ label }}</label>
+  <textarea class="input" id="{{ name }}" name="{{ name }}" rows="{{ rows }}"{% if required %} required{% endif %}{% if error %} aria-invalid="true" aria-describedby="{{ name }}-error"{% endif %}>{{ value }}</textarea>
+  {% if hint %}<span class="hint">{{ hint }}</span>{% endif %}
+  {% if error %}<span class="error" id="{{ name }}-error">{{ error }}</span>{% endif %}
+</div>
+{% endmacro %}
+
 {% macro flash_messages() %}
 {% for category, message in get_flashed_messages(with_categories=true) %}
 <div class="alert {{ 'alert-error' if category == 'error' else 'alert-success' }}" role="{{ 'alert' if category == 'error' else 'status' }}">{{ message }}</div>

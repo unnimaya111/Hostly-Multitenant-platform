@@ -72,7 +72,7 @@ def test_access_portal_has_three_tabs_and_no_employee_login(client):
 def test_access_portal_separates_company_login_and_registration(client):
     html = client.get("/access?tab=company").get_data(as_text=True)
     assert "Company Login" in html and "Register your company" in html
-    assert html.count("Register your company") == 1
+    assert 'href="/register"' in html
     assert 'data-active-tab="company"' in html
 
 
@@ -87,7 +87,8 @@ def test_access_portal_enables_only_the_entry_points_that_work(client):
     assert 'action="/platform/login"' in html
     assert 'name="email"' in html and 'name="password"' in html
     assert 'action="/access/company"' in html
-    assert html.count("disabled") == 2  # company registration (Stage 2) and visitor sign-in (Stage 4)
+    assert 'href="/register"' in html
+    assert html.count("disabled") == 1  # visitor sign-in comes in Stage 4
     assert "opens in the next release" in html.lower()
 
 

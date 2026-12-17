@@ -1,10 +1,36 @@
-"""Platform Manager sign-in and workspace."""
-from flask import Blueprint, g, redirect, render_template, request, url_for
+"""Platform Manager sign-in, application review, company governance, and account password management."""
+from datetime import UTC
+
+from flask import (
+    Blueprint,
+    abort,
+    flash,
+    g,
+    make_response,
+    redirect,
+    render_template,
+    request,
+    send_file,
+    url_for,
+)
 from sqlalchemy import func, select
 
 from app.extensions import db, limiter
-from app.models.accounts import PlatformManager
-from app.models.company import ApplicationStatus, Company, CompanyApplication, CompanyStatus
+from app.models.accounts import (
+    PlatformManager,
+    StaffRole,
+    StaffToken,
+    StaffUser,
+    TokenPurpose,
+)
+from app.models.company import (
+    ApplicationDocument,
+    ApplicationStatus,
+    Company,
+    CompanyApplication,
+    CompanyStatus,
+)
+from app.models.system import AuditLog
 from app.security.auth import (
     COOKIES,
     check_credentials,
@@ -14,11 +40,42 @@ from app.security.auth import (
     start_session,
 )
 from app.security.permissions import get_platform_manager, platform_required
-from app.services import audit
+from app.services import audit, onboarding, staff_accounts
 
 bp = Blueprint("platform", __name__, url_prefix="/platform")
 
-NAV = [{"key": "overview", "label": "Overview", "href": "/platform/"}]
+PAGE_SIZE = 25
+NAV = [
+    {"key": "overview", "label": "Overview", "href": "/platform/"},
+    {"key": "applications", "label": "Applications", "href": "/platform/applications"},
+    {"key": "companies", "label": "Companies", "href": "/platform/companies"},
+    {"key": "audit", "label": "Audit", "href": "/platform/audit"},
+    {"key": "password", "label": "Password", "href": "/platform/account/password"},
+]
+
+APP_STATUS_LABELS = {
+    ApplicationStatus.PENDING.value: "Pending",
+    ApplicationStatus.UNDER_REVIEW.value: "Under Review",
+    ApplicationStatus.INFORMATION_REQUESTED.value: "Information Requested",
+    ApplicationStatus.APPROVED.value: "Approved",
+    ApplicationStatus.REJECTED.value: "Rejected",
+    ApplicationStatus.CANCELLED.value: "Cancelled",
+}
+
+
+def _when(moment) -> str:
+    return moment.astimezone(UTC).strftime("%d %b %Y, %H:%M UTC") if moment else "—"
+
+
+def _platform_context(active: str) -> dict:
+    return {
+        "shell_class": "platform",
+        "nav_items": NAV,
+        "active": active,
+        "user_name": g.platform_manager.full_name,
+        "user_role": g.platform_manager.role_label,
+        "logout_url": url_for("platform.logout"),
+    }
 
 
 @bp.route("/login", methods=["GET", "POST"])
@@ -84,18 +141,421 @@ def overview():
             select(CompanyApplication.status, func.count()).group_by(CompanyApplication.status)
         ).all()
     )
-    waiting = applications.get(ApplicationStatus.PENDING.value, 0) + applications.get(
-        ApplicationStatus.UNDER_REVIEW.value, 0
+    waiting = (
+        applications.get(ApplicationStatus.PENDING.value, 0)
+        + applications.get(ApplicationStatus.UNDER_REVIEW.value, 0)
+        + applications.get(ApplicationStatus.INFORMATION_REQUESTED.value, 0)
     )
     return render_template(
         "platform/overview.html",
-        shell_class="platform",
-        nav_items=NAV,
-        active="overview",
-        user_name=g.platform_manager.full_name,
-        user_role=g.platform_manager.role_label,
-        logout_url=url_for("platform.logout"),
         total_companies=sum(companies.values()),
         active_companies=companies.get(CompanyStatus.ACTIVE.value, 0),
         waiting=waiting,
+        **_platform_context("overview"),
     )
+
+
+@bp.get("/applications")
+@platform_required
+def applications():
+    status = request.args.get("status", "all")
+    valid_statuses = {s.value for s in ApplicationStatus}
+    if status != "all" and status not in valid_statuses:
+        status = "all"
+    page = max(1, request.args.get("page", type=int) or 1)
+
+    stmt = select(CompanyApplication).order_by(CompanyApplication.created_at.desc())
+    count_stmt = select(func.count(CompanyApplication.id))
+    if status != "all":
+        stmt = stmt.where(CompanyApplication.status == status)
+        count_stmt = count_stmt.where(CompanyApplication.status == status)
+
+    total = db.session.execute(count_stmt).scalar_one()
+    pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
+    page = min(page, pages)
+    rows = db.session.execute(stmt.offset((page - 1) * PAGE_SIZE).limit(PAGE_SIZE)).scalars().all()
+    return render_template(
+        "platform/applications.html",
+        rows=rows,
+        status=status,
+        status_options=[("all", "All")] + [(s.value, APP_STATUS_LABELS[s.value]) for s in ApplicationStatus],
+        status_labels=APP_STATUS_LABELS,
+        page=page,
+        pages=pages,
+        total=total,
+        when=_when,
+        **_platform_context("applications"),
+    )
+
+
+def _application_or_404(application_id) -> CompanyApplication:
+    app_row = db.session.get(CompanyApplication, application_id)
+    if app_row is None:
+        abort(404)
+    return app_row
+
+
+def _render_application_detail(
+    application: CompanyApplication,
+    *,
+    one_time_link: tuple[str, str] | None = None,
+    error: str | None = None,
+    code: int = 200,
+):
+    response = make_response(
+        render_template(
+            "platform/application_detail.html",
+            application=application,
+            company=application.company,
+            documents=application.documents,
+            reviews=application.reviews,
+            status_labels=APP_STATUS_LABELS,
+            can_decide=application.status in onboarding.ACTIVE_APPLICATION_STATES,
+            can_start_review=application.status == ApplicationStatus.PENDING.value,
+            one_time_link=one_time_link,
+            error=error,
+            when=_when,
+            **_platform_context("applications"),
+        ),
+        code,
+    )
+    if one_time_link is not None:
+        staff_accounts.no_store(response)
+    return response
+
+
+@bp.get("/applications/<uuid:application_id>")
+@platform_required
+def application_detail(application_id):
+    return _render_application_detail(_application_or_404(application_id))
+
+
+@bp.post("/applications/<uuid:application_id>/review")
+@platform_required
+def application_start_review(application_id):
+    application = _application_or_404(application_id)
+    err = onboarding.start_review(application, g.platform_manager)
+    flash(err or "Application moved to Under Review.", "error" if err else "success")
+    return redirect(url_for("platform.application_detail", application_id=application.id))
+
+
+@bp.post("/applications/<uuid:application_id>/approve")
+@platform_required
+def application_approve(application_id):
+    application = _application_or_404(application_id)
+    raw_invite, err = onboarding.approve_application(application, g.platform_manager)
+    if err:
+        flash(err, "error")
+        return redirect(url_for("platform.application_detail", application_id=application.id))
+    invite_url = url_for(
+        "company.accept_invite",
+        slug=application.company.slug,
+        token=raw_invite,
+        _external=True,
+    )
+    flash("Application approved and company workspace activated.", "success")
+    return _render_application_detail(
+        application,
+        one_time_link=("First Company Admin invitation link (72 hours, shown once)", invite_url),
+    )
+
+
+@bp.post("/applications/<uuid:application_id>/request-info")
+@platform_required
+def application_request_info(application_id):
+    application = _application_or_404(application_id)
+    raw_token, err = onboarding.request_information(
+        application, g.platform_manager, request.form.get("message")
+    )
+    if err:
+        return _render_application_detail(application, error=err, code=422)
+    response_url = url_for("public.respond_info_request", token=raw_token, _external=True)
+    flash("Additional information requested.", "success")
+    return _render_application_detail(
+        application,
+        one_time_link=("Private one-time response link (7 days, shown once)", response_url),
+    )
+
+
+@bp.post("/applications/<uuid:application_id>/reject")
+@platform_required
+def application_reject(application_id):
+    application = _application_or_404(application_id)
+    err = onboarding.reject_application(application, g.platform_manager, request.form.get("reason"))
+    if err:
+        return _render_application_detail(application, error=err, code=422)
+    flash("Application was rejected.", "success")
+    return redirect(url_for("platform.application_detail", application_id=application.id))
+
+
+@bp.post("/applications/<uuid:application_id>/cancel")
+@platform_required
+def application_cancel(application_id):
+    application = _application_or_404(application_id)
+    err = onboarding.cancel_application(application, g.platform_manager, request.form.get("reason"))
+    flash(err or "Application was cancelled.", "error" if err else "success")
+    return redirect(url_for("platform.application_detail", application_id=application.id))
+
+
+@bp.get("/applications/<uuid:application_id>/documents/<uuid:document_id>")
+@platform_required
+def application_document_download(application_id, document_id):
+    application = _application_or_404(application_id)
+    doc = db.session.execute(
+        select(ApplicationDocument).where(
+            ApplicationDocument.id == document_id,
+            ApplicationDocument.application_id == application.id,
+            ApplicationDocument.company_id == application.company_id,
+        )
+    ).scalar_one_or_none()
+    if doc is None:
+        abort(404)
+    path = onboarding.resolve_document_file(doc)
+    if path is None:
+        abort(404)
+    response = make_response(
+        send_file(
+            path,
+            mimetype=doc.content_type,
+            as_attachment=True,
+            download_name=doc.original_filename,
+        )
+    )
+    return staff_accounts.no_store(response)
+
+
+@bp.get("/companies")
+@platform_required
+def companies():
+    status = request.args.get("status", "all")
+    valid = {s.value for s in CompanyStatus}
+    if status != "all" and status not in valid:
+        status = "all"
+    page = max(1, request.args.get("page", type=int) or 1)
+    stmt = select(Company).order_by(Company.created_at.desc())
+    count_stmt = select(func.count(Company.id))
+    if status != "all":
+        stmt = stmt.where(Company.status == status)
+        count_stmt = count_stmt.where(Company.status == status)
+    total = db.session.execute(count_stmt).scalar_one()
+    pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
+    page = min(page, pages)
+    rows = db.session.execute(stmt.offset((page - 1) * PAGE_SIZE).limit(PAGE_SIZE)).scalars().all()
+    return render_template(
+        "platform/companies.html",
+        rows=rows,
+        status=status,
+        status_options=[("all", "All")] + [(s.value, s.value.title()) for s in CompanyStatus],
+        page=page,
+        pages=pages,
+        total=total,
+        when=_when,
+        **_platform_context("companies"),
+    )
+
+
+def _company_or_404(company_id) -> Company:
+    company = db.session.get(Company, company_id)
+    if company is None:
+        abort(404)
+    return company
+
+
+def _render_company_detail(
+    company: Company,
+    *,
+    one_time_link: tuple[str, str] | None = None,
+    form: dict | None = None,
+    errors: dict | None = None,
+    code: int = 200,
+):
+    # D2 RLS allows Platform Manager to read only company_admin rows and tokens.
+    admins = db.session.execute(
+        select(StaffUser)
+        .where(
+            StaffUser.company_id == company.id,
+            StaffUser.role == StaffRole.COMPANY_ADMIN.value,
+        )
+        .order_by(StaffUser.created_at.asc())
+    ).scalars().all()
+    open_invites = db.session.execute(
+        select(StaffToken)
+        .where(
+            StaffToken.company_id == company.id,
+            StaffToken.purpose == TokenPurpose.INVITE.value,
+            StaffToken.used_at.is_(None),
+            StaffToken.revoked_at.is_(None),
+        )
+        .order_by(StaffToken.created_at.desc())
+    ).scalars().all()
+    invite_by_user = {tok.staff_user_id: tok for tok in open_invites}
+    response = make_response(
+        render_template(
+            "platform/company_detail.html",
+            company=company,
+            admins=admins,
+            invite_by_user=invite_by_user,
+            one_time_link=one_time_link,
+            form=form or {},
+            errors=errors or {},
+            when=_when,
+            **_platform_context("companies"),
+        ),
+        code,
+    )
+    if one_time_link is not None:
+        staff_accounts.no_store(response)
+    return response
+
+
+@bp.get("/companies/<uuid:company_id>")
+@platform_required
+def company_detail(company_id):
+    return _render_company_detail(_company_or_404(company_id))
+
+
+@bp.post("/companies/<uuid:company_id>/suspend")
+@platform_required
+def company_suspend(company_id):
+    company = _company_or_404(company_id)
+    err = onboarding.suspend_company(company, g.platform_manager, request.form.get("reason"))
+    flash(err or "Company suspended and active staff sessions revoked.", "error" if err else "success")
+    return redirect(url_for("platform.company_detail", company_id=company.id))
+
+
+@bp.post("/companies/<uuid:company_id>/reactivate")
+@platform_required
+def company_reactivate(company_id):
+    company = _company_or_404(company_id)
+    err = onboarding.reactivate_company(company, g.platform_manager)
+    flash(err or "Company reactivated. Staff must sign in again.", "error" if err else "success")
+    return redirect(url_for("platform.company_detail", company_id=company.id))
+
+
+@bp.post("/companies/<uuid:company_id>/admins/invite")
+@platform_required
+def company_admin_invite(company_id):
+    company = _company_or_404(company_id)
+    admin_user, raw_token, errors = staff_accounts.invite_staff_member(
+        company,
+        role=StaffRole.COMPANY_ADMIN,
+        full_name=request.form.get("full_name"),
+        email=request.form.get("email"),
+        actor_audience="platform",
+        actor_id=g.platform_manager.id,
+    )
+    if errors or admin_user is None:
+        return _render_company_detail(
+            company,
+            form={"full_name": request.form.get("full_name", ""), "email": request.form.get("email", "")},
+            errors=errors,
+            code=422,
+        )
+    invite_url = url_for("company.accept_invite", slug=company.slug, token=raw_token, _external=True)
+    flash(f"Invitation created for {admin_user.full_name}.", "success")
+    return _render_company_detail(
+        company,
+        one_time_link=("Company Admin invitation link (72 hours, shown once)", invite_url),
+    )
+
+
+@bp.post("/companies/<uuid:company_id>/admins/<uuid:user_id>/disable")
+@platform_required
+def company_admin_disable(company_id, user_id):
+    company = _company_or_404(company_id)
+    admin_user = db.session.execute(
+        select(StaffUser).where(
+            StaffUser.company_id == company.id,
+            StaffUser.id == user_id,
+            StaffUser.role == StaffRole.COMPANY_ADMIN.value,
+        )
+    ).scalar_one_or_none()
+    if admin_user is None:
+        abort(404)
+    err = staff_accounts.disable_staff_account(
+        company, admin_user, actor_audience="platform", actor_id=g.platform_manager.id
+    )
+    flash(err or "Company Admin account disabled and sessions revoked.", "error" if err else "success")
+    return redirect(url_for("platform.company_detail", company_id=company.id))
+
+
+@bp.post("/companies/<uuid:company_id>/admins/<uuid:user_id>/reset")
+@platform_required
+def company_admin_reset(company_id, user_id):
+    company = _company_or_404(company_id)
+    admin_user = db.session.execute(
+        select(StaffUser).where(
+            StaffUser.company_id == company.id,
+            StaffUser.id == user_id,
+            StaffUser.role == StaffRole.COMPANY_ADMIN.value,
+        )
+    ).scalar_one_or_none()
+    if admin_user is None:
+        abort(404)
+    raw_token, err = staff_accounts.issue_staff_reset(
+        company, admin_user, actor_audience="platform", actor_id=g.platform_manager.id
+    )
+    if err:
+        flash(err, "error")
+        return redirect(url_for("platform.company_detail", company_id=company.id))
+    reset_url = url_for("company.reset_password", slug=company.slug, token=raw_token, _external=True)
+    flash(f"One-hour password reset link created for {admin_user.full_name}.", "success")
+    return _render_company_detail(
+        company,
+        one_time_link=("Company Admin password reset link (1 hour, shown once)", reset_url),
+    )
+
+
+@bp.post("/companies/<uuid:company_id>/invitations/<uuid:token_id>/revoke")
+@platform_required
+def company_admin_invite_revoke(company_id, token_id):
+    company = _company_or_404(company_id)
+    err = staff_accounts.revoke_staff_token(
+        company, token_id, actor_audience="platform", actor_id=g.platform_manager.id
+    )
+    flash(err or "Invitation link revoked.", "error" if err else "success")
+    return redirect(url_for("platform.company_detail", company_id=company.id))
+
+
+@bp.get("/audit")
+@platform_required
+def audit_log():
+    page = max(1, request.args.get("page", type=int) or 1)
+    total = db.session.execute(select(func.count(AuditLog.id))).scalar_one()
+    pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
+    page = min(page, pages)
+    rows = db.session.execute(
+        select(AuditLog).order_by(AuditLog.created_at.desc()).offset((page - 1) * PAGE_SIZE).limit(PAGE_SIZE)
+    ).scalars().all()
+    return render_template(
+        "platform/audit.html",
+        rows=rows,
+        page=page,
+        pages=pages,
+        total=total,
+        when=_when,
+        **_platform_context("audit"),
+    )
+
+
+@bp.route("/account/password", methods=["GET", "POST"])
+@platform_required
+def change_password():
+    errors = {}
+    if request.method == "POST":
+        errors = staff_accounts.change_own_password(
+            "platform",
+            g.platform_manager,
+            g.auth_session.id,
+            request.form.get("current_password", ""),
+            request.form.get("new_password", ""),
+            request.form.get("confirm_password", ""),
+        )
+        if not errors:
+            flash("Password updated. Other active sessions were signed out.", "success")
+            return redirect(url_for("platform.change_password"))
+    return render_template(
+        "platform/password.html",
+        errors=errors,
+        **_platform_context("password"),
+    ), (422 if errors else 200)

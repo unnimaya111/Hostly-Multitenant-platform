@@ -89,7 +89,7 @@
     </div>
     <div class="portal-subactions" aria-label="Company Portal options">
       <a class="btn btn-secondary is-selected" href="#company-address">Company Login</a>
-      <button class="btn btn-secondary" type="button" disabled>Register your company</button>
+      <a class="btn btn-secondary" href="{{ url_for('public.register') }}">Register your company</a>
     </div>
     <p class="portal-panel-desc">Company Admins and Receptionists enter their company address below to sign in. Your role decides what you see.</p>
     <form class="form" method="get" action="{{ url_for('public.find_company') }}">
@@ -102,7 +102,7 @@
     </form>
     <div class="row portal-note">
       <a class="btn btn-quiet" href="{{ url_for('public.companies') }}">Search companies by name</a>
-      <span class="muted">Registration opens in the next release (Stage 2).</span>
+      <span class="muted">New companies submit an application for platform review.</span>
     </div>
   </section>
 

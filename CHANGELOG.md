@@ -2,6 +2,18 @@
 
 All notable changes to Hostly are recorded by stage.
 
+## Stage 2 — Onboarding, Accounts & Platform Restrictions
+
+- Added chained Alembic migration `bf99e1e4e132` (`stage 2 onboarding tokens and d2 rls`):
+  - Extended `company_applications` with `proposed_departments`, `staffing_needs`, and `employee_count`.
+  - Added `staff_tokens` (72h invitations, 1h resets) and `application_response_tokens` (168h / 7-day info-request responses) with composite company foreign keys and forced RLS.
+  - Enforced **D2** platform RLS restrictions: removed platform access from `departments` and `employees`, restricted `staff_users` and `staff_tokens` platform access to `role = 'company_admin'` only, and restricted `audit_logs` platform reads to platform/system events (`company_id IS NULL OR actor_audience IN ('platform', 'system')`).
+- Implemented public company registration (`/register`) and private 168-hour one-time information-request response flow (`/register/respond/<token>`) with `Cache-Control: no-store` and applicant reference + email verification; enabled `Register your company` on `/access`.
+- Implemented secure document uploads outside `static/` (`instance/uploads/` or `UPLOAD_FOLDER`) with magic-byte content verification (`%PDF-`, JPEG `FF D8 FF`, PNG `89 50 4E 47 0D 0A 1A 0A`), extension/content matching, 2 MB limit, random server filenames, orphan-file cleanup on error, and authorised Platform Manager attachment downloads.
+- Implemented Platform Manager application review (`/platform/applications`), approval (pending `company_admin` + 72h D3 invite link shown once), rejection (preserving `/c/<slug>/login` reason), information request (168h single-use link shown once), cancellation, company suspension/reactivation (immediate session revocation on suspend), Company Admin invite/disable/1h reset (`/platform/companies/<id>`), platform audit log (`/platform/audit`), password change (`/platform/account/password`), and `recover-platform-manager` CLI command.
+- Implemented Company Admin receptionist management (`/c/<slug>/app/receptionists`: invite, revoke, disable with immediate session revocation, 1h reset, and platform-issued admin invitation notices), staff activation (`/c/<slug>/invite/<token>`), password reset (`/c/<slug>/reset/<token>`), and self-service password change (`/c/<slug>/app/account/password`), plus grouped sidebar navigation and new `/_design` components.
+- Updated `tests/conftest.py` (`ALL_TABLES` and tenant-context `Seed` helpers), D2 RLS assertions in `tests/security/test_tenant_isolation.py` and existing tests, and added comprehensive Stage 2 tests in `tests/unit/test_onboarding_and_accounts.py`.
+
 ## Stage 1 — Public Website
 
 - Updated public navigation in `app/templates/layouts/public.html` with `Contact` before `Access Portal`, expanded footer links (`/about`, `/features`, `/how-it-works`, `/companies`, `/contact`, `/access`), and added a responsive mobile menu toggle button (plus mobile menu toggle in `app/templates/layouts/workspace.html`).

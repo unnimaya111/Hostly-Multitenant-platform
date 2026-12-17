@@ -20,17 +20,20 @@ from app.models import (
 )
 from app.models.base import utcnow
 from app.security.auth import hash_password
-from app.security.tenancy import platform_context
+from app.security.tenancy import platform_context, tenant_context
 
 PASSWORD = "correct horse battery staple"
 ALL_TABLES = (
-    "audit_logs, application_reviews, application_documents, company_applications, "
-    "employees, departments, staff_users, auth_sessions, platform_managers, companies"
+    "audit_logs, application_response_tokens, application_reviews, application_documents, "
+    "company_applications, employees, departments, staff_tokens, staff_users, "
+    "auth_sessions, platform_managers, companies"
 )
 
 @pytest.fixture()
-def app():
-    return create_app("testing")
+def app(tmp_path):
+    application = create_app("testing")
+    application.config["UPLOAD_FOLDER"] = str(tmp_path / "uploads")
+    return application
 
 @pytest.fixture()
 def client(app):
@@ -65,17 +68,25 @@ class Seed:
     def __init__(self, app, password_hash):
         self.app = app
         self.password_hash = password_hash
+        self._owners = {}
+        self._companies = []
 
     def _save(self, obj):
-        with self.app.app_context(), platform_context():
+        company_id = getattr(obj, "company_id", None)
+        ctx = tenant_context(company_id) if company_id is not None else platform_context()
+        with self.app.app_context(), ctx:
             db.session.add(obj)
             db.session.flush()
             new_id = obj.id
+            if company_id is not None:
+                self._owners[new_id] = company_id
             db.session.commit()
         return new_id
 
     def company(self, slug="acme", status="active", name="Acme Ltd"):
-        return self._save(Company(slug=slug, legal_name=name, display_name=name, status=status))
+        cid = self._save(Company(slug=slug, legal_name=name, display_name=name, status=status))
+        self._companies.append(cid)
+        return cid
 
     def application(self, company_id, status="pending", reference=None):
         return self._save(
@@ -137,7 +148,8 @@ class Seed:
 
     def set_active(self, model, record_id, active):
         """Change a department or employee status directly (as a maintenance task would)."""
-        with self.app.app_context(), platform_context():
+        company_id = self._owners[record_id]
+        with self.app.app_context(), tenant_context(company_id):
             db.session.get(model, record_id).is_active = active
             db.session.commit()
 
@@ -146,9 +158,10 @@ class Seed:
             PlatformManager(email=email, full_name="Pat Manager", password_hash=self.password_hash)
         )
 
-    def read(self, fn):
-        """Run a read as the platform so row level security does not hide anything."""
-        with self.app.app_context(), platform_context():
+    def read(self, fn, company_id=None):
+        """Run a read in a specific tenant context, or platform context when company_id is None."""
+        ctx = tenant_context(company_id) if company_id is not None else platform_context()
+        with self.app.app_context(), ctx:
             return fn()
 
 def _wipe(app):

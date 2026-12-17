@@ -14,6 +14,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
+    Integer,
     String,
     Text,
     UniqueConstraint,
@@ -22,7 +23,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.extensions import db
-from app.models.base import TenantMixin, TimestampMixin, UUIDMixin, check_in
+from app.models.base import TenantMixin, TimestampMixin, UUIDMixin, check_in, utcnow
 
 
 class CompanyStatus(str, enum.Enum):
@@ -99,6 +100,9 @@ class CompanyApplication(UUIDMixin, TimestampMixin, TenantMixin, db.Model):
     rep_designation: Mapped[str] = mapped_column(String(80), nullable=False)
     rep_email: Mapped[str] = mapped_column(String(254), nullable=False)
     rep_phone: Mapped[str | None] = mapped_column(String(30))
+    proposed_departments: Mapped[str | None] = mapped_column(Text)
+    staffing_needs: Mapped[str | None] = mapped_column(Text)
+    employee_count: Mapped[int | None] = mapped_column(Integer)
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
@@ -107,11 +111,18 @@ class CompanyApplication(UUIDMixin, TimestampMixin, TenantMixin, db.Model):
     reviews: Mapped[list["ApplicationReview"]] = relationship(
         back_populates="application", order_by="ApplicationReview.created_at"
     )
+    response_tokens: Mapped[list["ApplicationResponseToken"]] = relationship(
+        back_populates="application"
+    )
 
     __table_args__ = (
         UniqueConstraint("company_id", name="uq_company_applications_company"),
         UniqueConstraint("company_id", "id", name="uq_company_applications_company_id_id"),
         CheckConstraint(check_in("status", ApplicationStatus), name="ck_company_applications_status"),
+        CheckConstraint(
+            "employee_count IS NULL OR employee_count >= 1",
+            name="ck_company_applications_employee_count",
+        ),
     )
 
 
@@ -167,5 +178,32 @@ class ApplicationReview(UUIDMixin, TenantMixin, db.Model):
             "action NOT IN ('rejected', 'information_requested') "
             "OR (message IS NOT NULL AND length(btrim(message)) > 0)",
             name="ck_application_reviews_message_required",
+        ),
+    )
+
+
+class ApplicationResponseToken(UUIDMixin, TenantMixin, db.Model):
+    """Single-use, expiring (168h) response token for information requests."""
+
+    __tablename__ = "application_response_tokens"
+
+    application_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False, index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    issued_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("platform_managers.id", ondelete="RESTRICT")
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    application: Mapped[CompanyApplication] = relationship(back_populates="response_tokens")
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["company_id", "application_id"],
+            ["company_applications.company_id", "company_applications.id"],
+            name="fk_application_response_tokens_application",
+            ondelete="CASCADE",
         ),
     )

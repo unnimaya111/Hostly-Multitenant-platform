@@ -1,0 +1,133 @@
+{% extends "layouts/workspace.html" %}
+{% from "components/macros.html" import textarea_field, flash_messages %}
+{% block title %}{{ company.display_name }} ({{ application.reference }}) | {{ config.PRODUCT_NAME }}{% endblock %}
+{% block content %}
+<div class="stack">
+  <div class="section-head">
+    <div>
+      <h1>{{ company.display_name }}</h1>
+      <p class="muted">Reference <strong class="num">{{ application.reference }}</strong> · <a href="{{ url_for('platform.applications') }}">Back to applications</a></p>
+    </div>
+    <span class="chip chip-{{ 'pending' if application.status in ('pending', 'under_review') else ('reschedule' if application.status == 'information_requested' else application.status) }}">{{ status_labels.get(application.status, application.status) }}</span>
+  </div>
+
+  {{ flash_messages() }}
+  {% if error %}<div class="alert alert-error" role="alert">{{ error }}</div>{% endif %}
+
+  {% if one_time_link %}
+  <section class="token-box" aria-live="polite">
+    <strong>{{ one_time_link[0] }}</strong>
+    <p class="muted">Copy and share this link now. It is stored as a hash only and cannot be shown again.</p>
+    <div class="token-url">{{ one_time_link[1] }}</div>
+  </section>
+  {% endif %}
+
+  <div class="g g-2">
+    <section class="panel stack" aria-label="Company details">
+      <h2>Organisation</h2>
+      <dl class="detail-list">
+        <dt>Legal name</dt><dd>{{ company.legal_name }}</dd>
+        <dt>Display name</dt><dd>{{ company.display_name }}</dd>
+        <dt>Address slug</dt><dd>/c/{{ company.slug }}</dd>
+        <dt>Type & industry</dt><dd>{{ application.company_type }} · {{ application.industry }}</dd>
+        <dt>Business email</dt><dd>{{ application.business_email }}</dd>
+        <dt>Business phone</dt><dd>{{ application.business_phone or '—' }}</dd>
+        <dt>Website</dt><dd>{{ application.website or '—' }}</dd>
+        <dt>Location</dt><dd>{{ application.city }}{% if application.state_region %}, {{ application.state_region }}{% endif %}, {{ application.country }}</dd>
+        <dt>Address</dt><dd>{{ application.address }}</dd>
+      </dl>
+    </section>
+
+    <section class="panel stack" aria-label="Representative and operations">
+      <h2>Representative and operations</h2>
+      <dl class="detail-list">
+        <dt>Representative</dt><dd>{{ application.rep_name }} ({{ application.rep_designation }})</dd>
+        <dt>Representative email</dt><dd>{{ application.rep_email }}</dd>
+        <dt>Representative phone</dt><dd>{{ application.rep_phone or '—' }}</dd>
+        <dt>Planned departments</dt><dd>{{ application.proposed_departments or '—' }}</dd>
+        <dt>Staffing needs</dt><dd>{{ application.staffing_needs or '—' }}</dd>
+        <dt>Employee count</dt><dd class="num">{{ application.employee_count or '—' }}</dd>
+        <dt>Submitted</dt><dd>{{ when(application.submitted_at or application.created_at) }}</dd>
+        <dt>Decided</dt><dd>{{ when(application.decided_at) }}</dd>
+      </dl>
+    </section>
+  </div>
+
+  <section class="panel stack" aria-label="Supporting documents">
+    <h2>Supporting documents</h2>
+    {% if documents %}
+    <div class="table-wrap"><table class="table">
+      <thead><tr><th>File</th><th>Type</th><th class="num">Size</th><th>Uploaded</th><th>Action</th></tr></thead>
+      <tbody>
+      {% for doc in documents %}
+        <tr>
+          <td>{{ doc.original_filename }}</td>
+          <td>{{ doc.content_type }}</td>
+          <td class="num">{{ doc.size_bytes }} B</td>
+          <td>{{ when(doc.created_at) }}</td>
+          <td><a class="btn btn-secondary btn-sm" href="{{ url_for('platform.application_document_download', application_id=application.id, document_id=doc.id) }}">Download</a></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    {% else %}
+    <p class="muted">No supporting documents attached.</p>
+    {% endif %}
+  </section>
+
+  {% if can_decide %}
+  <section class="panel form-panel stack" aria-label="Review decisions">
+    <h2>Review actions</h2>
+    <div class="row-actions">
+      {% if can_start_review %}
+      <form method="post" action="{{ url_for('platform.application_start_review', application_id=application.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="btn btn-secondary" type="submit">Start review</button>
+      </form>
+      {% endif %}
+      <form method="post" action="{{ url_for('platform.application_approve', application_id=application.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="btn btn-primary" type="submit">Approve application</button>
+      </form>
+    </div>
+
+    <form method="post" action="{{ url_for('platform.application_request_info', application_id=application.id) }}" class="stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      {{ textarea_field('Request additional information (creates a 7-day single-use response link)', 'message', rows=3, required=True) }}
+      <button class="btn btn-secondary" type="submit">Request information</button>
+    </form>
+
+    <form method="post" action="{{ url_for('platform.application_reject', application_id=application.id) }}" class="stack" data-confirm="Reject this application? The applicant will see the reason on their company sign-in page.">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      {{ textarea_field('Rejection reason (required; shown to applicant)', 'reason', rows=3, required=True) }}
+      <button class="btn btn-danger" type="submit">Reject application</button>
+    </form>
+
+    <form method="post" action="{{ url_for('platform.application_cancel', application_id=application.id) }}" data-confirm="Cancel this application permanently?">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn btn-secondary" type="submit">Cancel application</button>
+    </form>
+  </section>
+  {% endif %}
+
+  <section class="panel stack" aria-label="Review history">
+    <h2>Review history</h2>
+    {% if reviews %}
+    <div class="table-wrap"><table class="table">
+      <thead><tr><th>When</th><th>Action</th><th>Note</th></tr></thead>
+      <tbody>
+      {% for rev in reviews %}
+        <tr>
+          <td>{{ when(rev.created_at) }}</td>
+          <td>{{ rev.action.replace('_', ' ').title() }}</td>
+          <td>{{ rev.message or '—' }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    {% else %}
+    <p class="muted">No review events recorded.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

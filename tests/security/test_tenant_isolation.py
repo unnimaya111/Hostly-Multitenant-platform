@@ -2,7 +2,7 @@ import pytest
 from sqlalchemy import exc, select
 
 from app.extensions import db
-from app.models import AuditLog, CompanyApplication, StaffUser
+from app.models import AuditLog, CompanyApplication, Department, Employee, StaffUser
 from app.security.tenancy import platform_context, tenant_context
 from tests.conftest import login_platform, login_staff
 
@@ -26,7 +26,10 @@ def test_signed_in_staff_of_one_company_cannot_open_another_companys_pages(clien
     assert client.get("/c/acme-a/app/overview").status_code == 200
     assert client.get("/c/beta-b/app/overview").status_code == 403
     assert client.get("/c/beta-b/app/today").status_code == 403
-    audit = seed.read(lambda: db.session.scalars(select(AuditLog).where(AuditLog.action == "auth.cross_tenant_denied")).all())
+    audit = seed.read(
+        lambda: db.session.scalars(select(AuditLog).where(AuditLog.action == "auth.cross_tenant_denied")).all(),
+        company_id=a,
+    )
     assert len(audit) == 2 and all(row.company_id == a for row in audit)
 
 
@@ -77,9 +80,35 @@ def test_no_tenant_context_means_no_rows(app, two_companies):
         assert db.session.scalars(select(CompanyApplication)).all() == []
 
 
-def test_platform_context_sees_everything(app, two_companies):
+def test_platform_context_is_restricted_by_d2(app, two_companies, seed):
+    a, _ = two_companies
+    dept_a = seed.department(a, "HR")
+    seed.employee(a, dept_a, "Eva")
     with app.app_context(), platform_context():
-        assert len(db.session.scalars(select(StaffUser)).all()) == 3
+        # Platform sees applications and company_admin staff rows only, never receptionists or directory data.
+        assert len(db.session.scalars(select(CompanyApplication)).all()) == 2
+        staff_rows = db.session.scalars(select(StaffUser)).all()
+        assert {u.email for u in staff_rows} == {"admin@a.test", "admin@b.test"}
+        assert all(u.role == "company_admin" for u in staff_rows)
+        assert db.session.scalars(select(Department)).all() == []
+        assert db.session.scalars(select(Employee)).all() == []
+        # Platform cannot write a department or a receptionist row either.
+        db.session.add(Department(company_id=a, name="Illegal"))
+        with pytest.raises(exc.DBAPIError, match="row-level security"):
+            db.session.flush()
+        db.session.rollback()
+        db.session.add(
+            StaffUser(
+                company_id=a,
+                email="desk2@a.test",
+                full_name="Desk Two",
+                password_hash="!",
+                role="receptionist",
+            )
+        )
+        with pytest.raises(exc.DBAPIError, match="row-level security"):
+            db.session.flush()
+        db.session.rollback()
 
 
 def test_a_query_that_forgets_its_tenant_filter_still_cannot_leak(app, two_companies):
@@ -110,11 +139,18 @@ def test_cannot_move_a_row_to_another_company(app, two_companies):
 def test_audit_entries_are_readable_only_within_their_company(app, two_companies):
     a, b = two_companies
     with app.app_context(), platform_context():
-        db.session.add_all([AuditLog(action="x.a", company_id=a), AuditLog(action="x.b", company_id=b), AuditLog(action="x.platform")])
+        db.session.add_all([
+            AuditLog(action="x.a", actor_audience="staff", company_id=a),
+            AuditLog(action="x.b", actor_audience="staff", company_id=b),
+            AuditLog(action="x.invite_a", actor_audience="platform", company_id=a),
+            AuditLog(action="x.platform", actor_audience="platform"),
+        ])
         db.session.commit()
     with app.app_context():
         with tenant_context(a):
-            assert [r.action for r in db.session.scalars(select(AuditLog))] == ["x.a"]
+            assert [r.action for r in db.session.scalars(select(AuditLog))] == ["x.a", "x.invite_a"]
         with tenant_context(b):
             assert [r.action for r in db.session.scalars(select(AuditLog))] == ["x.b"]
+        with platform_context():
+            assert [r.action for r in db.session.scalars(select(AuditLog))] == ["x.invite_a", "x.platform"]
         assert db.session.scalars(select(AuditLog)).all() == []  # nothing without a context

@@ -1,7 +1,7 @@
 """Who may open which route. Every check happens on the server, not in the menu."""
 from functools import wraps
 
-from flask import abort, g, redirect, request, url_for
+from flask import abort, flash, g, redirect, request, url_for
 
 from app.extensions import db
 from app.models.accounts import AccountStatus, PlatformManager, StaffUser
@@ -27,8 +27,11 @@ def get_platform_manager() -> PlatformManager | None:
 def platform_required(view):
     @wraps(view)
     def wrapped(*args, **kwargs):
+        had_cookie = bool(request.cookies.get(COOKIES["platform"][0]))
         manager = get_platform_manager()
         if manager is None:
+            if had_cookie:
+                flash("Your session ended or expired. Please sign in again.", "error")
             return redirect(url_for("platform.login"))
         g.platform_manager = manager
         grant_platform_access()
@@ -58,8 +61,11 @@ def staff_required(*roles: str):
         @wraps(view)
         def wrapped(*args, **kwargs):
             company = g.company
+            had_cookie = bool(request.cookies.get(COOKIES["staff"][0]))
             session = _session("staff")
             if session is None:
+                if had_cookie:
+                    flash("Your session ended or expired. Please sign in again.", "error")
                 return redirect(url_for("company.login", slug=company.slug))
             if session.company_id != company.id:
                 audit.record(
@@ -75,6 +81,8 @@ def staff_required(*roles: str):
             if user is None:
                 end_session("staff", request.cookies.get(COOKIES["staff"][0]))
                 db.session.commit()
+                if had_cookie:
+                    flash("Your session ended or expired. Please sign in again.", "error")
                 return redirect(url_for("company.login", slug=company.slug))
             if roles and user.role not in roles:
                 audit.record(

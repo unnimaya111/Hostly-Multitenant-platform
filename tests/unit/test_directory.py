@@ -39,21 +39,35 @@ def two(seed, client, acme):
 
 
 def audit_rows(seed, action):
-    return seed.read(
-        lambda: list(
-            db.session.scalars(
-                select(AuditLog).where(AuditLog.action == action).order_by(AuditLog.created_at)
+    results = []
+    for cid in seed._companies:
+        results.extend(
+            seed.read(
+                lambda: list(
+                    db.session.scalars(
+                        select(AuditLog).where(AuditLog.action == action).order_by(AuditLog.created_at)
+                    )
+                ),
+                company_id=cid,
             )
         )
-    )
+    return results
 
 
 def rows(seed, model):
-    return seed.read(lambda: list(db.session.scalars(select(model).order_by(model.created_at))))
+    results = []
+    for cid in seed._companies:
+        results.extend(
+            seed.read(
+                lambda: list(db.session.scalars(select(model).order_by(model.created_at))),
+                company_id=cid,
+            )
+        )
+    return results
 
 
 def get(seed, model, record_id):
-    return seed.read(lambda: db.session.get(model, record_id))
+    return seed.read(lambda: db.session.get(model, record_id), company_id=seed._owners[record_id])
 
 
 def page(response):
@@ -542,7 +556,8 @@ def test_each_company_only_sees_its_own_directory_rows(app, seed):
         assert db.session.scalars(select(Department)).all() == []  # no context, no rows
         assert db.session.scalars(select(Employee)).all() == []
     with app.app_context(), platform_context():
-        assert len(db.session.scalars(select(Employee)).all()) == 2
+        assert db.session.scalars(select(Department)).all() == []
+        assert db.session.scalars(select(Employee)).all() == []
 
 
 def test_cannot_write_or_move_directory_rows_for_another_company(app, seed):
@@ -607,12 +622,15 @@ def test_directory_records_cannot_be_deleted(app, seed):
     a = seed.company("acme-a")
     dept = seed.department(a, "Sales")
     seed.employee(a, dept, "Sam")
-    for make_context in (lambda: tenant_context(a), platform_context):
-        for table in ("employees", "departments"):
-            with app.app_context(), make_context():
-                with pytest.raises(exc.DBAPIError, match="cannot be deleted"):
-                    db.session.execute(db.text(f"DELETE FROM {table}"))
-                db.session.rollback()
+    for table in ("employees", "departments"):
+        with app.app_context(), tenant_context(a):
+            with pytest.raises(exc.DBAPIError, match="cannot be deleted"):
+                db.session.execute(db.text(f"DELETE FROM {table}"))
+            db.session.rollback()
+        with app.app_context(), platform_context():
+            # D2: directory rows are invisible to platform context, so DELETE touches zero rows.
+            assert db.session.execute(db.text(f"DELETE FROM {table}")).rowcount == 0
+            db.session.rollback()
     with app.app_context():
         assert db.session.execute(db.text("DELETE FROM employees")).rowcount == 0  # no context: rows are invisible
         db.session.rollback()

@@ -1,0 +1,101 @@
+{% extends "layouts/workspace.html" %}
+{% from "components/macros.html" import field, flash_messages, empty_state %}
+{% block title %}{{ company.display_name }} | {{ config.PRODUCT_NAME }}{% endblock %}
+{% block content %}
+<div class="stack">
+  <div class="section-head">
+    <div>
+      <h1>{{ company.display_name }}</h1>
+      <p class="muted"><code>/c/{{ company.slug }}</code> · <a href="{{ url_for('platform.companies') }}">Back to companies</a></p>
+    </div>
+    <span class="chip chip-{{ 'approved' if company.status == 'active' else ('rejected' if company.status == 'suspended' else 'cancelled') }}">{{ company.status.title() }}</span>
+  </div>
+
+  {{ flash_messages() }}
+
+  {% if one_time_link %}
+  <section class="token-box" aria-live="polite">
+    <strong>{{ one_time_link[0] }}</strong>
+    <p class="muted">Copy and share this link now. It is stored as a hash only and cannot be viewed again.</p>
+    <div class="token-url">{{ one_time_link[1] }}</div>
+  </section>
+  {% endif %}
+
+  <section class="panel stack" aria-label="Company status controls">
+    <h2>Company status</h2>
+    <div class="row-actions">
+      {% if company.status == 'active' %}
+      <form method="post" action="{{ url_for('platform.company_suspend', company_id=company.id) }}" data-confirm="Suspend this company and sign out all active staff sessions?">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="btn btn-danger" type="submit">Suspend company</button>
+      </form>
+      {% elif company.status == 'suspended' %}
+      <form method="post" action="{{ url_for('platform.company_reactivate', company_id=company.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="btn btn-primary" type="submit">Reactivate company</button>
+      </form>
+      {% else %}
+      <p class="muted">Status changes are not available while the company is {{ company.status }}.</p>
+      {% endif %}
+    </div>
+  </section>
+
+  <section class="panel stack" aria-label="Company admins">
+    <h2>Company Admins</h2>
+    <p class="muted">Platform access is limited to Company Admin accounts only. Receptionists, departments, and employees are private to the company.</p>
+    {% if admins %}
+    <div class="table-wrap"><table class="table">
+      <thead><tr><th>Name</th><th>Email</th><th>Status</th><th>Last sign-in</th><th>Actions</th></tr></thead>
+      <tbody>
+      {% for admin in admins %}
+        {% set open_invite = invite_by_user.get(admin.id) %}
+        <tr>
+          <td><strong>{{ admin.full_name }}</strong></td>
+          <td>{{ admin.email }}</td>
+          <td><span class="chip chip-{{ 'approved' if admin.status == 'active' else ('pending' if admin.status == 'pending' else 'cancelled') }}">{{ admin.status.title() }}</span></td>
+          <td>{{ when(admin.last_login_at) }}</td>
+          <td>
+            <div class="row-actions">
+              {% if admin.status == 'active' %}
+              <form method="post" action="{{ url_for('platform.company_admin_reset', company_id=company.id, user_id=admin.id) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button class="btn btn-secondary btn-sm" type="submit">Reset password (1h)</button>
+              </form>
+              {% endif %}
+              {% if open_invite %}
+              <form method="post" action="{{ url_for('platform.company_admin_invite_revoke', company_id=company.id, token_id=open_invite.id) }}" data-confirm="Revoke this pending invitation link?">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button class="btn btn-secondary btn-sm" type="submit">Revoke invite</button>
+              </form>
+              {% endif %}
+              {% if admin.status != 'disabled' %}
+              <form method="post" action="{{ url_for('platform.company_admin_disable', company_id=company.id, user_id=admin.id) }}" data-confirm="Disable this Company Admin and revoke all active sessions?">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button class="btn btn-danger btn-sm" type="submit">Disable</button>
+              </form>
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    {% else %}
+    {{ empty_state('No Company Admins yet', 'Invite a Company Admin below once the company is active.') }}
+    {% endif %}
+  </section>
+
+  {% if company.status == 'active' %}
+  <section class="panel form-panel stack" aria-label="Invite Company Admin">
+    <h2>Invite Company Admin</h2>
+    <p class="muted">Creates a 72-hour single-use link shown once. Re-inviting a pending admin cancels their previous active link.</p>
+    <form method="post" action="{{ url_for('platform.company_admin_invite', company_id=company.id) }}" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      {{ field('Full name', 'full_name', value=form.get('full_name', ''), error=errors.get('full_name', ''), required=True) }}
+      {{ field('Email', 'email', type='email', value=form.get('email', ''), error=errors.get('email', ''), required=True) }}
+      <button class="btn btn-primary" type="submit">Create invitation link</button>
+    </form>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

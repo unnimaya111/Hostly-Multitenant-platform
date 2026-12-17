@@ -7,7 +7,7 @@ from app.cli import create_demo_company, create_platform_manager
 from app.config import Config, DevelopmentConfig, ProductionConfig, TestingConfig
 from app.extensions import db
 from app.models import AuditLog, Company, PlatformManager, StaffUser
-from app.security.tenancy import platform_context
+from app.security.tenancy import platform_context, tenant_context
 from app.services import audit
 from tests.conftest import login_staff
 
@@ -70,6 +70,9 @@ def test_demo_company_has_one_admin_and_one_receptionist_with_hashed_passwords(a
         company = db.session.scalars(select(Company)).one()
         assert company.slug == "demo-company" and company.status == "active"
         assert "development only" in company.legal_name
+        logged = " ".join(str(row.detail) + row.action for row in db.session.scalars(select(AuditLog)))
+        assert all(password not in logged for password in passwords.values())
+    with app.app_context(), tenant_context(company.id):
         staff = {s.email: s for s in db.session.scalars(select(StaffUser))}
         assert staff["admin@demo-company.test"].role == "company_admin"
         assert staff["reception@demo-company.test"].role == "receptionist"
@@ -77,8 +80,6 @@ def test_demo_company_has_one_admin_and_one_receptionist_with_hashed_passwords(a
             assert account.status == "active" and account.company_id == company.id
             assert account.password_hash.startswith("scrypt:")
             assert passwords[email] not in account.password_hash
-        logged = " ".join(str(row.detail) + row.action for row in db.session.scalars(select(AuditLog)))
-        assert all(password not in logged for password in passwords.values())
 
 
 def test_demo_accounts_can_sign_in_and_land_in_their_own_workspace(app, seed):
@@ -100,7 +101,9 @@ def test_running_it_twice_creates_no_duplicates_and_keeps_passwords(app, seed):
     assert again.exit_code == 0 and "already exists" in again.output
     assert _passwords(again.output) == {}  # nothing new is shown
     with app.app_context(), platform_context():
-        assert len(db.session.scalars(select(Company)).all()) == 1
+        companies = db.session.scalars(select(Company)).all()
+        assert len(companies) == 1
+    with app.app_context(), tenant_context(companies[0].id):
         assert len(db.session.scalars(select(StaffUser)).all()) == 2
     client = app.test_client()
     ok = login_staff(client, "demo-company", "admin@demo-company.test", first["admin@demo-company.test"])
@@ -112,6 +115,8 @@ def test_reset_passwords_replaces_only_the_demo_passwords(app, seed):
     new = _passwords(_demo(app, "--reset-passwords").output)
     assert set(new) == set(old) and all(new[email] != old[email] for email in old)
     with app.app_context(), platform_context():
+        company_id = db.session.scalars(select(Company.id)).one()
+    with app.app_context(), tenant_context(company_id):
         assert len(db.session.scalars(select(StaffUser)).all()) == 2
     assert login_staff(app.test_client(), "demo-company", "admin@demo-company.test", old["admin@demo-company.test"]).status_code == 401
     assert login_staff(app.test_client(), "demo-company", "admin@demo-company.test", new["admin@demo-company.test"]).status_code == 302

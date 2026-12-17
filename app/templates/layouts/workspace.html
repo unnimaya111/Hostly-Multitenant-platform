@@ -10,7 +10,12 @@
       <button class="btn btn-secondary menu" type="button" aria-expanded="false" aria-controls="workspace-nav">Menu</button>
     </div>
     <nav id="workspace-nav" aria-label="Main" class="stack">
+      {% set ns = namespace(last_group=None) %}
       {% for item in nav_items|default([]) %}
+        {% if item.group and item.group != ns.last_group %}
+          <p class="sidebar-group">{{ item.group }}</p>
+          {% set ns.last_group = item.group %}
+        {% endif %}
         <a href="{{ item.href }}"{% if item.key == active %} aria-current="page"{% endif %}>{{ item.label }}</a>
       {% endfor %}
     </nav>

@@ -1,9 +1,10 @@
 {% extends "layouts/auth.html" %}
-{% from "components/macros.html" import field %}
+{% from "components/macros.html" import field, flash_messages %}
 {% block title %}{{ heading }} | {{ config.PRODUCT_NAME }}{% endblock %}
 {% block content %}
 <h1>{{ heading }}</h1>
 <p class="muted">{{ intro }}</p>
+{{ flash_messages() }}
 {% if error %}<div class="alert alert-error" role="alert">{{ error }}</div>{% endif %}
 <form method="post" action="{{ action }}" class="form" novalidate>
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

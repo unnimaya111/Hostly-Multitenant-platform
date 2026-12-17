@@ -1,0 +1,43 @@
+{% extends "layouts/workspace.html" %}
+{% from "components/macros.html" import select_field, empty_state, flash_messages %}
+{% block title %}Companies | {{ config.PRODUCT_NAME }}{% endblock %}
+{% block content %}
+<div class="stack">
+  <h1>Companies</h1>
+  {{ flash_messages() }}
+
+  <form class="filter-bar" method="get" action="{{ url_for('platform.companies') }}">
+    {{ select_field('Status', 'status', status_options, status) }}
+    <button class="btn btn-secondary" type="submit">Filter</button>
+    {% if status != 'all' %}<a class="btn btn-quiet" href="{{ url_for('platform.companies') }}">Clear</a>{% endif %}
+  </form>
+
+  {% if rows %}
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th>Company</th><th>Address</th><th>Status</th><th>Activated</th><th>Action</th></tr></thead>
+    <tbody>
+    {% for c in rows %}
+      <tr>
+        <td><strong>{{ c.display_name }}</strong><br><span class="muted">{{ c.legal_name }}</span></td>
+        <td><code>/c/{{ c.slug }}</code></td>
+        <td><span class="chip chip-{{ 'approved' if c.status == 'active' else ('rejected' if c.status == 'suspended' else 'cancelled') }}">{{ c.status.title() }}</span></td>
+        <td>{{ when(c.activated_at) }}</td>
+        <td><a class="btn btn-secondary btn-sm" href="{{ url_for('platform.company_detail', company_id=c.id) }}">Manage</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% if pages > 1 %}
+  <nav class="pagination" aria-label="Companies pages">
+    <span class="muted">Page {{ page }} of {{ pages }} ({{ total }} total)</span>
+    <div class="row-actions">
+      {% if page > 1 %}<a class="btn btn-secondary btn-sm" href="{{ url_for('platform.companies', status=status, page=page - 1) }}">Previous</a>{% endif %}
+      {% if page < pages %}<a class="btn btn-secondary btn-sm" href="{{ url_for('platform.companies', status=status, page=page + 1) }}">Next</a>{% endif %}
+    </div>
+  </nav>
+  {% endif %}
+  {% else %}
+  <div class="panel">{{ empty_state('No companies found', 'Companies appear here once registered or approved.') }}</div>
+  {% endif %}
+</div>
+{% endblock %}

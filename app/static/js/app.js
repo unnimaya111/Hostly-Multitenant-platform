@@ -68,6 +68,11 @@ document.addEventListener("DOMContentLoaded", () => {
 document.addEventListener("submit", (event) => {
   const form = event.target;
   if (!(form instanceof HTMLFormElement)) return;
+  const confirmMsg = form.getAttribute("data-confirm");
+  if (confirmMsg && !window.confirm(confirmMsg)) {
+    event.preventDefault();
+    return;
+  }
   if ((form.method || "get").toLowerCase() !== "post") return;
   window.setTimeout(() => {
     form.querySelectorAll('button[type="submit"], input[type="submit"]').forEach((btn) => {

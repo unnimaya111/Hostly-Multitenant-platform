@@ -1,0 +1,91 @@
+{% extends "layouts/workspace.html" %}
+{% from "components/macros.html" import field, flash_messages, empty_state %}
+{% block title %}Receptionists | {{ company_name }}{% endblock %}
+{% block content %}
+<div class="stack">
+  <div>
+    <h1>Receptionists</h1>
+    <p class="muted">Invite receptionists, manage active accounts, and issue 1-hour password resets. Employees remain directory records, not sign-in accounts.</p>
+  </div>
+  {{ flash_messages() }}
+
+  {% if one_time_link %}
+  <section class="token-box" aria-live="polite">
+    <strong>{{ one_time_link[0] }}</strong>
+    <p class="muted">Copy and share this link now. It is stored as a hash only and cannot be viewed again.</p>
+    <div class="token-url">{{ one_time_link[1] }}</div>
+  </section>
+  {% endif %}
+
+  <section class="panel form-panel stack" aria-labelledby="invite-rec-title">
+    <h2 id="invite-rec-title">Invite a receptionist</h2>
+    <p class="muted">Generates a single-use 72-hour activation link. Re-inviting a pending receptionist cancels their previous active link.</p>
+    <form method="post" action="{{ url_for('company.receptionist_invite') }}" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      {{ field('Full name', 'full_name', value=form.get('full_name', ''), error=errors.get('full_name', ''), required=True) }}
+      {{ field('Email', 'email', type='email', value=form.get('email', ''), error=errors.get('email', ''), required=True) }}
+      <button class="btn btn-primary" type="submit">Create invitation link</button>
+    </form>
+  </section>
+
+  {% if rows %}
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th>Name</th><th>Email</th><th>Status</th><th>Last sign-in</th><th>Actions</th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+      {% set open_invite = invite_by_user.get(r.id) %}
+      <tr>
+        <td><strong>{{ r.full_name }}</strong></td>
+        <td>{{ r.email }}</td>
+        <td><span class="chip chip-{{ 'approved' if r.status == 'active' else ('pending' if r.status == 'pending' else 'cancelled') }}">{{ r.status.title() }}</span></td>
+        <td>{{ when(r.last_login_at) }}</td>
+        <td>
+          <div class="row-actions">
+            {% if r.status == 'active' %}
+            <form method="post" action="{{ url_for('company.receptionist_reset', user_id=r.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button class="btn btn-secondary btn-sm" type="submit">Reset password (1h)</button>
+            </form>
+            {% endif %}
+            {% if open_invite %}
+            <form method="post" action="{{ url_for('company.receptionist_invite_revoke', token_id=open_invite.id) }}" data-confirm="Revoke this pending invitation link?">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button class="btn btn-secondary btn-sm" type="submit">Revoke invite</button>
+            </form>
+            {% endif %}
+            {% if r.status != 'disabled' %}
+            <form method="post" action="{{ url_for('company.receptionist_disable', user_id=r.id) }}" data-confirm="Disable this receptionist and sign out active sessions?">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button class="btn btn-danger btn-sm" type="submit">Disable</button>
+            </form>
+            {% endif %}
+          </div>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}
+  <div class="panel">{{ empty_state('No receptionists yet', 'Invite your first receptionist above.') }}</div>
+  {% endif %}
+
+  {% if admin_notices %}
+  <section class="panel stack" aria-label="Platform-issued admin invitations">
+    <h2>Admin invitation audit notices</h2>
+    <p class="muted">Recent Company Admin invitations issued for {{ company_name }}.</p>
+    <div class="table-wrap"><table class="table">
+      <thead><tr><th>When</th><th>Issued by</th><th>Event</th></tr></thead>
+      <tbody>
+      {% for notice in admin_notices %}
+        <tr>
+          <td>{{ when(notice.created_at) }}</td>
+          <td>{{ notice.actor_audience or 'platform' }}</td>
+          <td>Company Admin invitation created</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

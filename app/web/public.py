@@ -6,6 +6,7 @@ from flask import (
     abort,
     current_app,
     jsonify,
+    make_response,
     redirect,
     render_template,
     request,
@@ -16,7 +17,9 @@ from sqlalchemy import func, or_, select
 from app.extensions import db, limiter
 from app.models.company import Company, CompanyStatus
 from app.security.tenancy import resolve_company
+from app.services import onboarding
 from app.services.directory import like_pattern
+from app.services.staff_accounts import no_store
 
 bp = Blueprint("public", __name__)
 
@@ -24,6 +27,29 @@ SLUG_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$")
 SEARCH_MIN = 2
 SEARCH_MAX = 100
 SEARCH_LIMIT = 20
+
+COMPANY_TYPE_OPTIONS = [
+    ("", "Choose…"),
+    ("Private limited", "Private limited"),
+    ("Public limited", "Public limited"),
+    ("LLP", "LLP"),
+    ("Partnership", "Partnership"),
+    ("Sole proprietorship", "Sole proprietorship"),
+    ("Non-profit", "Non-profit"),
+    ("Government / Public sector", "Government / Public sector"),
+    ("Other", "Other"),
+]
+INDUSTRY_OPTIONS = [
+    ("", "Choose…"),
+    ("Software & Technology", "Software & Technology"),
+    ("Healthcare", "Healthcare"),
+    ("Education", "Education"),
+    ("Financial services", "Financial services"),
+    ("Manufacturing", "Manufacturing"),
+    ("Retail & Hospitality", "Retail & Hospitality"),
+    ("Professional services", "Professional services"),
+    ("Other", "Other"),
+]
 
 
 @bp.get("/")
@@ -101,6 +127,91 @@ def company_page(slug):
     if company.status != CompanyStatus.ACTIVE.value:
         abort(404)
     return render_template("public/company.html", company=company)
+
+
+@bp.route("/register", methods=["GET", "POST"])
+@limiter.limit("10 per hour", methods=["POST"])
+def register():
+    """Public company registration and application submission."""
+    form = {}
+    errors = {}
+    submitted = None
+    status_code = 200
+    if request.method == "POST":
+        form = dict(request.form)
+        submitted, errors = onboarding.submit_application(
+            request.form, request.files.get("document")
+        )
+        if errors:
+            status_code = 422
+    response = make_response(
+        render_template(
+            "public/register.html",
+            form=form,
+            errors=errors,
+            submitted=submitted,
+            type_options=COMPANY_TYPE_OPTIONS,
+            industry_options=INDUSTRY_OPTIONS,
+        ),
+        status_code,
+    )
+    if request.method == "POST":
+        no_store(response)
+    return response
+
+
+@bp.route("/register/respond/<token>", methods=["GET", "POST"])
+@limiter.limit("20 per hour", methods=["POST"])
+def respond_info_request(token: str):
+    """Private, single-use (168h) response link for additional application information."""
+    if request.method == "GET":
+        valid = onboarding.lookup_response_token(token) is not None
+        response = make_response(
+            render_template(
+                "public/register_respond.html",
+                token=token,
+                invalid_token=not valid,
+                completed=False,
+                form={},
+                errors={},
+            ),
+            200 if valid else 404,
+        )
+        return no_store(response)
+
+    ok, errors = onboarding.submit_information_response(
+        token,
+        request.form.get("reference"),
+        request.form.get("rep_email"),
+        request.form.get("message"),
+        request.files.get("document"),
+    )
+    if ok:
+        return no_store(
+            make_response(
+                render_template(
+                    "public/register_respond.html",
+                    token=token,
+                    invalid_token=False,
+                    completed=True,
+                    form={},
+                    errors={},
+                )
+            )
+        )
+    return no_store(
+        make_response(
+            render_template(
+                "public/register_respond.html",
+                token=token,
+                invalid_token=False,
+                completed=False,
+                form=dict(request.form),
+                errors=errors,
+            ),
+            422,
+        )
+    )
 
 
 @bp.get("/access")

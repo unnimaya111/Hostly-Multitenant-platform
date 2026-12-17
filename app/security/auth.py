@@ -15,6 +15,9 @@ PASSWORD_MIN_LENGTH = 12
 PASSWORD_MAX_LENGTH = 128
 MAX_FAILED_ATTEMPTS = 5
 LOCKOUT_MINUTES = 15
+INVITE_EXPIRY_HOURS = 72
+RESET_EXPIRY_HOURS = 1
+INFO_RESPONSE_EXPIRY_HOURS = 168
 
 # (idle minutes, absolute minutes) per audience
 SESSION_LIMITS = {"platform": (30, 480), "staff": (60, 720), "visitor": (120, 720)}
@@ -28,12 +31,17 @@ COOKIES = {
 _dummy_hash: str | None = None
 
 
+def unusable_password_hash() -> str:
+    """Return a non-scrypt marker so pending invited accounts can never sign in."""
+    return f"!{secrets.token_hex(16)}"
+
+
 def hash_password(password: str) -> str:
     return generate_password_hash(password, method="scrypt")
 
 
 def verify_password(password_hash: str, password: str) -> bool:
-    if len(password) > 1024:
+    if not password_hash or not password_hash.startswith("scrypt:") or len(password) > 1024:
         return False
     return check_password_hash(password_hash, password)
 
@@ -124,6 +132,37 @@ def end_session(audience: str, token: str | None) -> None:
     session = load_session(audience, token)
     if session is not None:
         session.revoked_at = utcnow()
+
+
+def revoke_subject_sessions(audience: str, subject_id, *, except_session_id=None) -> int:
+    """Immediately revoke all live sessions for a subject (optionally keeping one)."""
+    now = utcnow()
+    query = select(AuthSession).where(
+        AuthSession.audience == audience,
+        AuthSession.subject_id == subject_id,
+        AuthSession.revoked_at.is_(None),
+    )
+    if except_session_id is not None:
+        query = query.where(AuthSession.id != except_session_id)
+    sessions = db.session.scalars(query).all()
+    for session in sessions:
+        session.revoked_at = now
+    return len(sessions)
+
+
+def revoke_company_staff_sessions(company_id) -> int:
+    """Immediately revoke all live staff sessions for a suspended/cancelled company."""
+    now = utcnow()
+    sessions = db.session.scalars(
+        select(AuthSession).where(
+            AuthSession.audience == "staff",
+            AuthSession.company_id == company_id,
+            AuthSession.revoked_at.is_(None),
+        )
+    ).all()
+    for session in sessions:
+        session.revoked_at = now
+    return len(sessions)
 
 
 def set_auth_cookie(response, audience: str, token: str) -> None:

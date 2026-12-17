@@ -1,12 +1,23 @@
 """People who sign in: Platform Managers (internal role super_admin) and company staff."""
 import enum
+import uuid
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, Index, Integer, String, UniqueConstraint, func
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKeyConstraint,
+    Index,
+    Integer,
+    String,
+    UniqueConstraint,
+    Uuid,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.extensions import db
-from app.models.base import TenantMixin, TimestampMixin, UUIDMixin, check_in
+from app.models.base import TenantMixin, TimestampMixin, UUIDMixin, check_in, utcnow
 
 
 class PlatformRole(str, enum.Enum):
@@ -22,6 +33,11 @@ class AccountStatus(str, enum.Enum):
     PENDING = "pending"  # created at registration, enabled only after company approval
     ACTIVE = "active"
     DISABLED = "disabled"
+
+
+class TokenPurpose(str, enum.Enum):
+    INVITE = "invite"
+    RESET = "reset"
 
 
 ROLE_LABELS = {
@@ -87,3 +103,33 @@ class StaffUser(UUIDMixin, TimestampMixin, TenantMixin, db.Model):
     @property
     def role_label(self) -> str:
         return ROLE_LABELS[self.role]
+
+
+class StaffToken(UUIDMixin, TenantMixin, db.Model):
+    """Single-use hashed token for staff invitations (72h) and password resets (1h)."""
+
+    __tablename__ = "staff_tokens"
+
+    staff_user_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False, index=True)
+    purpose: Mapped[str] = mapped_column(String(20), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    issued_by_audience: Mapped[str] = mapped_column(String(20), nullable=False)
+    issued_by_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["company_id", "staff_user_id"],
+            ["staff_users.company_id", "staff_users.id"],
+            name="fk_staff_tokens_staff_user",
+            ondelete="CASCADE",
+        ),
+        CheckConstraint(check_in("purpose", TokenPurpose), name="ck_staff_tokens_purpose"),
+        CheckConstraint(
+            "issued_by_audience IN ('platform', 'staff')",
+            name="ck_staff_tokens_issued_by_audience",
+        ),
+    )

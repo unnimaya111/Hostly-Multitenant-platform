@@ -1,0 +1,35 @@
+{% extends "layouts/workspace.html" %}
+{% from "components/macros.html" import empty_state %}
+{% block title %}Platform audit | {{ config.PRODUCT_NAME }}{% endblock %}
+{% block content %}
+<div class="stack">
+  <h1>Platform audit log</h1>
+  <p class="muted">Platform and system events only. Company operational and staff-internal events remain restricted to each company.</p>
+  {% if rows %}
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Target</th></tr></thead>
+    <tbody>
+    {% for entry in rows %}
+      <tr>
+        <td>{{ when(entry.created_at) }}</td>
+        <td>{{ entry.actor_audience or 'system' }}</td>
+        <td><code>{{ entry.action }}</code></td>
+        <td>{{ entry.target_type or '—' }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% if pages > 1 %}
+  <nav class="pagination" aria-label="Audit pages">
+    <span class="muted">Page {{ page }} of {{ pages }} ({{ total }} events)</span>
+    <div class="row-actions">
+      {% if page > 1 %}<a class="btn btn-secondary btn-sm" href="{{ url_for('platform.audit_log', page=page - 1) }}">Previous</a>{% endif %}
+      {% if page < pages %}<a class="btn btn-secondary btn-sm" href="{{ url_for('platform.audit_log', page=page + 1) }}">Next</a>{% endif %}
+    </div>
+  </nav>
+  {% endif %}
+  {% else %}
+  <div class="panel">{{ empty_state('No audit events yet', 'Platform actions will appear here.') }}</div>
+  {% endif %}
+</div>
+{% endblock %}

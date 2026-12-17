@@ -34,9 +34,18 @@
     <div class="alert alert-success">Appointment request sent. It is waiting for approval.</div>
     <div class="alert alert-info">Waiting time is approximate and based on recent visits.</div>
     <div class="alert alert-error">This pass has expired. Ask reception for a new one.</div></div></section>
+  <section><h2>One-time link display</h2><div class="token-box">
+    <strong>Invitation link (shown once)</strong>
+    <p class="muted">Copy and share this link now. It is not stored in plain text and cannot be viewed again.</p>
+    <div class="token-url">https://hostly.example/c/acme/invite/example-token</div>
+  </div></section>
   <section><h2>Table</h2><div class="table-wrap"><table class="table">
     <thead><tr><th>Visitor</th><th>Department</th><th>Time</th><th>Status</th></tr></thead>
     <tbody><tr><td>Example visitor</td><td>HR</td><td class="num">10:30</td><td>{{ status_chip('Pending') }}</td></tr></tbody></table></div></section>
   <section><h2>Empty state</h2><div class="panel">{{ empty_state('No visitors yet today', 'Visitors appear here when they check in.') }}</div></section>
+  <section><h2>Pagination</h2><nav class="pagination" aria-label="Example pagination">
+    <span class="muted">Page 1 of 3 (52 records)</span>
+    <div class="row-actions"><button class="btn btn-secondary btn-sm" disabled>Previous</button><a class="btn btn-secondary btn-sm" href="#">Next</a></div>
+  </nav></section>
 </div>
 {% endblock %}

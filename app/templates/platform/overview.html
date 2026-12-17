@@ -2,17 +2,23 @@
 {% from "components/macros.html" import empty_state %}
 {% block title %}Platform overview | {{ config.PRODUCT_NAME }}{% endblock %}
 {% block content %}
-<h1>Platform overview</h1>
-{% if total_companies == 0 %}
-<div class="panel">{{ empty_state('No companies yet', 'Company applications will appear here once registration opens.') }}</div>
-{% else %}
-<div class="table-wrap"><table class="table">
-  <thead><tr><th>Measure</th><th>Count</th></tr></thead>
-  <tbody>
-    <tr><td>Companies</td><td class="num">{{ total_companies }}</td></tr>
-    <tr><td>Active companies</td><td class="num">{{ active_companies }}</td></tr>
-    <tr><td>Applications waiting for review</td><td class="num">{{ waiting }}</td></tr>
-  </tbody>
-</table></div>
-{% endif %}
+<div class="stack">
+  <h1>Platform overview</h1>
+  {% if total_companies == 0 %}
+  <div class="panel">{{ empty_state('No companies yet', 'Company applications will appear here as organisations register.') }}</div>
+  {% else %}
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th>Measure</th><th class="num">Count</th></tr></thead>
+    <tbody>
+      <tr><td>Companies</td><td class="num">{{ total_companies }}</td></tr>
+      <tr><td>Active companies</td><td class="num">{{ active_companies }}</td></tr>
+      <tr><td>Applications waiting for review</td><td class="num">{{ waiting }}</td></tr>
+    </tbody>
+  </table></div>
+  <div class="row-actions">
+    <a class="btn btn-primary" href="{{ url_for('platform.applications') }}">Review applications</a>
+    <a class="btn btn-secondary" href="{{ url_for('platform.companies') }}">Manage companies</a>
+  </div>
+  {% endif %}
+</div>
 {% endblock %}

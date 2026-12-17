@@ -37,6 +37,7 @@ class Config:
     CONTACT_PHONE = (os.environ.get("CONTACT_PHONE") or "").strip() or None
     CONTACT_HOURS = (os.environ.get("CONTACT_HOURS") or "").strip() or None
     CONTACT_ADDRESS = (os.environ.get("CONTACT_ADDRESS") or "").strip() or None
+    UPLOAD_FOLDER = (os.environ.get("UPLOAD_FOLDER") or "").strip() or None
 
     @classmethod
     def validate(cls) -> None:

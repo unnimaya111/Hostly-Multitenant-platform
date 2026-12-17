@@ -10,7 +10,7 @@ from sqlalchemy import select
 from app.extensions import db
 from app.models.accounts import AccountStatus, PlatformManager, PlatformRole, StaffRole, StaffUser
 from app.models.company import Company, CompanyStatus
-from app.security.auth import hash_password, password_problem
+from app.security.auth import hash_password, password_problem, revoke_subject_sessions
 from app.security.tenancy import tenant_context
 from app.services import audit
 
@@ -50,6 +50,37 @@ def create_platform_manager() -> None:
     )
     db.session.commit()
     click.echo(f"Platform Manager created for {email}. You can now sign in at /platform/login.")
+
+
+@click.command("recover-platform-manager")
+@with_appcontext
+def recover_platform_manager() -> None:
+    """Server CLI recovery: reset the Platform Manager password and revoke active sessions."""
+    email = click.prompt("Platform Manager email").strip().lower()
+    manager = db.session.execute(
+        select(PlatformManager).where(PlatformManager.email == email)
+    ).scalar_one_or_none()
+    if manager is None:
+        click.echo("No Platform Manager exists with that email address.")
+        raise SystemExit(1)
+    password = click.prompt("New password", hide_input=True, confirmation_prompt=True)
+    problem = password_problem(password, email)
+    if problem:
+        click.echo(problem)
+        raise SystemExit(1)
+    manager.password_hash = hash_password(password)
+    manager.failed_attempts = 0
+    manager.locked_until = None
+    revoked = revoke_subject_sessions("platform", manager.id)
+    audit.record(
+        "platform.manager_recovered",
+        actor_audience="system",
+        target_type="platform_manager",
+        target_id=manager.id,
+        detail={"sessions_revoked": revoked},
+    )
+    db.session.commit()
+    click.echo(f"Password updated for {email}. Any active platform sessions were revoked.")
 
 
 DEMO_SLUG = "demo-company"
@@ -164,4 +195,5 @@ def create_demo_company(reset_passwords: bool) -> None:
 
 def register(app: Flask) -> None:
     app.cli.add_command(create_platform_manager)
+    app.cli.add_command(recover_platform_manager)
     app.cli.add_command(create_demo_company)

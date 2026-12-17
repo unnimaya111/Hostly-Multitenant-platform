@@ -6,8 +6,8 @@ from app.models.base import utcnow
 from tests.conftest import PASSWORD, login_platform, login_staff
 
 
-def _audit_actions(seed):
-    return seed.read(lambda: list(db.session.scalars(select(AuditLog.action))))
+def _audit_actions(seed, company_id=None):
+    return seed.read(lambda: list(db.session.scalars(select(AuditLog.action))), company_id=company_id)
 
 
 # ---- Platform Manager ----
@@ -106,7 +106,7 @@ def test_roles_are_enforced_on_the_server(client, seed, app):
     other = app.test_client()
     login_staff(other, "acme", "admin@acme.test")
     assert other.get("/c/acme/app/today").status_code == 403  # roles do not blend
-    assert "auth.forbidden" in _audit_actions(seed)
+    assert "auth.forbidden" in _audit_actions(seed, company)
 
 
 def test_staff_pages_need_a_session(client, seed):
@@ -126,7 +126,7 @@ def test_company_that_is_not_active_cannot_sign_in(client, seed):
     response = login_staff(client, "acme", "admin@acme.test")
     assert response.status_code == 403
     assert seed.read(lambda: db.session.scalar(select(AuthSession.id))) is None
-    assert "staff.login_blocked" in _audit_actions(seed)
+    assert "staff.login_blocked" in _audit_actions(seed, company)
 
 
 def test_suspending_a_company_ends_access_for_signed_in_staff(client, seed):

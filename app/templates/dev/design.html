@@ -3,8 +3,8 @@
 {% block title %}Design preview | {{ config.PRODUCT_NAME }}{% endblock %}
 {% block content %}
 <div class="gallery">
-  <h1>Design preview</h1>
-  <p class="muted">Development only. Compare this page with the Figma components.</p>
+  <h1>Design preview (Lagoon)</h1>
+  <p class="muted">Development only. Every public component and token family is documented here before use.</p>
   <section><h2>Buttons</h2><div class="row">
     <button class="btn btn-primary">Approve request</button>
     <button class="btn btn-secondary">Reschedule</button>
@@ -15,15 +15,32 @@
     {% for s in ['Pending','Approved','Rejected','Reschedule Requested','Cancelled','Not Attended','Completed'] %}{{ status_chip(s) }}{% endfor %}</div></section>
   <section><h2>Pills</h2><div class="row">
     <span class="pill">Available now</span>
-    <span class="pill">Planned</span></div></section>
+    <span class="pill pill-brass">Planned</span>
+    <span class="pill pill-platform">Platform Manager</span>
+    <span class="pill pill-visitor">Visitor</span>
+    <span class="pill pill-assistant">Assistant</span></div></section>
+  <section><h2>Lagoon role accents &amp; glass surfaces</h2><div class="g g-4">
+    <article class="panel panel-glass role-accent-company"><span class="icon-badge icon-badge-forest"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21V7l8-4 8 4v14"/><path d="M9 21v-5h6v5"/></svg></span><h3 class="card-title">Company Teal</h3><p class="muted">Frosted glass surface with primary Lagoon teal accent.</p></article>
+    <article class="panel panel-glass role-accent-platform"><span class="icon-badge icon-badge-blue"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/></svg></span><h3 class="card-title">Platform Petrol</h3><p class="muted">Governance and review accent.</p></article>
+    <article class="panel panel-glass role-accent-visitor"><span class="icon-badge icon-badge-rose"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="3"/></svg></span><h3 class="card-title">Visitor Terracotta</h3><p class="muted">Guest portal and pass accent.</p></article>
+    <article class="panel panel-glass role-accent-assistant"><span class="icon-badge icon-badge-plum"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span><h3 class="card-title">Assistant Plum</h3><p class="muted">Reserved for bilingual FAQ assistant.</p></article>
+  </div></section>
+  <section><h2>Eyebrow rule &amp; company monogram</h2><div class="panel panel-glass stack">
+    <span class="eyebrow-rule" aria-hidden="true"></span>
+    <span class="eyebrow">Directory tile</span>
+    <div class="company-card-head">
+      <span class="company-monogram" aria-hidden="true">AC</span>
+      <div><h3 class="card-title">Acme Holdings</h3><p class="muted">Initials derived from company display name.</p></div>
+    </div>
+  </div></section>
   <section><h2>Pastel surfaces and icon accents</h2><div class="g g-4">
-    <article class="panel panel-sage"><span class="icon-badge icon-badge-forest"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/></svg></span><h3 class="card-title">Soft sage</h3><p class="muted">Supporting pastel surface.</p></article>
-    <article class="panel panel-cream"><span class="icon-badge icon-badge-cream"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span><h3 class="card-title">Warm cream</h3><p class="muted">Subtle process & highlight card.</p></article>
-    <article class="panel panel-blue"><span class="icon-badge icon-badge-blue"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h6v6H9z"/></svg></span><h3 class="card-title">Pale blue</h3><p class="muted">Information & pass highlight.</p></article>
-    <article class="panel panel-rose"><span class="icon-badge icon-badge-rose"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span><h3 class="card-title">Muted rose</h3><p class="muted">Escalation & handover cue.</p></article>
+    <article class="panel panel-sage"><span class="icon-badge icon-badge-forest"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/></svg></span><h3 class="card-title">Lagoon mint</h3><p class="muted">Supporting sage/mint surface.</p></article>
+    <article class="panel panel-cream"><span class="icon-badge icon-badge-cream"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span><h3 class="card-title">Warm cream</h3><p class="muted">Subtle process &amp; highlight card.</p></article>
+    <article class="panel panel-blue"><span class="icon-badge icon-badge-blue"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h6v6H9z"/></svg></span><h3 class="card-title">Petrol mist</h3><p class="muted">Information &amp; platform highlight.</p></article>
+    <article class="panel panel-rose"><span class="icon-badge icon-badge-rose"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span><h3 class="card-title">Soft terracotta</h3><p class="muted">Visitor &amp; alert highlight.</p></article>
   </div></section>
   <section><h2>Card grid</h2><div class="g g-3">
-    <article class="panel"><h3 class="card-title">Card one</h3><p class="muted">Cards use 12px radius and light border.</p></article>
+    <article class="panel"><h3 class="card-title">Card one</h3><p class="muted">Cards use 22px Lagoon corners and soft shadow.</p></article>
     <article class="panel"><h3 class="card-title">Card two</h3><p class="muted">Adapts to 3 columns, 2 on tablet, 1 on mobile.</p></article>
     <article class="panel"><h3 class="card-title">Card three</h3><p class="muted">Used only for distinct objects.</p></article>
   </div></section>

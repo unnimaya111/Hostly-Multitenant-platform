@@ -2,6 +2,16 @@
 
 All notable changes to Hostly are recorded by stage.
 
+## Lagoon Stage 1 — Design System & Public Website
+
+- Installed genuine SIL Open Font License (OFL) variable fonts from Google Fonts into `app/static/fonts/` while preserving `noto-sans-malayalam.ttf` (`100..900`):
+  - `sora.ttf` (`100..800`, 111,400 bytes) + `sora-OFL.txt`
+  - `source-sans-3.ttf` (`200..900`, 646,340 bytes) + `source-sans-3-OFL.txt`
+- Updated `app/static/css/tokens.css` and `app/static/css/base.css` with the Lagoon palette (`#0b5f58` primary teal, `#08443f` deep teal, `#e0f0ee` mint, `#f3efe3`/`#faf7ef` ivory, `#13201f` ink, `#566762` muted, `#e0a64a` brass, role accents petrol `#12303a`, terracotta `#c96f52`, plum `#5b4b8a`), Lagoon `@font-face` declarations, preserved type-scale ratios, and dedicated `prefers-color-scheme: dark` overrides.
+- Updated `app/static/css/components.css`, `app/static/css/layouts.css`, `app/static/js/app.js`, and documented all new Lagoon components in `app/templates/dev/design.html` (`/_design`), including pill buttons, frosted glass `.panel-glass` cards, `.eyebrow` / `.eyebrow-rule`, `.company-monogram`, `.hero-lagoon` + `.hero-panel-light`, and role accent styling while keeping Stage 2 component classes and responsive `821–1024px` tablet / `<= 820px` mobile breakpoints intact.
+- Redesigned public pages (`home.html`, `about.html`, `features.html`, `how_it_works.html`, `contact.html`, `companies.html`, `company.html`, `access.html`) cleanly within strict CSP (`style-src 'self'`, `script-src 'self'`), preserving `app/static/brand/hostly-hero.svg` byte-for-byte, `hostly-mark.svg`, honest `Available`/`Planned` statuses, Stage 4 disabled Visitor Portal state, and company active-only visibility.
+- Added Lagoon font, token, monogram, and CSP checks to `tests/unit/test_homepage.py`; verified 34 focused homepage tests and 169 total tests passing on `hostly_test`.
+
 ## Stage 2 — Onboarding, Accounts & Platform Restrictions
 
 - Added chained Alembic migration `bf99e1e4e132` (`stage 2 onboarding tokens and d2 rls`):

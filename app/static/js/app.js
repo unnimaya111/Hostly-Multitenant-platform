@@ -3,6 +3,7 @@ function activatePortalTab(root, tabName) {
   const tabs = root.querySelectorAll("[data-portal-tab]");
   const panels = root.querySelectorAll("[data-portal-panel]");
   if (!tabs.length || !panels.length) return;
+  root.setAttribute("data-active-tab", tabName);
 
   tabs.forEach((tab) => {
     const selected = tab.getAttribute("data-portal-tab") === tabName;

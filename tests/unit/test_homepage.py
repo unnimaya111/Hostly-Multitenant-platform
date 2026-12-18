@@ -268,3 +268,34 @@ def test_responsive_breakpoints_and_static_js(client):
     assert js.status_code == 200
     design_html = client.get("/_design").get_data(as_text=True)
     assert "Not Attended" in design_html and "Card grid" in design_html and "Pills" in design_html
+    assert "Lagoon role accents" in design_html and "company monogram" in design_html
+
+
+def test_lagoon_fonts_licences_and_tokens_are_served(client):
+    fonts_dir = TOKENS.parents[1] / "fonts"
+    for name in ("sora", "source-sans-3", "noto-sans-malayalam"):
+        resp = client.get(f"/static/fonts/{name}.ttf")
+        assert resp.status_code == 200
+        assert resp.data[:4] == b"\x00\x01\x00\x00"
+        licence = fonts_dir / f"{name}-OFL.txt"
+        assert licence.is_file() and "SIL OPEN FONT LICENSE" in licence.read_text(encoding="utf-8")
+
+    base_css = (TOKENS.parent / "base.css").read_text(encoding="utf-8")
+    tokens_css = TOKENS.read_text(encoding="utf-8")
+    for family in ('"Sora"', '"Source Sans 3"', '"Noto Sans Malayalam"'):
+        assert family in base_css and family in tokens_css
+    assert "#0b5f58" in tokens_css and "#f3efe3" in tokens_css and "prefers-color-scheme: dark" in tokens_css
+
+
+def test_lagoon_hero_monograms_and_strict_csp(client, seed):
+    home = client.get("/")
+    csp = home.headers.get("Content-Security-Policy", "")
+    assert "style-src 'self'" in csp and "script-src 'self'" in csp
+    home_html = home.get_data(as_text=True)
+    assert "hero-lagoon" in home_html and "hero-panel-light" in home_html
+
+    seed.company(slug="lagoon-co", status="active", name="Lagoon Works")
+    search_html = client.get("/companies?q=Lagoon").get_data(as_text=True)
+    assert "company-monogram" in search_html and ">LA<" in search_html
+    profile_html = client.get("/c/lagoon-co").get_data(as_text=True)
+    assert "company-monogram" in profile_html and ">LA<" in profile_html

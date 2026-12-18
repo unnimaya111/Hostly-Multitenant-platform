@@ -26,7 +26,9 @@ from app.models.company import (
 from app.security.auth import (
     INFO_RESPONSE_EXPIRY_HOURS,
     INVITE_EXPIRY_HOURS,
+    hash_password,
     hash_token,
+    password_problem,
     revoke_company_staff_sessions,
     unusable_password_hash,
 )
@@ -36,6 +38,42 @@ from app.services.directory import CONTROL_CHARS, EMAIL_PATTERN, PHONE_PATTERN
 from app.services.staff_accounts import issue_staff_token
 
 SLUG_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$")
+PREDEFINED_DEPARTMENTS = (
+    "Administration",
+    "Customer Support",
+    "Engineering",
+    "Facilities",
+    "Finance",
+    "Human Resources",
+    "IT & Security",
+    "Legal",
+    "Marketing",
+    "Operations",
+    "Procurement",
+    "Sales",
+)
+COMPANY_TYPE_OPTIONS = (
+    ("", "Choose…"),
+    ("Private limited", "Private limited"),
+    ("Public limited", "Public limited"),
+    ("LLP", "LLP"),
+    ("Partnership", "Partnership"),
+    ("Sole proprietorship", "Sole proprietorship"),
+    ("Non-profit", "Non-profit"),
+    ("Government / Public sector", "Government / Public sector"),
+    ("Other", "Other"),
+)
+INDUSTRY_OPTIONS = (
+    ("", "Choose…"),
+    ("Software & Technology", "Software & Technology"),
+    ("Healthcare", "Healthcare"),
+    ("Education", "Education"),
+    ("Financial services", "Financial services"),
+    ("Manufacturing", "Manufacturing"),
+    ("Retail & Hospitality", "Retail & Hospitality"),
+    ("Professional services", "Professional services"),
+    ("Other", "Other"),
+)
 ACTIVE_APPLICATION_STATES = {
     ApplicationStatus.PENDING.value,
     ApplicationStatus.UNDER_REVIEW.value,
@@ -213,17 +251,105 @@ def _unique_reference() -> str:
     return f"HST-{secrets.token_hex(4).upper()}"
 
 
-def submit_application(form, file_storage) -> tuple[dict | None, dict[str, str]]:
-    """Validate and save a public company application + supporting document."""
+def register_initial_company(form) -> tuple[dict | None, dict[str, str]]:
+    """Step 1 initial registration: company name, company code, admin email, password only."""
+    errors: dict[str, str] = {}
+    company_name = _clean_single(form, "company_name", "Company name", 200, errors, required=True)
+    company_code = (form.get("company_code", "") or "").strip().lower()
+    if not company_code:
+        errors["company_code"] = "Company code is required."
+    elif not SLUG_PATTERN.match(company_code):
+        errors["company_code"] = (
+            "Use 3 to 63 lowercase letters, numbers, or hyphens (cannot start or end with a hyphen)."
+        )
+
+    admin_email = (
+        _clean_single(form, "admin_email", "Company Admin Email Address", 254, errors, required=True)
+        or ""
+    ).lower()
+    if admin_email and not EMAIL_PATTERN.match(admin_email):
+        errors["admin_email"] = "Enter a valid email address."
+
+    password = form.get("password", "") or ""
+    confirm_password = form.get("confirm_password", "") or ""
+    pw_problem = password_problem(password, admin_email)
+    if pw_problem:
+        errors["password"] = pw_problem
+    if not confirm_password:
+        errors["confirm_password"] = "Please confirm your password."
+    elif password != confirm_password:
+        errors["confirm_password"] = "Passwords do not match."
+
+    if company_code and "company_code" not in errors:
+        existing_slug = db.session.execute(
+            select(Company.id).where(Company.slug == company_code)
+        ).scalar_one_or_none()
+        if existing_slug is not None:
+            errors["company_code"] = "This company code is already taken."
+
+    if errors:
+        return None, errors
+
+    try:
+        company = Company(
+            slug=company_code,
+            legal_name=company_name,
+            display_name=company_name,
+            status=CompanyStatus.INACTIVE.value,
+        )
+        db.session.add(company)
+        db.session.flush()
+
+        with tenant_context(company.id):
+            admin = StaffUser(
+                company_id=company.id,
+                email=admin_email,
+                full_name=company_name[:120],
+                password_hash=hash_password(password),
+                role=StaffRole.COMPANY_ADMIN.value,
+                status=AccountStatus.ACTIVE.value,
+            )
+            db.session.add(admin)
+            db.session.flush()
+            audit.record(
+                "company.initial_registered",
+                actor_audience="public",
+                company_id=company.id,
+                target_type="company",
+                target_id=company.id,
+                detail={"slug": company.slug},
+            )
+            result = {
+                "company_id": company.id,
+                "slug": company.slug,
+                "display_name": company.display_name,
+                "admin_email": admin.email,
+            }
+            db.session.commit()
+            return result, {}
+    except IntegrityError:
+        db.session.rollback()
+        return None, {"company_code": "This company code is already taken."}
+
+
+def submit_detailed_application(
+    company: Company,
+    admin_user: StaffUser,
+    form,
+    file_storage,
+) -> tuple[dict | None, dict[str, str]]:
+    """Step 3 complete registration for an existing inactive company -> Submit for Approval."""
+    if company.status != CompanyStatus.INACTIVE.value:
+        return None, {"_form": "Registration is only available while the company is awaiting approval."}
+    existing_app = db.session.execute(
+        select(CompanyApplication).where(CompanyApplication.company_id == company.id)
+    ).scalar_one_or_none()
+    if existing_app is not None:
+        return None, {"_form": "An application has already been submitted for this company."}
+
     errors: dict[str, str] = {}
     legal_name = _clean_single(form, "legal_name", "Legal name", 200, errors, required=True)
     display_name = _clean_single(form, "display_name", "Display name", 200, errors, required=True)
-    slug = (form.get("slug", "") or "").strip().lower()
-    if not slug:
-        errors["slug"] = "Company address is required."
-    elif not SLUG_PATTERN.match(slug):
-        errors["slug"] = "Use 3 to 63 lowercase letters, numbers, or hyphens (cannot start or end with a hyphen)."
-
     company_type = _clean_single(form, "company_type", "Company type", 60, errors, required=True)
     industry = _clean_single(form, "industry", "Industry", 80, errors, required=True)
     description = _clean_multi(form, "description", "Description", 1000, errors)
@@ -231,7 +357,9 @@ def submit_application(form, file_storage) -> tuple[dict | None, dict[str, str]]
     if website and not website.startswith(("https://", "http://")):
         errors["website"] = "Website must start with https:// or http://."
 
-    business_email = (_clean_single(form, "business_email", "Business email", 254, errors, required=True) or "").lower()
+    business_email = (
+        _clean_single(form, "business_email", "Business email", 254, errors, required=True) or ""
+    ).lower()
     if business_email and not EMAIL_PATTERN.match(business_email):
         errors["business_email"] = "Enter a valid business email address."
 
@@ -245,8 +373,12 @@ def submit_application(form, file_storage) -> tuple[dict | None, dict[str, str]]
     address = _clean_multi(form, "address", "Business address", 500, errors, required=True)
 
     rep_name = _clean_single(form, "rep_name", "Representative name", 120, errors, required=True)
-    rep_designation = _clean_single(form, "rep_designation", "Representative designation", 80, errors, required=True)
-    rep_email = (_clean_single(form, "rep_email", "Representative email", 254, errors, required=True) or "").lower()
+    rep_designation = _clean_single(
+        form, "rep_designation", "Representative designation", 80, errors, required=True
+    )
+    rep_email = (
+        _clean_single(form, "rep_email", "Representative email", 254, errors, required=True) or ""
+    ).lower()
     if rep_email and not EMAIL_PATTERN.match(rep_email):
         errors["rep_email"] = "Enter a valid representative email address."
 
@@ -254,9 +386,16 @@ def submit_application(form, file_storage) -> tuple[dict | None, dict[str, str]]
     if rep_phone and not PHONE_PATTERN.match(rep_phone):
         errors["rep_phone"] = "Enter a valid phone number."
 
-    proposed_departments = _clean_multi(
-        form, "proposed_departments", "Departments", 1000, errors, required=True
-    )
+    selected_depts = form.getlist("departments") if hasattr(form, "getlist") else []
+    allowed_set = set(PREDEFINED_DEPARTMENTS)
+    if not selected_depts:
+        errors["departments"] = "Select at least one planned department."
+    elif any(d not in allowed_set for d in selected_depts):
+        errors["departments"] = "Only predefined department options are allowed."
+    # Preserve canonical order and deduplicate
+    ordered_depts = [d for d in PREDEFINED_DEPARTMENTS if d in set(selected_depts)]
+    proposed_departments = ", ".join(ordered_depts)
+
     staffing_needs = _clean_multi(
         form, "staffing_needs", "Vacancies or staffing needs", 1000, errors, required=True
     )
@@ -273,11 +412,6 @@ def submit_application(form, file_storage) -> tuple[dict | None, dict[str, str]]
         except ValueError:
             errors["employee_count"] = "Enter a valid whole number."
 
-    if slug and "slug" not in errors:
-        existing_slug = db.session.execute(select(Company.id).where(Company.slug == slug)).scalar_one_or_none()
-        if existing_slug is not None:
-            errors["slug"] = "This company address is already taken."
-
     if errors:
         return None, errors
 
@@ -288,78 +422,73 @@ def submit_application(form, file_storage) -> tuple[dict | None, dict[str, str]]
 
     now = utcnow()
     try:
-        company = Company(
-            slug=slug,
-            legal_name=legal_name,
-            display_name=display_name,
-            status=CompanyStatus.INACTIVE.value,
+        company.legal_name = legal_name
+        company.display_name = display_name
+        admin_user.full_name = rep_name
+
+        application = CompanyApplication(
+            company_id=company.id,
+            reference=_unique_reference(),
+            status=ApplicationStatus.PENDING.value,
+            company_type=company_type,
+            industry=industry,
+            description=description,
+            website=website,
+            business_email=business_email,
+            business_phone=business_phone,
+            country=country,
+            state_region=state_region,
+            city=city,
+            address=address,
+            rep_name=rep_name,
+            rep_designation=rep_designation,
+            rep_email=rep_email,
+            rep_phone=rep_phone,
+            proposed_departments=proposed_departments,
+            staffing_needs=staffing_needs,
+            employee_count=employee_count,
+            submitted_at=now,
         )
-        db.session.add(company)
+        db.session.add(application)
         db.session.flush()
 
-        with tenant_context(company.id):
-            application = CompanyApplication(
+        db.session.add(
+            ApplicationDocument(
                 company_id=company.id,
-                reference=_unique_reference(),
-                status=ApplicationStatus.PENDING.value,
-                company_type=company_type,
-                industry=industry,
-                description=description,
-                website=website,
-                business_email=business_email,
-                business_phone=business_phone,
-                country=country,
-                state_region=state_region,
-                city=city,
-                address=address,
-                rep_name=rep_name,
-                rep_designation=rep_designation,
-                rep_email=rep_email,
-                rep_phone=rep_phone,
-                proposed_departments=proposed_departments,
-                staffing_needs=staffing_needs,
-                employee_count=employee_count,
-                submitted_at=now,
+                application_id=application.id,
+                doc_type="registration_proof",
+                **upload_meta,
             )
-            db.session.add(application)
-            db.session.flush()
-
-            db.session.add(
-                ApplicationDocument(
-                    company_id=company.id,
-                    application_id=application.id,
-                    doc_type="registration_proof",
-                    **upload_meta,
-                )
-            )
-            db.session.add(
-                ApplicationReview(
-                    company_id=company.id,
-                    application_id=application.id,
-                    action=ReviewAction.SUBMITTED.value,
-                    created_at=now,
-                )
-            )
-            audit.record(
-                "application.submitted",
-                actor_audience="public",
+        )
+        db.session.add(
+            ApplicationReview(
                 company_id=company.id,
-                target_type="company_application",
-                target_id=application.id,
-                detail={"reference": application.reference},
+                application_id=application.id,
+                action=ReviewAction.SUBMITTED.value,
+                created_at=now,
             )
-            result = {
-                "id": application.id,
-                "reference": application.reference,
-                "slug": company.slug,
-                "display_name": company.display_name,
-            }
-            db.session.commit()
-            return result, {}
+        )
+        audit.record(
+            "application.submitted",
+            actor_audience="staff",
+            actor_id=admin_user.id,
+            company_id=company.id,
+            target_type="company_application",
+            target_id=application.id,
+            detail={"reference": application.reference},
+        )
+        result = {
+            "id": application.id,
+            "reference": application.reference,
+            "slug": company.slug,
+            "display_name": company.display_name,
+        }
+        db.session.commit()
+        return result, {}
     except IntegrityError:
         db.session.rollback()
         remove_upload_file(upload_meta["stored_name"])
-        return None, {"slug": "This company address or reference could not be saved. Try again."}
+        return None, {"_form": "An application has already been submitted for this company."}
     except Exception:
         db.session.rollback()
         remove_upload_file(upload_meta["stored_name"])
@@ -407,7 +536,11 @@ def start_review(application: CompanyApplication, manager) -> str | None:
 
 
 def approve_application(application: CompanyApplication, manager) -> tuple[str | None, str | None]:
-    """Approve application, activate company, create pending admin, and return 72h invite token once."""
+    """Approve application and activate company.
+
+    If the initial Company Admin already registered with a password, keep their active account
+    and hashed password (returning raw_invite=None). Otherwise create a pending admin + 72h D3 invite.
+    """
     if application.status not in ACTIVE_APPLICATION_STATES:
         return None, "This application can no longer be approved."
     now = utcnow()
@@ -424,6 +557,8 @@ def approve_application(application: CompanyApplication, manager) -> tuple[str |
             StaffUser.role == StaffRole.COMPANY_ADMIN.value,
         )
     ).scalar_one_or_none()
+
+    raw_invite = None
     if admin is None:
         admin = StaffUser(
             company_id=company.id,
@@ -435,15 +570,24 @@ def approve_application(application: CompanyApplication, manager) -> tuple[str |
         )
         db.session.add(admin)
         db.session.flush()
+        raw_invite = issue_staff_token(
+            company,
+            admin,
+            TokenPurpose.INVITE,
+            actor_audience="platform",
+            actor_id=manager.id,
+            expiry_hours=INVITE_EXPIRY_HOURS,
+        )
+    elif admin.status == AccountStatus.PENDING.value and not admin.password_hash.startswith("scrypt:"):
+        raw_invite = issue_staff_token(
+            company,
+            admin,
+            TokenPurpose.INVITE,
+            actor_audience="platform",
+            actor_id=manager.id,
+            expiry_hours=INVITE_EXPIRY_HOURS,
+        )
 
-    raw_invite = issue_staff_token(
-        company,
-        admin,
-        TokenPurpose.INVITE,
-        actor_audience="platform",
-        actor_id=manager.id,
-        expiry_hours=INVITE_EXPIRY_HOURS,
-    )
     db.session.add(
         ApplicationReview(
             company_id=application.company_id,

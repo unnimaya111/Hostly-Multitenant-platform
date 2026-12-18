@@ -4,7 +4,7 @@ from functools import wraps
 from flask import abort, flash, g, redirect, request, url_for
 
 from app.extensions import db
-from app.models.accounts import AccountStatus, PlatformManager, StaffUser
+from app.models.accounts import AccountStatus, PlatformManager, StaffRole, StaffUser
 from app.models.company import CompanyStatus
 from app.security.auth import COOKIES, end_session, load_session
 from app.security.tenancy import grant_platform_access
@@ -40,7 +40,7 @@ def platform_required(view):
     return wrapped
 
 
-def get_staff_user() -> StaffUser | None:
+def get_staff_user(*, allow_inactive: bool = False) -> StaffUser | None:
     """The signed-in staff member for the company in the URL, or None."""
     session = _session("staff")
     if session is None or session.company_id != g.company.id:
@@ -48,14 +48,58 @@ def get_staff_user() -> StaffUser | None:
     user = db.session.get(StaffUser, session.subject_id)
     if user is None or user.status != AccountStatus.ACTIVE.value:
         return None
-    if g.company.status != CompanyStatus.ACTIVE.value:
-        return None
-    g.auth_session = session
-    return user
+    if g.company.status == CompanyStatus.ACTIVE.value:
+        g.auth_session = session
+        return user
+    if allow_inactive and g.company.status == CompanyStatus.INACTIVE.value and user.role == StaffRole.COMPANY_ADMIN.value:
+        g.auth_session = session
+        return user
+    return None
+
+
+def onboarding_required(view):
+    """Allow only the company_admin of an inactive company into its registration dashboard."""
+
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        company = g.company
+        if company.status == CompanyStatus.ACTIVE.value:
+            user = get_staff_user()
+            if user is not None:
+                return redirect(url_for("company.admin_home" if user.role == StaffRole.COMPANY_ADMIN.value else "company.reception_home"))
+            return redirect(url_for("company.login", slug=company.slug))
+
+        had_cookie = bool(request.cookies.get(COOKIES["staff"][0]))
+        session = _session("staff")
+        if session is None:
+            if had_cookie:
+                flash("Your session ended or expired. Please sign in again.", "error")
+            return redirect(url_for("company.login", slug=company.slug))
+        if session.company_id != company.id:
+            audit.record(
+                "auth.cross_tenant_denied",
+                actor_audience="staff",
+                actor_id=session.subject_id,
+                company_id=session.company_id,
+                detail={"requested_company": str(company.id)},
+            )
+            db.session.commit()
+            abort(403)
+        user = get_staff_user(allow_inactive=True)
+        if user is None:
+            end_session("staff", request.cookies.get(COOKIES["staff"][0]))
+            db.session.commit()
+            if had_cookie:
+                flash("Your session ended or expired. Please sign in again.", "error")
+            return redirect(url_for("company.login", slug=company.slug))
+        g.staff_user = user
+        return view(*args, **kwargs)
+
+    return wrapped
 
 
 def staff_required(*roles: str):
-    """Require a signed-in staff member of the URL's company, optionally with one of the roles."""
+    """Require a signed-in staff member of an ACTIVE URL company, optionally with one of the roles."""
 
     def decorator(view):
         @wraps(view)
@@ -77,6 +121,19 @@ def staff_required(*roles: str):
                 )
                 db.session.commit()
                 abort(403)
+            # Inactive company admins stay restricted to onboarding; block operational routes with 403.
+            if company.status == CompanyStatus.INACTIVE.value:
+                onboarding_user = get_staff_user(allow_inactive=True)
+                if onboarding_user is not None:
+                    audit.record(
+                        "auth.forbidden",
+                        actor_audience="staff",
+                        actor_id=onboarding_user.id,
+                        company_id=company.id,
+                        detail={"role": onboarding_user.role, "path": request.path, "reason": "company_inactive"},
+                    )
+                    db.session.commit()
+                    abort(403)
             user = get_staff_user()
             if user is None:
                 end_session("staff", request.cookies.get(COOKIES["staff"][0]))

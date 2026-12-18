@@ -28,29 +28,6 @@ SEARCH_MIN = 2
 SEARCH_MAX = 100
 SEARCH_LIMIT = 20
 
-COMPANY_TYPE_OPTIONS = [
-    ("", "Choose…"),
-    ("Private limited", "Private limited"),
-    ("Public limited", "Public limited"),
-    ("LLP", "LLP"),
-    ("Partnership", "Partnership"),
-    ("Sole proprietorship", "Sole proprietorship"),
-    ("Non-profit", "Non-profit"),
-    ("Government / Public sector", "Government / Public sector"),
-    ("Other", "Other"),
-]
-INDUSTRY_OPTIONS = [
-    ("", "Choose…"),
-    ("Software & Technology", "Software & Technology"),
-    ("Healthcare", "Healthcare"),
-    ("Education", "Education"),
-    ("Financial services", "Financial services"),
-    ("Manufacturing", "Manufacturing"),
-    ("Retail & Hospitality", "Retail & Hospitality"),
-    ("Professional services", "Professional services"),
-    ("Other", "Other"),
-]
-
 
 @bp.get("/")
 def home():
@@ -132,16 +109,18 @@ def company_page(slug):
 @bp.route("/register", methods=["GET", "POST"])
 @limiter.limit("10 per hour", methods=["POST"])
 def register():
-    """Public company registration and application submission."""
+    """Initial company registration (Company Name, Company Code, Admin Email, Password)."""
     form = {}
     errors = {}
     submitted = None
     status_code = 200
     if request.method == "POST":
-        form = dict(request.form)
-        submitted, errors = onboarding.submit_application(
-            request.form, request.files.get("document")
-        )
+        form = {
+            "company_name": request.form.get("company_name", ""),
+            "company_code": request.form.get("company_code", ""),
+            "admin_email": request.form.get("admin_email", ""),
+        }
+        submitted, errors = onboarding.register_initial_company(request.form)
         if errors:
             status_code = 422
     response = make_response(
@@ -150,8 +129,6 @@ def register():
             form=form,
             errors=errors,
             submitted=submitted,
-            type_options=COMPANY_TYPE_OPTIONS,
-            industry_options=INDUSTRY_OPTIONS,
         ),
         status_code,
     )

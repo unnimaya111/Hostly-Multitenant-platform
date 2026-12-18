@@ -200,13 +200,25 @@ def _render_application_detail(
     *,
     one_time_link: tuple[str, str] | None = None,
     error: str | None = None,
+    reject_step: bool = False,
+    reject_reason: str = "",
     code: int = 200,
 ):
+    admin_email = db.session.execute(
+        select(StaffUser.email)
+        .where(
+            StaffUser.company_id == application.company_id,
+            StaffUser.role == StaffRole.COMPANY_ADMIN.value,
+        )
+        .order_by(StaffUser.created_at.asc())
+        .limit(1)
+    ).scalar_one_or_none()
     response = make_response(
         render_template(
             "platform/application_detail.html",
             application=application,
             company=application.company,
+            admin_email=admin_email,
             documents=application.documents,
             reviews=application.reviews,
             status_labels=APP_STATUS_LABELS,
@@ -214,6 +226,8 @@ def _render_application_detail(
             can_start_review=application.status == ApplicationStatus.PENDING.value,
             one_time_link=one_time_link,
             error=error,
+            reject_step=reject_step,
+            reject_reason=reject_reason,
             when=_when,
             **_platform_context("applications"),
         ),
@@ -247,13 +261,15 @@ def application_approve(application_id):
     if err:
         flash(err, "error")
         return redirect(url_for("platform.application_detail", application_id=application.id))
+    flash("Application approved and company workspace activated.", "success")
+    if raw_invite is None:
+        return redirect(url_for("platform.application_detail", application_id=application.id))
     invite_url = url_for(
         "company.accept_invite",
         slug=application.company.slug,
         token=raw_invite,
         _external=True,
     )
-    flash("Application approved and company workspace activated.", "success")
     return _render_application_detail(
         application,
         one_time_link=("First Company Admin invitation link (72 hours, shown once)", invite_url),
@@ -277,13 +293,26 @@ def application_request_info(application_id):
     )
 
 
+@bp.get("/applications/<uuid:application_id>/reject")
+@platform_required
+def application_reject_confirm(application_id):
+    application = _application_or_404(application_id)
+    if application.status not in onboarding.ACTIVE_APPLICATION_STATES:
+        flash("This application can no longer be rejected.", "error")
+        return redirect(url_for("platform.application_detail", application_id=application.id))
+    return _render_application_detail(application, reject_step=True)
+
+
 @bp.post("/applications/<uuid:application_id>/reject")
 @platform_required
 def application_reject(application_id):
     application = _application_or_404(application_id)
-    err = onboarding.reject_application(application, g.platform_manager, request.form.get("reason"))
+    reason = request.form.get("reason", "")
+    err = onboarding.reject_application(application, g.platform_manager, reason)
     if err:
-        return _render_application_detail(application, error=err, code=422)
+        return _render_application_detail(
+            application, error=err, reject_step=True, reject_reason=reason, code=422
+        )
     flash("Application was rejected.", "success")
     return redirect(url_for("platform.application_detail", application_id=application.id))
 

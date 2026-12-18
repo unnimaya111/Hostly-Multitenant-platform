@@ -7,12 +7,20 @@
 <span class="chip chip-{{ css.get(status, 'cancelled') }}">{{ status }}</span>
 {% endmacro %}
 
-{% macro field(label, name, type='text', hint='', error='', value='', autocomplete='', required=False) %}
+{% macro field(label, name, type='text', hint='', error='', value='', autocomplete='', required=False, password_toggle=False, input_id='') %}
+{% set fid = input_id or name %}
 <div class="field">
-  <label for="{{ name }}">{{ label }}</label>
-  <input class="input" id="{{ name }}" name="{{ name }}" type="{{ type }}"{% if value %} value="{{ value }}"{% endif %}{% if autocomplete %} autocomplete="{{ autocomplete }}"{% endif %}{% if required %} required{% endif %}{% if error %} aria-invalid="true" aria-describedby="{{ name }}-error"{% endif %}>
+  <label for="{{ fid }}">{{ label }}</label>
+  {% if password_toggle and type == 'password' %}
+  <div class="password-wrap">
+    <input class="input" id="{{ fid }}" name="{{ name }}" type="{{ type }}"{% if value %} value="{{ value }}"{% endif %}{% if autocomplete %} autocomplete="{{ autocomplete }}"{% endif %}{% if required %} required{% endif %}{% if error %} aria-invalid="true" aria-describedby="{{ fid }}-error"{% endif %}>
+    <button class="btn btn-quiet btn-sm password-toggle" type="button" data-password-toggle aria-controls="{{ fid }}" aria-pressed="false">Show</button>
+  </div>
+  {% else %}
+  <input class="input" id="{{ fid }}" name="{{ name }}" type="{{ type }}"{% if value %} value="{{ value }}"{% endif %}{% if autocomplete %} autocomplete="{{ autocomplete }}"{% endif %}{% if required %} required{% endif %}{% if error %} aria-invalid="true" aria-describedby="{{ fid }}-error"{% endif %}>
+  {% endif %}
   {% if hint %}<span class="hint">{{ hint }}</span>{% endif %}
-  {% if error %}<span class="error" id="{{ name }}-error">{{ error }}</span>{% endif %}
+  {% if error %}<span class="error" id="{{ fid }}-error">{{ error }}</span>{% endif %}
 </div>
 {% endmacro %}
 

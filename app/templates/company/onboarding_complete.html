@@ -1,0 +1,80 @@
+{% extends "layouts/workspace.html" %}
+{% from "components/macros.html" import field, select_field, textarea_field, flash_messages %}
+{% block title %}Complete Registration | {{ company.display_name }}{% endblock %}
+{% block content %}
+<div class="stack">
+  <div>
+    <h1>Complete Registration</h1>
+    <p class="muted">Provide your organisation details, select planned departments, and attach a supporting verification document to submit for approval.</p>
+  </div>
+  {{ flash_messages() }}
+  {% if errors.get('_form') %}<div class="alert alert-error" role="alert">{{ errors.get('_form') }}</div>{% endif %}
+
+  <form class="panel form-panel stack" method="post" action="{{ url_for('company.onboarding_complete') }}" enctype="multipart/form-data" novalidate>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+    <section class="stack" aria-labelledby="org-details">
+      <h2 id="org-details">Organisation details</h2>
+      {{ field('Legal company name', 'legal_name', value=form.get('legal_name', ''), error=errors.get('legal_name', ''), required=True) }}
+      {{ field('Display name', 'display_name', value=form.get('display_name', ''), error=errors.get('display_name', ''), required=True) }}
+      {{ select_field('Company type', 'company_type', type_options, form.get('company_type', ''), error=errors.get('company_type', ''), required=True) }}
+      {{ select_field('Industry', 'industry', industry_options, form.get('industry', ''), error=errors.get('industry', ''), required=True) }}
+      {{ textarea_field('Company description (optional)', 'description', value=form.get('description', ''), error=errors.get('description', '')) }}
+      {{ field('Website (optional)', 'website', type='url', value=form.get('website', ''), error=errors.get('website', ''), hint='Start with https:// or http://') }}
+    </section>
+
+    <section class="stack" aria-labelledby="contact-details">
+      <h2 id="contact-details">Business contact and address</h2>
+      {{ field('Business email', 'business_email', type='email', value=form.get('business_email', ''), error=errors.get('business_email', ''), required=True) }}
+      {{ field('Business phone (optional)', 'business_phone', type='tel', value=form.get('business_phone', ''), error=errors.get('business_phone', '')) }}
+      {{ field('Country', 'country', value=form.get('country', ''), error=errors.get('country', ''), required=True) }}
+      {{ field('State or region (optional)', 'state_region', value=form.get('state_region', ''), error=errors.get('state_region', '')) }}
+      {{ field('City', 'city', value=form.get('city', ''), error=errors.get('city', ''), required=True) }}
+      {{ textarea_field('Street address', 'address', value=form.get('address', ''), error=errors.get('address', ''), required=True) }}
+    </section>
+
+    <section class="stack" aria-labelledby="rep-details">
+      <h2 id="rep-details">Representative details</h2>
+      {{ field('Representative full name', 'rep_name', value=form.get('rep_name', ''), error=errors.get('rep_name', ''), required=True) }}
+      {{ field('Designation', 'rep_designation', value=form.get('rep_designation', ''), error=errors.get('rep_designation', ''), required=True) }}
+      {{ field('Representative email', 'rep_email', type='email', value=form.get('rep_email', ''), error=errors.get('rep_email', ''), required=True) }}
+      {{ field('Representative phone (optional)', 'rep_phone', type='tel', value=form.get('rep_phone', ''), error=errors.get('rep_phone', '')) }}
+    </section>
+
+    <section class="stack" aria-labelledby="ops-details">
+      <h2 id="ops-details">Planned departments, staffing and documents</h2>
+      <div class="field" data-dept-group>
+        <label>Planned departments</label>
+        <span class="hint">Select one or more predefined departments.</span>
+        <div class="dept-grid">
+          {% for dept_name in departments_list %}
+          <label class="dept-option">
+            <input type="checkbox" name="departments" value="{{ dept_name }}"{% if dept_name in selected_departments %} checked{% endif %}>
+            <span>{{ dept_name }}</span>
+          </label>
+          {% endfor %}
+        </div>
+        <div class="dept-summary" data-dept-summary aria-live="polite">
+          {% if selected_departments %}Selected ({{ selected_departments|length }}): {{ selected_departments|join(', ') }}{% else %}No departments selected yet.{% endif %}
+        </div>
+        {% if errors.get('departments') %}<span class="error">{{ errors.get('departments') }}</span>{% endif %}
+      </div>
+
+      {{ textarea_field('Vacancies or staffing needs', 'staffing_needs', value=form.get('staffing_needs', ''), error=errors.get('staffing_needs', ''), hint='Briefly describe front-desk or reception staffing needs.', required=True) }}
+      {{ field('Approximate employee count', 'employee_count', type='number', value=form.get('employee_count', ''), error=errors.get('employee_count', ''), required=True) }}
+
+      <div class="field">
+        <label for="document">Supporting verification document</label>
+        <input class="input" id="document" name="document" type="file" accept=".pdf,.jpg,.jpeg,.png" required{% if errors.get('document') %} aria-invalid="true" aria-describedby="document-error"{% endif %}>
+        <span class="hint">PDF, JPEG, or PNG only, maximum 2 MB. File contents are verified by the server.</span>
+        {% if errors.get('document') %}<span class="error" id="document-error">{{ errors.get('document') }}</span>{% endif %}
+      </div>
+    </section>
+
+    <div class="row-actions">
+      <button class="btn btn-primary btn-lg" type="submit">Submit for Approval</button>
+      <a class="btn btn-secondary" href="{{ url_for('company.onboarding_dashboard') }}">Cancel</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

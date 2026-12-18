@@ -29,11 +29,20 @@ PNG_BYTES = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x0
 JPG_BYTES = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9"
 
 
-def _reg_payload(slug="acme-new", doc_name="cert.pdf", doc_bytes=PDF_BYTES):
+def _initial_reg_payload(slug="acme-new", email="asha@acme-new.test", password=PASSWORD, confirm_password=None):
+    return {
+        "company_name": "Acme New",
+        "company_code": slug,
+        "admin_email": email,
+        "password": password,
+        "confirm_password": password if confirm_password is None else confirm_password,
+    }
+
+
+def _complete_reg_payload(doc_name="cert.pdf", doc_bytes=PDF_BYTES, departments=None):
     return {
         "legal_name": "Acme New Pvt Ltd",
         "display_name": "Acme New",
-        "slug": slug,
         "company_type": "Private limited",
         "industry": "Software & Technology",
         "business_email": "office@acme-new.test",
@@ -43,11 +52,33 @@ def _reg_payload(slug="acme-new", doc_name="cert.pdf", doc_bytes=PDF_BYTES):
         "rep_name": "Asha Nair",
         "rep_designation": "Director",
         "rep_email": "asha@acme-new.test",
-        "proposed_departments": "HR, Engineering",
+        "departments": ["Human Resources", "Engineering"] if departments is None else departments,
         "staffing_needs": "1 front desk receptionist",
         "employee_count": "25",
         "document": (io.BytesIO(doc_bytes), doc_name),
     }
+
+
+def _submit_full_application(
+    app,
+    slug="acme-new",
+    email="asha@acme-new.test",
+    doc_name="cert.pdf",
+    doc_bytes=PDF_BYTES,
+    departments=None,
+):
+    c = app.test_client()
+    reg = c.post("/register", data=_initial_reg_payload(slug=slug, email=email))
+    assert reg.status_code == 200
+    assert login_staff(c, slug, email).status_code == 302
+    res = c.post(
+        f"/c/{slug}/onboarding/complete",
+        data=_complete_reg_payload(doc_name=doc_name, doc_bytes=doc_bytes, departments=departments),
+        content_type="multipart/form-data",
+    )
+    assert res.status_code == 302
+    assert res.headers["Location"].endswith(f"/c/{slug}/onboarding")
+    return c
 
 
 def _assert_no_uploads(app):
@@ -63,61 +94,169 @@ def _extract_token(html: str, pattern: str) -> str:
 
 # ---------------------------------------------------------------- Registration & uploads
 
-def test_valid_company_registration_and_applicant_privacy(client, seed, app):
-    res = client.post("/register", data=_reg_payload(), content_type="multipart/form-data")
-    assert res.status_code == 200
-    assert res.headers.get("Cache-Control") == "no-store"
-    html = res.get_data(as_text=True)
-    ref_match = re.search(r"(HST-[0-9A-F]{8})", html)
-    assert ref_match
-    ref = ref_match.group(1)
+def test_initial_company_registration_and_restricted_onboarding_dashboard(client, seed, app):
+    # Initial GET /register contains exactly the 5 required fields
+    reg_form_html = client.get("/register").get_data(as_text=True)
+    for field in ("company_name", "company_code", "admin_email", "password", "confirm_password"):
+        assert field in reg_form_html
+    assert "data-password-toggle" in reg_form_html
+    for deferred in ("legal_name", "proposed_departments", "document"):
+        assert deferred not in reg_form_html
 
-    # Company stays inactive, hidden from public search & public company page, visible on /c/<slug>/login
+    # Missing or mismatched confirm_password rejected without creating company
+    missing_confirm = client.post(
+        "/register",
+        data=_initial_reg_payload(slug="noconf-co", confirm_password=""),
+    )
+    assert missing_confirm.status_code == 422
+    assert "Please confirm your password." in missing_confirm.get_data(as_text=True)
+
+    mismatch = client.post(
+        "/register",
+        data=_initial_reg_payload(slug="mismatch-co", confirm_password="different-password-99"),
+    )
+    assert mismatch.status_code == 422
+    assert "Passwords do not match." in mismatch.get_data(as_text=True)
+    assert seed.read(lambda: db.session.scalars(select(Company)).all()) == []
+
+    # Validation preserves values and rejects missing fields, invalid email, weak password, and duplicate code
+    seed.company("taken-co")
+    bad = client.post(
+        "/register",
+        data={
+            "company_name": "Draft Co",
+            "company_code": "taken-co",
+            "admin_email": "not-an-email",
+            "password": "short",
+            "confirm_password": "short",
+        },
+    )
+    assert bad.status_code == 422
+    bad_html = bad.get_data(as_text=True)
+    assert "Draft Co" in bad_html
+    assert "already taken" in bad_html
+    assert "Enter a valid email address" in bad_html
+    assert "at least 12 characters" in bad_html
+
+    # Valid 5-field registration creates inactive company + scrypt-hashed admin and prevents login leak
+    ok = client.post("/register", data=_initial_reg_payload())
+    assert ok.status_code == 200
+    assert ok.headers.get("Cache-Control") == "no-store"
+    assert "/c/acme-new/login" in ok.get_data(as_text=True)
+
+    # Company stays inactive and hidden from public search & public company page
     assert client.get("/c/acme-new").status_code == 404
     assert "Acme New" not in client.get("/companies?q=Acme").get_data(as_text=True)
-    status_page = client.get("/c/acme-new/login")
-    assert status_page.status_code == 200 and ref in status_page.get_data(as_text=True)
 
-    # Upload stored outside static/ with random filename
+    def check_hashed_admin():
+        co = db.session.scalars(select(Company).where(Company.slug == "acme-new")).one()
+        assert co.status == "inactive"
+        with tenant_context(co.id):
+            admin = db.session.scalars(select(StaffUser)).one()
+            assert admin.role == "company_admin" and admin.status == "active"
+            assert admin.password_hash.startswith("scrypt:") and PASSWORD not in admin.password_hash
+            audits = " ".join(str(a.detail) for a in db.session.scalars(select(AuditLog)))
+            assert PASSWORD not in audits
+        return co.id
+
+    new_co_id = seed.read(check_hashed_admin)
+
+    # Newly registered company logs into restricted onboarding dashboard, NOT operational routes
+    staff_client = app.test_client()
+    login_resp = login_staff(
+        staff_client, "acme-new", "asha@acme-new.test", login_role="company_admin", company_code="acme-new"
+    )
+    assert login_resp.status_code == 302
+    assert login_resp.headers["Location"].endswith("/c/acme-new/onboarding")
+
+    dash = staff_client.get("/c/acme-new/onboarding")
+    dash_html = dash.get_data(as_text=True)
+    assert dash.status_code == 200
+    assert "Acme New" in dash_html and "acme-new" in dash_html
+    assert "Complete Registration" in dash_html
+    assert "Registration progress" in dash_html
+    assert "Initial registration completed" in dash_html
+    assert "Company Admin account" in dash_html
+    assert "Receptionist accounts" in dash_html
+    assert "Unavailable while company status is awaiting approval" in dash_html
+    assert "/c/acme-new/onboarding/complete" in dash_html
+
+    for op_path in ("/c/acme-new/app/overview", "/c/acme-new/app/departments", "/c/acme-new/app/receptionists"):
+        assert staff_client.get(op_path).status_code == 403
+    assert staff_client.post(
+        "/c/acme-new/app/receptionists/invite",
+        data={"full_name": "Rita", "email": "rita@acme-new.test"},
+    ).status_code == 403
+
+    # Cross-company isolation: another company cannot open acme-new's onboarding dashboard
+    other_co = seed.company("beta-co", status="inactive")
+    seed.staff(other_co, "admin@beta.test", role="company_admin", status="active")
+    other_client = app.test_client()
+    login_staff(other_client, "beta-co", "admin@beta.test")
+    assert other_client.get("/c/acme-new/onboarding").status_code == 403
+    assert staff_client.get("/c/beta-co/onboarding").status_code == 403
+    assert new_co_id != other_co
+
+
+def test_complete_registration_departments_and_duplicate_submission_prevention(client, seed, app):
+    reg_client = app.test_client()
+    assert reg_client.post("/register", data=_initial_reg_payload(slug="dept-co", email="lead@dept.test")).status_code == 200
+    login_staff(reg_client, "dept-co", "lead@dept.test")
+
+    # Missing or invalid/arbitrary department selection rejected
+    no_dept = reg_client.post(
+        "/c/dept-co/onboarding/complete",
+        data=_complete_reg_payload(departments=[]),
+        content_type="multipart/form-data",
+    )
+    assert no_dept.status_code == 422
+    assert "Select at least one planned department." in no_dept.get_data(as_text=True)
+    _assert_no_uploads(app)
+
+    bad_dept = reg_client.post(
+        "/c/dept-co/onboarding/complete",
+        data=_complete_reg_payload(departments=["Arbitrary Made Up Dept"]),
+        content_type="multipart/form-data",
+    )
+    assert bad_dept.status_code == 422
+    assert "Only predefined department options are allowed." in bad_dept.get_data(as_text=True)
+    _assert_no_uploads(app)
+
+    # Valid multi-department selection succeeds and stores upload outside static/
+    ok = reg_client.post(
+        "/c/dept-co/onboarding/complete",
+        data=_complete_reg_payload(departments=["Human Resources", "Engineering", "IT & Security"]),
+        content_type="multipart/form-data",
+    )
+    assert ok.status_code == 302 and ok.headers["Location"].endswith("/c/dept-co/onboarding")
+
+    dash_html = reg_client.get("/c/dept-co/onboarding").get_data(as_text=True)
+    ref_match = re.search(r"(HST-[0-9A-F]{8})", dash_html)
+    assert ref_match
+    assert "Engineering, Human Resources, IT &amp; Security" in dash_html
+    assert "Submit for Approval" not in dash_html
+
     upload_dir = Path(app.config["UPLOAD_FOLDER"])
     stored_files = list(upload_dir.iterdir())
     assert len(stored_files) == 1
     assert stored_files[0].name != "cert.pdf"
     assert not (Path(app.static_folder) / stored_files[0].name).exists()
 
-
-def test_registration_validation_preserves_values_and_rejects_duplicate_slug(client, seed, app):
-    seed.company("taken-co")
-    bad = client.post(
-        "/register",
-        data={
-            "legal_name": "Draft Co",
-            "display_name": "",
-            "slug": "taken-co",
-            "company_type": "Private limited",
-            "industry": "Software & Technology",
-            "business_email": "not-an-email",
-            "country": "India",
-            "city": "Kochi",
-            "address": "1 Road",
-            "rep_name": "Rep",
-            "rep_designation": "CEO",
-            "rep_email": "rep@draft.test",
-            "proposed_departments": "HR",
-            "staffing_needs": "1",
-            "employee_count": "0",
-        },
+    # Duplicate submission does not create a second CompanyApplication
+    dup = reg_client.post(
+        "/c/dept-co/onboarding/complete",
+        data=_complete_reg_payload(),
         content_type="multipart/form-data",
     )
-    assert bad.status_code == 422
-    html = bad.get_data(as_text=True)
-    assert "Draft Co" in html
-    assert "already taken" in html
-    assert "valid business email" in html
-    _assert_no_uploads(app)
+    assert dup.status_code == 302 and dup.headers["Location"].endswith("/c/dept-co/onboarding")
+    assert seed.read(lambda: len(db.session.scalars(select(CompanyApplication)).all())) == 1
 
 
 def test_upload_rejects_mismatched_magic_bytes_and_forbidden_types(client, seed, app):
+    reg_client = app.test_client()
+    assert reg_client.post("/register", data=_initial_reg_payload(slug="upload-co", email="up@upload.test")).status_code == 200
+    login_staff(reg_client, "upload-co", "up@upload.test")
+
     bad_cases = [
         ("evil.pdf", b"<html><script>alert(1)</script></html>"),
         ("fake.jpg", PNG_BYTES),
@@ -126,10 +265,10 @@ def test_upload_rejects_mismatched_magic_bytes_and_forbidden_types(client, seed,
         ("empty.pdf", b""),
         ("big.pdf", PDF_BYTES + b"x" * (2 * 1024 * 1024)),
     ]
-    for idx, (fname, payload) in enumerate(bad_cases):
-        res = client.post(
-            "/register",
-            data=_reg_payload(slug=f"bad-up-{idx}", doc_name=fname, doc_bytes=payload),
+    for fname, payload in bad_cases:
+        res = reg_client.post(
+            "/c/upload-co/onboarding/complete",
+            data=_complete_reg_payload(doc_name=fname, doc_bytes=payload),
             content_type="multipart/form-data",
         )
         assert res.status_code in (413, 422), fname
@@ -145,9 +284,9 @@ def test_upload_rejects_mismatched_magic_bytes_and_forbidden_types(client, seed,
     _db.session.commit = boom
     try:
         try:
-            client.post(
-                "/register",
-                data=_reg_payload(slug="err-up"),
+            reg_client.post(
+                "/c/upload-co/onboarding/complete",
+                data=_complete_reg_payload(),
                 content_type="multipart/form-data",
             )
         except RuntimeError:
@@ -158,19 +297,20 @@ def test_upload_rejects_mismatched_magic_bytes_and_forbidden_types(client, seed,
 
     # Valid PNG and JPEG succeed
     for idx, (fname, payload) in enumerate([("id.png", PNG_BYTES), ("scan.jpeg", JPG_BYTES)]):
-        ok = client.post(
-            "/register",
-            data=_reg_payload(slug=f"good-up-{idx}", doc_name=fname, doc_bytes=payload),
-            content_type="multipart/form-data",
+        _submit_full_application(
+            app,
+            slug=f"good-up-{idx}",
+            email=f"good{idx}@up.test",
+            doc_name=fname,
+            doc_bytes=payload,
         )
-        assert ok.status_code == 200
 
 
 # ---------------------------------------------------------------- Platform review, response link & suspension
 
-def test_platform_review_approval_creates_pending_admin_and_d3_invite(client, seed, app):
+def test_platform_review_approval_retains_initial_admin_password_and_unlocks_workspace(client, seed, app):
     seed.manager()
-    client.post("/register", data=_reg_payload(slug="alpha-co"), content_type="multipart/form-data")
+    staff_client = _submit_full_application(app, slug="alpha-co", email="asha@acme-new.test")
 
     app_id, doc_id = seed.read(
         lambda: (
@@ -184,6 +324,11 @@ def test_platform_review_approval_creates_pending_admin_and_d3_invite(client, se
     assert client.get(f"/platform/applications/{app_id}/documents/{doc_id}").status_code == 302
 
     login_platform(client)
+    detail_html = client.get(f"/platform/applications/{app_id}").get_data(as_text=True)
+    assert "alpha-co" in detail_html
+    assert "asha@acme-new.test" in detail_html
+    assert "Engineering, Human Resources" in detail_html
+
     # Authorised document download works
     dl = client.get(f"/platform/applications/{app_id}/documents/{doc_id}")
     assert dl.status_code == 200 and dl.data == PDF_BYTES
@@ -196,50 +341,34 @@ def test_platform_review_approval_creates_pending_admin_and_d3_invite(client, se
     dup_rev = client.post(f"/platform/applications/{app_id}/review", follow_redirects=True)
     assert b"Only pending" in dup_rev.data
 
-    # Approve -> shows one-time 72h invite link, admin stays pending with unusable password
-    approved = client.post(f"/platform/applications/{app_id}/approve")
-    assert approved.status_code == 200
-    assert approved.headers.get("Cache-Control") == "no-store"
-    invite_token = _extract_token(approved.get_data(as_text=True), r"/c/alpha-co/invite/([A-Za-z0-9_-]+)")
+    # Approve -> activates company and retains initial Company Admin password (no duplicate invite/admin)
+    approved = client.post(f"/platform/applications/{app_id}/approve", follow_redirects=False)
+    assert approved.status_code == 302
 
-    # Raw token is NOT stored in DB or audit logs
     def check_db():
-        tok = db.session.scalars(select(StaffToken)).one()
-        assert tok.token_hash == hash_token(invite_token)
-        assert tok.token_hash != invite_token
-        admin = db.session.scalars(select(StaffUser)).one()
-        assert admin.status == "pending" and not admin.password_hash.startswith("scrypt:")
-        audits = " ".join(str(a.detail) for a in db.session.scalars(select(AuditLog)))
-        assert invite_token not in audits
+        assert db.session.scalars(select(StaffToken)).all() == []
+        admins = db.session.scalars(select(StaffUser)).all()
+        assert len(admins) == 1
+        assert admins[0].status == "active" and admins[0].password_hash.startswith("scrypt:")
 
     seed.read(check_db)
 
-    # Pending admin cannot sign in before activating
-    assert login_staff(client, "alpha-co", "asha@acme-new.test", "anything-at-all").status_code == 401
-
-    # Admin activates via D3 invitation link
-    staff_client = app.test_client()
-    act_page = staff_client.get(f"/c/alpha-co/invite/{invite_token}")
-    assert act_page.status_code == 200 and act_page.headers.get("Cache-Control") == "no-store"
-
-    activated = staff_client.post(
-        f"/c/alpha-co/invite/{invite_token}",
-        data={"password": PASSWORD, "confirm_password": PASSWORD},
-    )
-    assert activated.status_code == 302 and activated.headers["Location"].endswith("/c/alpha-co/app/overview")
+    # Initial admin signs in via Company Admin tab with original registration password and sees workspace overview
     assert staff_client.get("/c/alpha-co/app/overview").status_code == 200
-
-    # Single-use: second attempt fails
-    assert staff_client.get(f"/c/alpha-co/invite/{invite_token}").status_code == 404
-
-    # Company Admin sees platform-issued admin invitation notice in Receptionists view
-    rec_page = staff_client.get("/c/alpha-co/app/receptionists").get_data(as_text=True)
-    assert "Company Admin invitation created" in rec_page
+    fresh_admin = app.test_client()
+    fresh_login = login_staff(
+        fresh_admin, "alpha-co", "asha@acme-new.test", login_role="company_admin", company_code="alpha-co"
+    )
+    assert fresh_login.status_code == 302 and fresh_login.headers["Location"].endswith("/c/alpha-co/app/overview")
+    overview_html = fresh_admin.get("/c/alpha-co/app/overview").get_data(as_text=True)
+    assert "Acme New overview" in overview_html
+    assert "Departments" in overview_html and "Receptionists" in overview_html
+    assert "Planned" in overview_html
 
 
 def test_request_information_one_time_168h_link_and_verification(client, seed, app):
     seed.manager()
-    client.post("/register", data=_reg_payload(slug="info-co"), content_type="multipart/form-data")
+    _submit_full_application(app, slug="info-co", email="asha@acme-new.test")
     app_id, ref = seed.read(
         lambda: db.session.execute(
             select(CompanyApplication.id, CompanyApplication.reference)
@@ -318,14 +447,29 @@ def test_rejection_cancellation_and_suspension_revokes_sessions(client, seed, ap
     seed.manager()
     login_platform(client)
 
-    # Rejection preserves /c/<slug>/login with actual reason
-    app.test_client().post("/register", data=_reg_payload(slug="rej-co"), content_type="multipart/form-data")
+    # Two-step rejection confirmation and onboarding dashboard reason display
+    rej_staff = _submit_full_application(app, slug="rej-co", email="rej@acme-new.test")
     rej_id = seed.read(lambda: db.session.scalars(select(CompanyApplication.id)).one())
-    assert client.post(f"/platform/applications/{rej_id}/reject", data={"reason": " "}).status_code == 422
+    confirm_page = client.get(f"/platform/applications/{rej_id}/reject")
+    assert confirm_page.status_code == 200 and b"Confirm Rejection" in confirm_page.data
+    blank_rej = client.post(f"/platform/applications/{rej_id}/reject", data={"reason": " "})
+    assert blank_rej.status_code == 422 and b"Confirm Rejection" in blank_rej.data
     assert client.post(f"/platform/applications/{rej_id}/reject", data={"reason": "Document unreadable."}).status_code == 302
+
     login_page = client.get("/c/rej-co/login")
     assert login_page.status_code == 200 and b"Document unreadable." in login_page.data
     assert client.get("/companies?q=Acme").get_data(as_text=True).find("rej-co") == -1
+
+    # Rejected company sees prominent rejection notification + reason + date, no resubmit form, operational routes blocked
+    rej_dash = rej_staff.get("/c/rej-co/onboarding")
+    rej_html = rej_dash.get_data(as_text=True)
+    assert rej_dash.status_code == 200
+    assert "Company Registration Rejected" in rej_html
+    assert "Document unreadable." in rej_html
+    assert "UTC" in rej_html
+    assert "Complete Registration" not in rej_html
+    assert rej_staff.get("/c/rej-co/onboarding/complete").status_code == 302
+    assert rej_staff.get("/c/rej-co/app/overview").status_code == 403
 
     # Suspension revokes active staff sessions immediately; reactivation does not restore them
     co = seed.company("live-co")
@@ -341,7 +485,7 @@ def test_rejection_cancellation_and_suspension_revokes_sessions(client, seed, ap
     assert staff_client.get("/c/live-co/app/overview").status_code == 302
 
     # Cancellation moves application and company to cancelled
-    app.test_client().post("/register", data=_reg_payload(slug="can-co"), content_type="multipart/form-data")
+    _submit_full_application(app, slug="can-co", email="can@acme-new.test")
     can_id = seed.read(
         lambda: db.session.scalars(
             select(CompanyApplication.id).join(Company).where(Company.slug == "can-co")
@@ -349,6 +493,7 @@ def test_rejection_cancellation_and_suspension_revokes_sessions(client, seed, ap
     )
     assert client.post(f"/platform/applications/{can_id}/cancel").status_code == 302
     assert "cancelled" in client.get("/c/can-co/login").get_data(as_text=True).lower()
+    assert login_staff(app.test_client(), "can-co", "can@acme-new.test").status_code == 403
 
 
 # ---------------------------------------------------------------- Receptionists, D3 rules, resets, password change

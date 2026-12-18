@@ -1,0 +1,143 @@
+{% extends "layouts/workspace.html" %}
+{% from "components/macros.html" import brand, flash_messages %}
+{% block title %}Registration | {{ company.display_name }}{% endblock %}
+{% block content %}
+<div class="stack">
+  <header class="panel onboarding-header">
+    <div class="onboarding-brand-row">
+      {{ brand(url_for('company.onboarding_dashboard')) }}
+      <span class="pill">Restricted onboarding workspace</span>
+    </div>
+    <div class="onboarding-title-row">
+      <div>
+        <h1>{{ company.display_name }}</h1>
+        <p class="muted">Company code: <code>{{ company.slug }}</code> · Operational features open after Platform Manager approval.</p>
+      </div>
+      <div class="row-actions">
+        {% if not application %}
+          <span class="chip chip-pending">Registration Incomplete</span>
+        {% elif application.status == 'rejected' %}
+          <span class="chip chip-rejected">Rejected</span>
+        {% elif application.status == 'information_requested' %}
+          <span class="chip chip-reschedule">Information Requested</span>
+        {% elif application.status == 'cancelled' %}
+          <span class="chip chip-cancelled">Cancelled</span>
+        {% else %}
+          <span class="chip chip-pending">{{ application.status.replace('_', ' ').title() }}</span>
+        {% endif %}
+        <form method="post" action="{{ url_for('company.onboarding_logout') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="btn btn-secondary btn-sm" type="submit">Log out</button>
+        </form>
+      </div>
+    </div>
+  </header>
+
+  {{ flash_messages() }}
+
+  {% if application and application.status == 'rejected' %}
+  <section class="rejection-callout stack" role="alert" aria-labelledby="rejection-heading">
+    <div class="rejection-head">
+      <span class="icon-badge icon-badge-rose" aria-hidden="true">
+        <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v5"/><path d="M12 16h.01"/></svg>
+      </span>
+      <div>
+        <h2 id="rejection-heading">Company Registration Rejected</h2>
+        <p class="muted">Your company registration was not approved. Operational pages and receptionist invitations remain unavailable.</p>
+      </div>
+      <span class="chip chip-rejected">Rejected</span>
+    </div>
+    <dl class="detail-list">
+      <dt>Application reference</dt><dd class="num"><strong>{{ application.reference }}</strong></dd>
+      <dt>Registration status</dt><dd>Rejected</dd>
+      <dt>Rejection date</dt><dd>{{ when(rejection_date) }}</dd>
+      <dt>Rejection reason</dt>
+      <dd>
+        {% if status and status.reason %}
+          <blockquote class="status-reason">{{ status.reason }}</blockquote>
+        {% else %}
+          —
+        {% endif %}
+      </dd>
+    </dl>
+  </section>
+  {% endif %}
+
+  <section class="panel {% if not application %}panel-sage {% endif %}stack" aria-label="Registration action and status">
+    {% if not application %}
+      <h2>Complete your company registration</h2>
+      <p>Your company account has been created. Provide your organisation details, select planned departments, describe staffing needs, and attach a supporting document to submit for Platform Manager review.</p>
+      <div class="row-actions">
+        <a class="btn btn-primary btn-lg" href="{{ url_for('company.onboarding_complete') }}">Complete Registration</a>
+      </div>
+    {% elif application.status == 'information_requested' %}
+      <h2>More information requested</h2>
+      <p>Application <strong class="num">{{ application.reference }}</strong> requires an update from your team:</p>
+      {% if status and status.reason %}
+        <blockquote class="status-reason">{{ status.reason }}</blockquote>
+      {% endif %}
+    {% elif application.status == 'cancelled' %}
+      <div class="alert alert-error">Application <strong class="num">{{ application.reference }}</strong> has been cancelled and sign-in is no longer active for operations.</div>
+    {% elif application.status != 'rejected' %}
+      <div class="alert alert-success">Your registration (<strong class="num">{{ application.reference }}</strong>) has been submitted and is awaiting Platform Manager review. Operational features will unlock automatically upon approval.</div>
+    {% else %}
+      <p class="muted">No resubmission workflow is active for this application. Contact the Hostly platform team using the contact page if you need assistance.</p>
+    {% endif %}
+  </section>
+
+  <section class="panel stack" aria-label="Registration progress">
+    <h2>Registration progress</h2>
+    <ol class="progress-steps">
+      {% for step in progress_steps %}
+      <li class="step-item{% if step.done %} is-done{% endif %}">
+        <span class="step-index" aria-hidden="true">{{ loop.index }}</span>
+        <span class="step-label">{{ step.label }}</span>
+        <span class="chip {{ 'chip-approved' if step.done else ('chip-rejected' if step.state == 'Rejected' else ('chip-cancelled' if step.state == 'Cancelled' else 'chip-pending')) }}">{{ step.state }}</span>
+      </li>
+      {% endfor %}
+    </ol>
+  </section>
+
+  <div class="g g-2">
+    <section class="panel stack" aria-label="Company Admin account">
+      <div class="feature-card-head">
+        <h2>Company Admin account</h2>
+        <span class="chip chip-approved">Active</span>
+      </div>
+      <p class="muted">This primary account retains its initial password and will manage the company workspace after Platform Manager approval.</p>
+      <dl class="detail-list">
+        <dt>Account email</dt><dd>{{ staff_user.email }}</dd>
+        <dt>Role</dt><dd>{{ staff_user.role_label }}</dd>
+        <dt>Workspace access</dt><dd>Restricted onboarding until approval</dd>
+      </dl>
+    </section>
+
+    <section class="panel stack" aria-label="Receptionist accounts">
+      <div class="feature-card-head">
+        <h2>Receptionist accounts</h2>
+        <span class="chip chip-cancelled">Restricted</span>
+      </div>
+      <p class="muted">Receptionist invitations (single-use 72-hour links) and account management open after your company registration is approved.</p>
+      <div class="alert alert-info">Unavailable while company status is awaiting approval.</div>
+    </section>
+  </div>
+
+  {% if application %}
+  <section class="panel stack" aria-label="Submitted details">
+    <h2>Submitted application details</h2>
+    <dl class="detail-list">
+      <dt>Reference</dt><dd class="num">{{ application.reference }}</dd>
+      <dt>Submitted</dt><dd>{{ when(application.submitted_at or application.created_at) }}</dd>
+      <dt>Planned departments</dt><dd>{{ application.proposed_departments or '—' }}</dd>
+      <dt>Employee count</dt><dd class="num">{{ application.employee_count or '—' }}</dd>
+      <dt>Supporting documents</dt>
+      <dd>
+        {% if documents %}
+          {% for doc in documents %}{{ doc.original_filename }}{% if not loop.last %}, {% endif %}{% endfor %}
+        {% else %}—{% endif %}
+      </dd>
+    </dl>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

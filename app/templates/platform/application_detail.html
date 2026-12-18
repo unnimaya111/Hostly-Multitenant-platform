@@ -28,7 +28,8 @@
       <dl class="detail-list">
         <dt>Legal name</dt><dd>{{ company.legal_name }}</dd>
         <dt>Display name</dt><dd>{{ company.display_name }}</dd>
-        <dt>Address slug</dt><dd>/c/{{ company.slug }}</dd>
+        <dt>Company code</dt><dd>{{ company.slug }} · /c/{{ company.slug }}</dd>
+        <dt>Admin email</dt><dd>{{ admin_email or '—' }}</dd>
         <dt>Type & industry</dt><dd>{{ application.company_type }} · {{ application.industry }}</dd>
         <dt>Business email</dt><dd>{{ application.business_email }}</dd>
         <dt>Business phone</dt><dd>{{ application.business_phone or '—' }}</dd>
@@ -78,6 +79,20 @@
   {% if can_decide %}
   <section class="panel form-panel stack" aria-label="Review decisions">
     <h2>Review actions</h2>
+    {% if reject_step %}
+    <div class="status-panel status-error stack">
+      <h3>Confirm application rejection</h3>
+      <p>Enter the rejection reason below. The company will see this reason when signing in.</p>
+      <form method="post" action="{{ url_for('platform.application_reject', application_id=application.id) }}" class="stack" novalidate>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {{ textarea_field('Rejection reason (required)', 'reason', rows=3, value=reject_reason|default(''), error=error or '', required=True) }}
+        <div class="row-actions">
+          <button class="btn btn-danger" type="submit">Confirm Rejection</button>
+          <a class="btn btn-secondary" href="{{ url_for('platform.application_detail', application_id=application.id) }}">Cancel</a>
+        </div>
+      </form>
+    </div>
+    {% else %}
     <div class="row-actions">
       {% if can_start_review %}
       <form method="post" action="{{ url_for('platform.application_start_review', application_id=application.id) }}">
@@ -87,8 +102,9 @@
       {% endif %}
       <form method="post" action="{{ url_for('platform.application_approve', application_id=application.id) }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <button class="btn btn-primary" type="submit">Approve application</button>
+        <button class="btn btn-primary" type="submit">Approve</button>
       </form>
+      <a class="btn btn-danger" href="{{ url_for('platform.application_reject_confirm', application_id=application.id) }}">Reject</a>
     </div>
 
     <form method="post" action="{{ url_for('platform.application_request_info', application_id=application.id) }}" class="stack">
@@ -97,16 +113,11 @@
       <button class="btn btn-secondary" type="submit">Request information</button>
     </form>
 
-    <form method="post" action="{{ url_for('platform.application_reject', application_id=application.id) }}" class="stack" data-confirm="Reject this application? The applicant will see the reason on their company sign-in page.">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      {{ textarea_field('Rejection reason (required; shown to applicant)', 'reason', rows=3, required=True) }}
-      <button class="btn btn-danger" type="submit">Reject application</button>
-    </form>
-
     <form method="post" action="{{ url_for('platform.application_cancel', application_id=application.id) }}" data-confirm="Cancel this application permanently?">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <button class="btn btn-secondary" type="submit">Cancel application</button>
     </form>
+    {% endif %}
   </section>
   {% endif %}
 

@@ -17,6 +17,24 @@ function activatePortalTab(root, tabName) {
   });
 }
 
+function activateRoleTab(root, roleName) {
+  const tabs = root.querySelectorAll("[data-role-tab]");
+  const panels = root.querySelectorAll("[data-role-panel]");
+  if (!tabs.length || !panels.length) return;
+
+  tabs.forEach((tab) => {
+    const selected = tab.getAttribute("data-role-tab") === roleName;
+    tab.classList.toggle("is-active", selected);
+    tab.setAttribute("aria-selected", String(selected));
+    tab.setAttribute("tabindex", selected ? "0" : "-1");
+  });
+
+  panels.forEach((panel) => {
+    const selected = panel.getAttribute("data-role-panel") === roleName;
+    panel.hidden = !selected;
+  });
+}
+
 document.addEventListener("click", (event) => {
   const toggle = event.target.closest(".menu");
   if (toggle) {
@@ -27,20 +45,40 @@ document.addEventListener("click", (event) => {
     return;
   }
 
+  const pwBtn = event.target.closest("[data-password-toggle]");
+  if (pwBtn) {
+    const input = document.getElementById(pwBtn.getAttribute("aria-controls") || "");
+    if (!input) return;
+    const reveal = input.type === "password";
+    input.type = reveal ? "text" : "password";
+    pwBtn.textContent = reveal ? "Hide" : "Show";
+    pwBtn.setAttribute("aria-pressed", String(reveal));
+    return;
+  }
+
   const tab = event.target.closest("[data-portal-tab]");
   if (tab) {
     const root = tab.closest("[data-portal-root]");
     if (!root) return;
     activatePortalTab(root, tab.getAttribute("data-portal-tab"));
+    return;
+  }
+
+  const roleTab = event.target.closest("[data-role-tab]");
+  if (roleTab) {
+    const root = roleTab.closest("[data-role-root]");
+    if (!root) return;
+    activateRoleTab(root, roleTab.getAttribute("data-role-tab"));
   }
 });
 
 document.addEventListener("keydown", (event) => {
-  const tab = event.target.closest("[data-portal-tab]");
+  const tab = event.target.closest("[data-portal-tab], [data-role-tab]");
   if (!tab) return;
-  const root = tab.closest("[data-portal-root]");
+  const isRole = tab.hasAttribute("data-role-tab");
+  const root = tab.closest(isRole ? "[data-role-root]" : "[data-portal-root]");
   if (!root) return;
-  const tabs = Array.from(root.querySelectorAll("[data-portal-tab]"));
+  const tabs = Array.from(root.querySelectorAll(isRole ? "[data-role-tab]" : "[data-portal-tab]"));
   const index = tabs.indexOf(tab);
   if (index === -1) return;
 
@@ -53,16 +91,37 @@ document.addEventListener("keydown", (event) => {
 
   event.preventDefault();
   tabs[next].focus();
-  activatePortalTab(root, tabs[next].getAttribute("data-portal-tab"));
+  if (isRole) activateRoleTab(root, tabs[next].getAttribute("data-role-tab"));
+  else activatePortalTab(root, tabs[next].getAttribute("data-portal-tab"));
 });
 
 document.addEventListener("DOMContentLoaded", () => {
   const root = document.querySelector("[data-portal-root]");
-  if (!root) return;
-  const serverTab = root.getAttribute("data-active-tab");
-  const queryTab = new URLSearchParams(window.location.search).get("tab");
-  const target = serverTab || (["platform", "company", "visitor"].includes(queryTab) ? queryTab : "platform");
-  activatePortalTab(root, target);
+  if (root) {
+    const serverTab = root.getAttribute("data-active-tab");
+    const queryTab = new URLSearchParams(window.location.search).get("tab");
+    const target = serverTab || (["platform", "company", "visitor"].includes(queryTab) ? queryTab : "platform");
+    activatePortalTab(root, target);
+  }
+
+  const roleRoot = document.querySelector("[data-role-root]");
+  if (roleRoot) {
+    const serverRole = roleRoot.getAttribute("data-active-role");
+    activateRoleTab(roleRoot, serverRole === "receptionist" ? "receptionist" : "company_admin");
+  }
+
+  document.querySelectorAll("[data-dept-group]").forEach((group) => {
+    const summary = group.querySelector("[data-dept-summary]");
+    if (!summary) return;
+    const updateSummary = () => {
+      const chosen = Array.from(group.querySelectorAll('input[type="checkbox"]:checked')).map((el) => el.value);
+      summary.textContent = chosen.length
+        ? `Selected (${chosen.length}): ${chosen.join(", ")}`
+        : "No departments selected yet.";
+    };
+    group.addEventListener("change", updateSummary);
+    updateSummary();
+  });
 });
 
 document.addEventListener("submit", (event) => {

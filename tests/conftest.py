@@ -195,5 +195,10 @@ def strict_app(monkeypatch, _schema):
 def login_platform(client, email="pm@hostly.test", password=PASSWORD):
     return client.post("/platform/login", data={"email": email, "password": password})
 
-def login_staff(client, slug, email, password=PASSWORD):
-    return client.post(f"/c/{slug}/login", data={"email": email, "password": password})
+def login_staff(client, slug, email, password=PASSWORD, *, login_role=None, company_code=None):
+    data = {"email": email, "password": password}
+    if login_role is not None:
+        data["login_role"] = login_role
+    if company_code is not None:
+        data["company_code"] = company_code
+    return client.post(f"/c/{slug}/login", data=data)

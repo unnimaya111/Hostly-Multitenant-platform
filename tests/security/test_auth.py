@@ -89,12 +89,64 @@ def test_company_admin_and_receptionist_use_one_login_and_land_in_their_own_work
     seed.staff(company, "admin@acme.test", "company_admin", name="Ada Admin")
     seed.staff(company, "desk@acme.test", "receptionist", name="Rita Desk")
     admin = login_staff(client, "acme", "admin@acme.test")
-    assert admin.headers["Location"].endswith("/c/acme/app/overview")
+    assert admin.status_code == 302 and admin.headers["Location"].endswith("/c/acme/app/overview")
     assert b"Company Admin" in client.get("/c/acme/app/overview").data
     receptionist_client = app.test_client()
     rec = login_staff(receptionist_client, "acme", "desk@acme.test")
     assert rec.headers["Location"].endswith("/c/acme/app/today")
     assert b"Receptionist" in receptionist_client.get("/c/acme/app/today").data
+
+
+def test_company_login_enforces_role_tabs_and_company_code(client, seed, app):
+    company = seed.company("acme")
+    seed.staff(company, "admin@acme.test", "company_admin", name="Ada Admin")
+    seed.staff(company, "desk@acme.test", "receptionist", name="Rita Desk")
+
+    login_html = client.get("/c/acme/login").get_data(as_text=True)
+    assert "Company Admin Login" in login_html
+    assert "Receptionist Login" in login_html
+    assert "Company Admin Email Address" in login_html
+    assert "Receptionist Email Address" in login_html
+    assert 'name="company_code"' in login_html
+
+    # Cross-role attempts are rejected without creating sessions
+    assert login_staff(
+        client, "acme", "admin@acme.test", login_role="receptionist", company_code="acme"
+    ).status_code == 401
+    assert login_staff(
+        client, "acme", "desk@acme.test", login_role="company_admin", company_code="acme"
+    ).status_code == 401
+    assert login_staff(
+        client, "acme", "admin@acme.test", login_role="super_admin", company_code="acme"
+    ).status_code == 401
+    assert login_staff(
+        client, "acme", "admin@acme.test", login_role="company_admin", company_code="wrong-co"
+    ).status_code == 401
+    assert seed.read(lambda: db.session.scalar(select(AuthSession.id))) is None
+
+    # Correct role + company code succeed
+    admin_resp = login_staff(
+        client, "acme", "admin@acme.test", login_role="company_admin", company_code="acme"
+    )
+    assert admin_resp.status_code == 302 and admin_resp.headers["Location"].endswith("/c/acme/app/overview")
+
+    rec_client = app.test_client()
+    rec_resp = login_staff(
+        rec_client, "acme", "desk@acme.test", login_role="receptionist", company_code="acme"
+    )
+    assert rec_resp.status_code == 302 and rec_resp.headers["Location"].endswith("/c/acme/app/today")
+
+    # Inactive/rejected company blocks receptionist login tab on the server
+    pending_co = seed.company("pending-co", status="inactive")
+    seed.staff(pending_co, "desk@pending.test", "receptionist")
+    assert login_staff(
+        app.test_client(),
+        "pending-co",
+        "desk@pending.test",
+        login_role="receptionist",
+        company_code="pending-co",
+    ).status_code == 403
+    assert "staff.login_blocked" in _audit_actions(seed, pending_co)
 
 
 def test_roles_are_enforced_on_the_server(client, seed, app):
@@ -121,12 +173,28 @@ def test_pending_staff_account_cannot_sign_in(client, seed):
 
 
 def test_company_that_is_not_active_cannot_sign_in(client, seed):
-    company = seed.company("acme", status="inactive")
-    seed.staff(company, "admin@acme.test", status="active")
-    response = login_staff(client, "acme", "admin@acme.test")
+    suspended = seed.company("suspendedco", status="suspended")
+    seed.staff(suspended, "admin@suspended.test", status="active")
+    response = login_staff(client, "suspendedco", "admin@suspended.test")
     assert response.status_code == 403
     assert seed.read(lambda: db.session.scalar(select(AuthSession.id))) is None
-    assert "staff.login_blocked" in _audit_actions(seed, company)
+    assert "staff.login_blocked" in _audit_actions(seed, suspended)
+
+    cancelled = seed.company("cancelledco", status="cancelled")
+    seed.staff(cancelled, "admin@cancelled.test", status="active")
+    assert login_staff(client, "cancelledco", "admin@cancelled.test").status_code == 403
+    assert "staff.login_blocked" in _audit_actions(seed, cancelled)
+
+    inactive = seed.company("inactiveco", status="inactive")
+    seed.staff(inactive, "admin@inactive.test", role="company_admin", status="active")
+    seed.staff(inactive, "desk@inactive.test", role="receptionist", status="active")
+    assert login_staff(client, "inactiveco", "desk@inactive.test").status_code == 403
+    assert "staff.login_blocked" in _audit_actions(seed, inactive)
+
+    admin_resp = login_staff(client, "inactiveco", "admin@inactive.test")
+    assert admin_resp.status_code == 302
+    assert admin_resp.headers["Location"].endswith("/c/inactiveco/onboarding")
+    assert client.get("/c/inactiveco/app/overview").status_code == 403
 
 
 def test_suspending_a_company_ends_access_for_signed_in_staff(client, seed):
@@ -148,13 +216,21 @@ def test_rejected_company_sees_the_reason_but_cannot_sign_in(client, seed):
     company = seed.company("acme", status="inactive")
     application = seed.application(company, "rejected", reference="HST-REJ001")
     seed.review(company, application, "rejected", "The registration certificate is expired.")
-    seed.staff(company, "admin@acme.test", status="pending")
+    seed.staff(company, "pending@acme.test", status="pending")
+    seed.staff(company, "admin@acme.test", role="company_admin", status="active")
     page = client.get("/c/acme/login")
     html = page.get_data(as_text=True)
     assert page.status_code == 200  # the page opens: no redirect, no bare 403
     assert "The registration certificate is expired." in html
     assert "HST-REJ001" in html and html.index("<form") < html.index("expired")  # reason sits below the form
-    assert login_staff(client, "acme", "admin@acme.test").status_code == 403
+    assert login_staff(client, "acme", "pending@acme.test").status_code == 401
+
+    login_resp = login_staff(client, "acme", "admin@acme.test")
+    assert login_resp.status_code == 302
+    assert login_resp.headers["Location"].endswith("/c/acme/onboarding")
+    onboarding_html = client.get("/c/acme/onboarding").get_data(as_text=True)
+    assert "The registration certificate is expired." in onboarding_html
+    assert client.get("/c/acme/app/overview").status_code == 403
 
 
 def test_status_page_for_other_application_states(client, seed):

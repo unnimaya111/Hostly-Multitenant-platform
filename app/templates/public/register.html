@@ -1,75 +1,37 @@
 {% extends "layouts/public.html" %}
-{% from "components/macros.html" import field, select_field, textarea_field %}
+{% from "components/macros.html" import field %}
 {% block title %}Register your company | {{ config.PRODUCT_NAME }}{% endblock %}
 {% block content %}
 <section class="page-head">
   <h1>Register your company</h1>
-  <p class="lead">Submit your organisation details and supporting verification document. The platform team reviews every application before activating a workspace.</p>
+  <p class="lead">Create your company account in five quick fields. After signing in, complete your company details for platform approval.</p>
 </section>
 
 {% if submitted %}
 <section class="panel panel-sage form-panel stack" aria-labelledby="submitted-heading">
-  <h2 id="submitted-heading">Application submitted</h2>
-  <p>Your application for <strong>{{ submitted.display_name }}</strong> has been received and is waiting for platform review.</p>
+  <h2 id="submitted-heading">Company account created</h2>
+  <p>Your account for <strong>{{ submitted.display_name }}</strong> is ready. Sign in with your company code, email address, and password to complete registration.</p>
   <dl class="detail-list">
-    <dt>Reference number</dt><dd><strong class="num">{{ submitted.reference }}</strong></dd>
-    <dt>Company address</dt><dd><code>/c/{{ submitted.slug }}</code></dd>
-    <dt>Status</dt><dd>Pending review</dd>
+    <dt>Company name</dt><dd>{{ submitted.display_name }}</dd>
+    <dt>Company code</dt><dd><code>{{ submitted.slug }}</code></dd>
+    <dt>Admin email</dt><dd>{{ submitted.admin_email }}</dd>
+    <dt>Status</dt><dd>Awaiting registration completion</dd>
   </dl>
-  <div class="alert alert-info">Keep your reference number. You can check your application status anytime on your company sign-in page.</div>
   <div class="row-actions">
-    <a class="btn btn-primary" href="{{ url_for('company.login', slug=submitted.slug) }}">View status page</a>
+    <a class="btn btn-primary" href="{{ url_for('company.login', slug=submitted.slug) }}">Sign in to complete registration</a>
     <a class="btn btn-secondary" href="{{ url_for('public.home') }}">Return home</a>
   </div>
 </section>
 {% else %}
-<form class="panel form-panel stack" method="post" action="{{ url_for('public.register') }}" enctype="multipart/form-data" novalidate>
+<form class="panel form-panel stack" method="post" action="{{ url_for('public.register') }}" novalidate>
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-
-  <section class="stack" aria-labelledby="org-details">
-    <h2 id="org-details">Organisation details</h2>
-    {{ field('Legal company name', 'legal_name', value=form.get('legal_name', ''), error=errors.get('legal_name', ''), required=True) }}
-    {{ field('Display name', 'display_name', value=form.get('display_name', ''), error=errors.get('display_name', ''), required=True) }}
-    {{ field('Company address (URL slug)', 'slug', value=form.get('slug', ''), error=errors.get('slug', ''), hint='Lowercase letters, numbers, and hyphens only (e.g. acme-corp). Used for /c/<address>.', required=True) }}
-    {{ select_field('Company type', 'company_type', type_options, form.get('company_type', ''), error=errors.get('company_type', ''), required=True) }}
-    {{ select_field('Industry', 'industry', industry_options, form.get('industry', ''), error=errors.get('industry', ''), required=True) }}
-    {{ textarea_field('Company description (optional)', 'description', value=form.get('description', ''), error=errors.get('description', '')) }}
-    {{ field('Website (optional)', 'website', type='url', value=form.get('website', ''), error=errors.get('website', ''), hint='Start with https:// or http://') }}
-  </section>
-
-  <section class="stack" aria-labelledby="contact-details">
-    <h2 id="contact-details">Business contact and address</h2>
-    {{ field('Business email', 'business_email', type='email', value=form.get('business_email', ''), error=errors.get('business_email', ''), required=True) }}
-    {{ field('Business phone (optional)', 'business_phone', type='tel', value=form.get('business_phone', ''), error=errors.get('business_phone', '')) }}
-    {{ field('Country', 'country', value=form.get('country', ''), error=errors.get('country', ''), required=True) }}
-    {{ field('State or region (optional)', 'state_region', value=form.get('state_region', ''), error=errors.get('state_region', '')) }}
-    {{ field('City', 'city', value=form.get('city', ''), error=errors.get('city', ''), required=True) }}
-    {{ textarea_field('Street address', 'address', value=form.get('address', ''), error=errors.get('address', ''), required=True) }}
-  </section>
-
-  <section class="stack" aria-labelledby="rep-details">
-    <h2 id="rep-details">Authorised representative (first Company Admin)</h2>
-    {{ field('Representative full name', 'rep_name', value=form.get('rep_name', ''), error=errors.get('rep_name', ''), required=True) }}
-    {{ field('Designation', 'rep_designation', value=form.get('rep_designation', ''), error=errors.get('rep_designation', ''), required=True) }}
-    {{ field('Representative email', 'rep_email', type='email', value=form.get('rep_email', ''), error=errors.get('rep_email', ''), required=True) }}
-    {{ field('Representative phone (optional)', 'rep_phone', type='tel', value=form.get('rep_phone', ''), error=errors.get('rep_phone', '')) }}
-  </section>
-
-  <section class="stack" aria-labelledby="ops-details">
-    <h2 id="ops-details">Departments, staffing and documents</h2>
-    {{ textarea_field('Planned departments', 'proposed_departments', value=form.get('proposed_departments', ''), error=errors.get('proposed_departments', ''), hint='List the departments visitors will meet.', required=True) }}
-    {{ textarea_field('Vacancies or staffing needs', 'staffing_needs', value=form.get('staffing_needs', ''), error=errors.get('staffing_needs', ''), hint='Briefly describe front-desk or reception staffing needs.', required=True) }}
-    {{ field('Approximate employee count', 'employee_count', type='number', value=form.get('employee_count', ''), error=errors.get('employee_count', ''), required=True) }}
-    <div class="field">
-      <label for="document">Supporting verification document</label>
-      <input class="input" id="document" name="document" type="file" accept=".pdf,.jpg,.jpeg,.png" required{% if errors.get('document') %} aria-invalid="true" aria-describedby="document-error"{% endif %}>
-      <span class="hint">PDF, JPEG, or PNG only, maximum 2 MB. File contents are verified by the server.</span>
-      {% if errors.get('document') %}<span class="error" id="document-error">{{ errors.get('document') }}</span>{% endif %}
-    </div>
-  </section>
-
+  {{ field('Company Name', 'company_name', value=form.get('company_name', ''), error=errors.get('company_name', ''), required=True) }}
+  {{ field('Company Code', 'company_code', value=form.get('company_code', ''), error=errors.get('company_code', ''), hint='Lowercase letters, numbers, and hyphens only (e.g. acme-corp). Used for sign-in.', required=True) }}
+  {{ field('Company Admin Email Address', 'admin_email', type='email', value=form.get('admin_email', ''), error=errors.get('admin_email', ''), autocomplete='email', required=True) }}
+  {{ field('Password', 'password', type='password', error=errors.get('password', ''), hint='At least 12 characters.', autocomplete='new-password', required=True, password_toggle=True) }}
+  {{ field('Confirm Password', 'confirm_password', type='password', error=errors.get('confirm_password', ''), autocomplete='new-password', required=True, password_toggle=True) }}
   <div class="row-actions">
-    <button class="btn btn-primary btn-lg" type="submit">Submit application</button>
+    <button class="btn btn-primary btn-lg" type="submit">Register your company</button>
     <a class="btn btn-secondary" href="{{ url_for('public.access', tab='company') }}">Cancel</a>
   </div>
 </form>

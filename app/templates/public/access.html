@@ -91,12 +91,12 @@
       <a class="btn btn-secondary is-selected" href="#company-address">Company Login</a>
       <a class="btn btn-secondary" href="{{ url_for('public.register') }}">Register your company</a>
     </div>
-    <p class="portal-panel-desc">Company Admins and Receptionists enter their company address below to sign in. Your role decides what you see.</p>
+    <p class="portal-panel-desc">Company Admins and Receptionists enter their company code below to sign in. Your role decides what you see.</p>
     <form class="form" method="get" action="{{ url_for('public.find_company') }}">
       <div class="field">
-        <label for="company-address">Company address</label>
+        <label for="company-address">Company code</label>
         <input class="input" id="company-address" name="slug" value="{{ slug|default('') }}" placeholder="your-company" autocomplete="off" required{% if company_error %} aria-invalid="true" aria-describedby="company-error"{% endif %}>
-        {% if company_error %}<span class="error" id="company-error">We couldn't find a company with that address.</span>{% endif %}
+        {% if company_error %}<span class="error" id="company-error">We couldn't find a company with that code.</span>{% endif %}
       </div>
       <button class="btn btn-primary btn-lg" type="submit">Company sign in</button>
     </form>

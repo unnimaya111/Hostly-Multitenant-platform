@@ -29,11 +29,15 @@
   </div></section>
   <section><h2>Form fields</h2><div class="panel">
     {{ field('Full name', 'name') }}{{ field('Email', 'email', 'email', hint='We send your pass here.') }}
-    {{ field('Phone', 'phone', error='Enter a phone number with at least 10 digits.') }}</div></section>
+    {{ field('Password', 'demo_password', 'password', password_toggle=True) }}
+    {{ field('Phone', 'phone', error='Enter a phone number with at least 10 digits.') }}
+    <div class="dept-grid"><label class="dept-option"><input type="checkbox" checked> Engineering</label><label class="dept-option"><input type="checkbox"> Human Resources</label><label class="dept-option"><input type="checkbox"> Sales</label></div></div></section>
+  <section><h2>Role login selector</h2><div class="panel form-panel"><div class="login-tabs" role="tablist"><button class="login-tab is-active" type="button" role="tab" aria-selected="true">Company Admin Login</button><button class="login-tab" type="button" role="tab" aria-selected="false">Receptionist Login</button></div></div></section>
   <section><h2>Messages</h2><div class="stack">
     <div class="alert alert-success">Appointment request sent. It is waiting for approval.</div>
     <div class="alert alert-info">Waiting time is approximate and based on recent visits.</div>
-    <div class="alert alert-error">This pass has expired. Ask reception for a new one.</div></div></section>
+    <div class="alert alert-error">This pass has expired. Ask reception for a new one.</div>
+    <div class="rejection-callout"><div class="rejection-head"><h2>Company Registration Rejected</h2><span class="chip chip-rejected">Rejected</span></div><blockquote class="status-reason">Sample rejection reason shown from review record.</blockquote></div></div></section>
   <section><h2>One-time link display</h2><div class="token-box">
     <strong>Invitation link (shown once)</strong>
     <p class="muted">Copy and share this link now. It is not stored in plain text and cannot be viewed again.</p>

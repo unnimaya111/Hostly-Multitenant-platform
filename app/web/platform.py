@@ -174,9 +174,20 @@ def applications():
     pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
     page = min(page, pages)
     rows = db.session.execute(stmt.offset((page - 1) * PAGE_SIZE).limit(PAGE_SIZE)).scalars().all()
+    logo_app_ids = set()
+    if rows:
+        logo_app_ids = set(
+            db.session.scalars(
+                select(ApplicationDocument.application_id).where(
+                    ApplicationDocument.application_id.in_([row.id for row in rows]),
+                    ApplicationDocument.doc_type == "company_logo",
+                )
+            ).all()
+        )
     return render_template(
         "platform/applications.html",
         rows=rows,
+        logo_app_ids=logo_app_ids,
         status=status,
         status_options=[("all", "All")] + [(s.value, APP_STATUS_LABELS[s.value]) for s in ApplicationStatus],
         status_labels=APP_STATUS_LABELS,
@@ -219,7 +230,9 @@ def _render_application_detail(
             application=application,
             company=application.company,
             admin_email=admin_email,
-            documents=application.documents,
+            documents=application.supporting_documents,
+            logo_doc=application.logo_document,
+            cover_doc=application.cover_document,
             reviews=application.reviews,
             status_labels=APP_STATUS_LABELS,
             can_decide=application.status in onboarding.ACTIVE_APPLICATION_STATES,
@@ -342,6 +355,16 @@ def application_document_download(application_id, document_id):
     path = onboarding.resolve_document_file(doc)
     if path is None:
         abort(404)
+    audit.record(
+        "application.document_downloaded",
+        actor_audience="platform",
+        actor_id=g.platform_manager.id,
+        company_id=application.company_id,
+        target_type="application_document",
+        target_id=doc.id,
+        detail={"doc_type": doc.doc_type, "reference": application.reference},
+    )
+    db.session.commit()
     response = make_response(
         send_file(
             path,
@@ -350,6 +373,81 @@ def application_document_download(application_id, document_id):
             download_name=doc.original_filename,
         )
     )
+    return staff_accounts.no_store(response)
+
+
+PREVIEW_CONTENT_TYPES = {"application/pdf", "image/png", "image/jpeg", "image/webp"}
+PREVIEW_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+
+
+@bp.get("/applications/<uuid:application_id>/documents/<uuid:document_id>/preview")
+@platform_required
+def application_document_preview(application_id, document_id):
+    application = _application_or_404(application_id)
+    doc = db.session.execute(
+        select(ApplicationDocument).where(
+            ApplicationDocument.id == document_id,
+            ApplicationDocument.application_id == application.id,
+            ApplicationDocument.company_id == application.company_id,
+        )
+    ).scalar_one_or_none()
+    if doc is None:
+        abort(404)
+    if doc.content_type not in PREVIEW_CONTENT_TYPES:
+        abort(415)
+    path = onboarding.resolve_document_file(doc)
+    if path is None:
+        abort(404)
+    audit.record(
+        "application.document_previewed",
+        actor_audience="platform",
+        actor_id=g.platform_manager.id,
+        company_id=application.company_id,
+        target_type="application_document",
+        target_id=doc.id,
+        detail={"doc_type": doc.doc_type, "reference": application.reference},
+    )
+    db.session.commit()
+    response = make_response(
+        send_file(
+            path,
+            mimetype=doc.content_type,
+            as_attachment=False,
+            download_name=doc.original_filename,
+        )
+    )
+    response.headers["Content-Security-Policy"] = PREVIEW_CSP
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return staff_accounts.no_store(response)
+
+
+@bp.get("/applications/<uuid:application_id>/branding/<any(logo, cover):kind>")
+@platform_required
+def application_branding_asset(application_id, kind: str):
+    application = _application_or_404(application_id)
+    doc_type = "company_logo" if kind == "logo" else "company_cover"
+    doc = db.session.execute(
+        select(ApplicationDocument).where(
+            ApplicationDocument.application_id == application.id,
+            ApplicationDocument.company_id == application.company_id,
+            ApplicationDocument.doc_type == doc_type,
+        )
+    ).scalar_one_or_none()
+    if doc is None or doc.content_type not in {"image/png", "image/jpeg", "image/webp"}:
+        abort(404)
+    path = onboarding.resolve_document_file(doc)
+    if path is None:
+        abort(404)
+    response = make_response(
+        send_file(
+            path,
+            mimetype=doc.content_type,
+            as_attachment=False,
+            download_name=doc.original_filename,
+        )
+    )
+    response.headers["Content-Security-Policy"] = PREVIEW_CSP
+    response.headers["X-Content-Type-Options"] = "nosniff"
     return staff_accounts.no_store(response)
 
 

@@ -2,6 +2,17 @@
 
 All notable changes to Hostly are recorded by stage.
 
+## Stage 2 Completion — Upload Limits, Branding & Document Access
+
+- Added additive Alembic migration `4eed65dfcf34` (`stage 2 company branding metadata`, chained after `bf99e1e4e132`; pending manual backup & upgrade on development DB):
+  - Added nullable `logo_stored_name`, `logo_content_type`, `cover_stored_name`, `cover_content_type` columns with unique filename constraints and paired-nullability checks on `companies`.
+- Implemented pre-CSRF per-route `request.max_content_length` enforcement in `app/__init__.py` (`MAX_DOCUMENT_BYTES = 10 MB` on `/c/<slug>/onboarding/complete` [15 MB envelope] and `/register/respond/<token>` [11 MB envelope], keeping 2 MB default everywhere else), independent per-file limits (10 MB document, 2 MB per image), and friendly HTTP `413` error handling in `app/web/errors.py`.
+- Added optional Company Logo and Cover Image inputs (`PNG`, `JPG/JPEG`, `WebP` verified via `RIFF....WEBP` magic bytes, stored outside `static/` under random names in `application_documents` with multi-file failure cleanup) and transferred logo/cover metadata onto active `Company` only on approval (`onboarding.approve_application`).
+- Completed Platform Manager document access & review UI (`app/web/platform.py`, `applications.html`, `application_detail.html`, `components.css`):
+  - Recorded `application.document_downloaded` and `application.document_previewed` audit events, added private preview route (`/preview` with `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`, `X-Frame-Options: DENY`), and added private `/branding/logo` & `/branding/cover` asset endpoints.
+  - Displayed company logos (or initials fallback) in Platform Manager application lists & review detail, applied green `.btn-ok` Approve and red `.btn-no` Reject styling while preserving two-step rejection confirmation and mandatory reasons, and corrected rejected-company `/c/<slug>/login` status wording per Decision B1.
+- Added comprehensive Stage 2 tests in `tests/unit/test_onboarding_and_accounts.py` covering 10 MB documents, 2 MB images, WebP signatures, multi-file cleanup, approval branding transfer, download/preview audit logging, headers, path traversal, and cross-tenant isolation.
+
 ## Lagoon Stage 1 — Design System & Public Website
 
 - Installed genuine SIL Open Font License (OFL) variable fonts from Google Fonts into `app/static/fonts/` while preserving `noto-sans-malayalam.ttf` (`100..900`):

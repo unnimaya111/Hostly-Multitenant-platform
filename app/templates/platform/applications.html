@@ -19,7 +19,16 @@
     {% for app_row in rows %}
       <tr>
         <td class="num"><strong>{{ app_row.reference }}</strong></td>
-        <td>{{ app_row.company.display_name }}<br><span class="muted">/c/{{ app_row.company.slug }}</span></td>
+        <td>
+          <div class="app-brand-cell">
+            {% if app_row.id in logo_app_ids %}
+              <img class="app-logo-thumb" src="{{ url_for('platform.application_branding_asset', application_id=app_row.id, kind='logo') }}" width="36" height="36" alt="">
+            {% else %}
+              <span class="company-monogram company-monogram-sm" aria-hidden="true">{{ app_row.company.display_name[:2]|upper }}</span>
+            {% endif %}
+            <div>{{ app_row.company.display_name }}<br><span class="muted">/c/{{ app_row.company.slug }}</span></div>
+          </div>
+        </td>
         <td>{{ when(app_row.submitted_at or app_row.created_at) }}</td>
         <td><span class="chip chip-{{ 'pending' if app_row.status in ('pending', 'under_review') else ('reschedule' if app_row.status == 'information_requested' else app_row.status) }}">{{ status_labels.get(app_row.status, app_row.status) }}</span></td>
         <td><a class="btn btn-secondary btn-sm" href="{{ url_for('platform.application_detail', application_id=app_row.id) }}">Open</a></td>

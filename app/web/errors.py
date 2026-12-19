@@ -4,6 +4,7 @@ from flask import jsonify, render_template, request
 MESSAGES = {
     403: ("You don't have access to this page", "Your account does not have permission to view it."),
     404: ("We couldn't find that page", "Check the address, or go back to the start."),
+    413: ("Upload is too large", "The submitted files exceed the maximum upload size limit."),
     429: ("Too many attempts", "Please wait a few minutes before trying again."),
     500: ("Something went wrong on our side", "Try again in a moment. Your data was not changed."),
 }

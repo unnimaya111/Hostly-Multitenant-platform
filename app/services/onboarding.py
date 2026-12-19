@@ -80,13 +80,28 @@ ACTIVE_APPLICATION_STATES = {
     ApplicationStatus.INFORMATION_REQUESTED.value,
 }
 
-# Decision 2: permitted registration upload formats verified by magic bytes only.
-ALLOWED_UPLOAD_FORMATS: dict[str, tuple[str, tuple[bytes, ...]]] = {
-    ".pdf": ("application/pdf", (b"%PDF-",)),
-    ".jpg": ("image/jpeg", (b"\xff\xd8\xff",)),
-    ".jpeg": ("image/jpeg", (b"\xff\xd8\xff",)),
-    ".png": ("image/png", (b"\x89PNG\r\n\x1a\n",)),
+# Permitted registration uploads verified by magic bytes only.
+def _has_prefix(prefix: bytes):
+    return lambda data: data.startswith(prefix)
+
+
+def _is_webp(data: bytes) -> bool:
+    return len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+
+
+ALLOWED_DOCUMENT_FORMATS = {
+    ".pdf": ("application/pdf", _has_prefix(b"%PDF-")),
+    ".jpg": ("image/jpeg", _has_prefix(b"\xff\xd8\xff")),
+    ".jpeg": ("image/jpeg", _has_prefix(b"\xff\xd8\xff")),
+    ".png": ("image/png", _has_prefix(b"\x89PNG\r\n\x1a\n")),
 }
+ALLOWED_IMAGE_FORMATS = {
+    ".png": ("image/png", _has_prefix(b"\x89PNG\r\n\x1a\n")),
+    ".jpg": ("image/jpeg", _has_prefix(b"\xff\xd8\xff")),
+    ".jpeg": ("image/jpeg", _has_prefix(b"\xff\xd8\xff")),
+    ".webp": ("image/webp", _is_webp),
+}
+ALLOWED_UPLOAD_FORMATS = ALLOWED_DOCUMENT_FORMATS
 
 
 def upload_root() -> Path:
@@ -100,29 +115,48 @@ def upload_root() -> Path:
     return resolved
 
 
-def validate_and_store_upload(file_storage) -> tuple[dict | None, str | None]:
-    """Validate extension + magic bytes + size, then write a random filename outside static/."""
-    if file_storage is None or not (file_storage.filename or "").strip():
-        return None, "Supporting document is required."
+def validate_and_store_upload(
+    file_storage,
+    *,
+    kind: str = "document",
+    required: bool = True,
+    field_label: str = "Supporting document",
+) -> tuple[dict | None, str | None]:
+    """Validate extension + magic bytes + per-file size, then store with a random name outside static/."""
+    has_file = file_storage is not None and bool((file_storage.filename or "").strip())
+    if not has_file:
+        if required:
+            return None, f"{field_label} is required."
+        return None, None
+
+    if kind == "image":
+        formats = ALLOWED_IMAGE_FORMATS
+        max_bytes = int(current_app.config.get("MAX_IMAGE_BYTES") or (2 * 1024 * 1024))
+        format_label = "PNG, JPEG, or WebP"
+        limit_label = "2 MB"
+    else:
+        formats = ALLOWED_DOCUMENT_FORMATS
+        max_bytes = int(current_app.config.get("MAX_DOCUMENT_BYTES") or (10 * 1024 * 1024))
+        format_label = "PDF, JPEG, or PNG"
+        limit_label = "10 MB"
 
     original = Path(file_storage.filename).name.strip()[:255]
     ext = Path(original).suffix.lower()
-    spec = ALLOWED_UPLOAD_FORMATS.get(ext)
+    spec = formats.get(ext)
     if spec is None:
-        return None, "Only PDF, JPEG, and PNG files are permitted."
+        return None, f"Only {format_label} files are permitted."
 
-    max_bytes = int(current_app.config.get("MAX_CONTENT_LENGTH") or (2 * 1024 * 1024))
     stream = file_storage.stream
     stream.seek(0)
     data = stream.read(max_bytes + 1)
     if not data:
         return None, "Uploaded file is empty."
     if len(data) > max_bytes:
-        return None, "File exceeds the 2 MB upload limit."
+        return None, f"File exceeds the {limit_label} upload limit."
 
-    canonical_mime, signatures = spec
-    if not any(data.startswith(sig) for sig in signatures):
-        return None, "File contents do not match the selected PDF, JPEG, or PNG format."
+    canonical_mime, signature_ok = spec
+    if not signature_ok(data):
+        return None, f"File contents do not match the selected {format_label} format."
 
     stored_name = f"{secrets.token_hex(24)}{ext}"
     digest = hashlib.sha256(data).hexdigest()
@@ -196,7 +230,11 @@ def status_summary(company: Company) -> dict | None:
         return {
             "tone": "error",
             "title": "This application was not approved",
-            "message": f"Application {reference}. You cannot sign in. The reason from the reviewer:",
+            "message": (
+                f"Application {reference}. Operational workspace access is blocked; "
+                "the initial Company Admin may sign in above to view rejection details. "
+                "The reason from the reviewer:"
+            ),
             "reason": _latest_message(application, ReviewAction.REJECTED),
         }
     if status == ApplicationStatus.INFORMATION_REQUESTED.value:
@@ -337,6 +375,8 @@ def submit_detailed_application(
     admin_user: StaffUser,
     form,
     file_storage,
+    logo_file=None,
+    cover_file=None,
 ) -> tuple[dict | None, dict[str, str]]:
     """Step 3 complete registration for an existing inactive company -> Submit for Approval."""
     if company.status != CompanyStatus.INACTIVE.value:
@@ -415,10 +455,39 @@ def submit_detailed_application(
     if errors:
         return None, errors
 
-    upload_meta, upload_err = validate_and_store_upload(file_storage)
+    stored_files: list[str] = []
+
+    def _cleanup_stored():
+        for stored_name in stored_files:
+            remove_upload_file(stored_name)
+
+    upload_meta, upload_err = validate_and_store_upload(
+        file_storage, kind="document", required=True, field_label="Supporting document"
+    )
     if upload_err or upload_meta is None:
         errors["document"] = upload_err or "Supporting document is invalid."
         return None, errors
+    stored_files.append(upload_meta["stored_name"])
+
+    logo_meta, logo_err = validate_and_store_upload(
+        logo_file, kind="image", required=False, field_label="Company logo"
+    )
+    if logo_err:
+        _cleanup_stored()
+        errors["logo"] = logo_err
+        return None, errors
+    if logo_meta is not None:
+        stored_files.append(logo_meta["stored_name"])
+
+    cover_meta, cover_err = validate_and_store_upload(
+        cover_file, kind="image", required=False, field_label="Company cover image"
+    )
+    if cover_err:
+        _cleanup_stored()
+        errors["cover"] = cover_err
+        return None, errors
+    if cover_meta is not None:
+        stored_files.append(cover_meta["stored_name"])
 
     now = utcnow()
     try:
@@ -460,6 +529,24 @@ def submit_detailed_application(
                 **upload_meta,
             )
         )
+        if logo_meta is not None:
+            db.session.add(
+                ApplicationDocument(
+                    company_id=company.id,
+                    application_id=application.id,
+                    doc_type="company_logo",
+                    **logo_meta,
+                )
+            )
+        if cover_meta is not None:
+            db.session.add(
+                ApplicationDocument(
+                    company_id=company.id,
+                    application_id=application.id,
+                    doc_type="company_cover",
+                    **cover_meta,
+                )
+            )
         db.session.add(
             ApplicationReview(
                 company_id=company.id,
@@ -475,7 +562,11 @@ def submit_detailed_application(
             company_id=company.id,
             target_type="company_application",
             target_id=application.id,
-            detail={"reference": application.reference},
+            detail={
+                "reference": application.reference,
+                "has_logo": logo_meta is not None,
+                "has_cover": cover_meta is not None,
+            },
         )
         result = {
             "id": application.id,
@@ -487,11 +578,11 @@ def submit_detailed_application(
         return result, {}
     except IntegrityError:
         db.session.rollback()
-        remove_upload_file(upload_meta["stored_name"])
+        _cleanup_stored()
         return None, {"_form": "An application has already been submitted for this company."}
     except Exception:
         db.session.rollback()
-        remove_upload_file(upload_meta["stored_name"])
+        _cleanup_stored()
         raise
 
 
@@ -547,6 +638,20 @@ def approve_application(application: CompanyApplication, manager) -> tuple[str |
     company = application.company
     company.status = CompanyStatus.ACTIVE.value
     company.activated_at = company.activated_at or now
+    branding_docs = db.session.scalars(
+        select(ApplicationDocument).where(
+            ApplicationDocument.company_id == application.company_id,
+            ApplicationDocument.application_id == application.id,
+            ApplicationDocument.doc_type.in_(("company_logo", "company_cover")),
+        )
+    ).all()
+    for doc in branding_docs:
+        if doc.doc_type == "company_logo":
+            company.logo_stored_name = doc.stored_name
+            company.logo_content_type = doc.content_type
+        elif doc.doc_type == "company_cover":
+            company.cover_stored_name = doc.stored_name
+            company.cover_content_type = doc.content_type
     application.status = ApplicationStatus.APPROVED.value
     application.decided_at = now
     _revoke_open_response_tokens(application, now)

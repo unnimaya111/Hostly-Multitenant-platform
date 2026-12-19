@@ -30,6 +30,12 @@ class Config:
     SQLALCHEMY_ENGINE_OPTIONS = {"pool_pre_ping": True}  # noqa: RUF012
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     MAX_CONTENT_LENGTH = 2 * 1024 * 1024
+    MAX_DOCUMENT_BYTES = 10 * 1024 * 1024
+    MAX_IMAGE_BYTES = 2 * 1024 * 1024
+    ROUTE_MAX_CONTENT_LENGTHS = {  # noqa: RUF012
+        "company.onboarding_complete": 15 * 1024 * 1024,
+        "public.respond_info_request": 11 * 1024 * 1024,
+    }
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = "Lax"
     RATELIMIT_STORAGE_URI = "memory://"

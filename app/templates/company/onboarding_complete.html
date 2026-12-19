@@ -66,8 +66,22 @@
       <div class="field">
         <label for="document">Supporting verification document</label>
         <input class="input" id="document" name="document" type="file" accept=".pdf,.jpg,.jpeg,.png" required{% if errors.get('document') %} aria-invalid="true" aria-describedby="document-error"{% endif %}>
-        <span class="hint">PDF, JPEG, or PNG only, maximum 2 MB. File contents are verified by the server.</span>
+        <span class="hint">PDF, JPEG, or PNG only, maximum 10 MB. File contents are verified by the server.</span>
         {% if errors.get('document') %}<span class="error" id="document-error">{{ errors.get('document') }}</span>{% endif %}
+      </div>
+
+      <div class="field">
+        <label for="logo">Company logo (optional)</label>
+        <input class="input" id="logo" name="logo" type="file" accept=".png,.jpg,.jpeg,.webp"{% if errors.get('logo') %} aria-invalid="true" aria-describedby="logo-error"{% endif %}>
+        <span class="hint">PNG, JPEG, or WebP only, maximum 2 MB.</span>
+        {% if errors.get('logo') %}<span class="error" id="logo-error">{{ errors.get('logo') }}</span>{% endif %}
+      </div>
+
+      <div class="field">
+        <label for="cover">Company cover image (optional)</label>
+        <input class="input" id="cover" name="cover" type="file" accept=".png,.jpg,.jpeg,.webp"{% if errors.get('cover') %} aria-invalid="true" aria-describedby="cover-error"{% endif %}>
+        <span class="hint">PNG, JPEG, or WebP only, maximum 2 MB.</span>
+        {% if errors.get('cover') %}<span class="error" id="cover-error">{{ errors.get('cover') }}</span>{% endif %}
       </div>
     </section>
 

@@ -64,15 +64,29 @@ class Company(UUIDMixin, TimestampMixin, db.Model):
         String(20), nullable=False, default=CompanyStatus.INACTIVE.value
     )
     activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    logo_stored_name: Mapped[str | None] = mapped_column(String(80))
+    logo_content_type: Mapped[str | None] = mapped_column(String(100))
+    cover_stored_name: Mapped[str | None] = mapped_column(String(80))
+    cover_content_type: Mapped[str | None] = mapped_column(String(100))
 
     application: Mapped["CompanyApplication | None"] = relationship(
         back_populates="company", uselist=False
     )
 
     __table_args__ = (
+        UniqueConstraint("logo_stored_name", name="uq_companies_logo_stored_name"),
+        UniqueConstraint("cover_stored_name", name="uq_companies_cover_stored_name"),
         CheckConstraint(check_in("status", CompanyStatus), name="ck_companies_status"),
         CheckConstraint(
             "slug ~ '^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$'", name="ck_companies_slug_format"
+        ),
+        CheckConstraint(
+            "(logo_stored_name IS NULL) = (logo_content_type IS NULL)",
+            name="ck_companies_logo_pair",
+        ),
+        CheckConstraint(
+            "(cover_stored_name IS NULL) = (cover_content_type IS NULL)",
+            name="ck_companies_cover_pair",
         ),
     )
 
@@ -114,6 +128,28 @@ class CompanyApplication(UUIDMixin, TimestampMixin, TenantMixin, db.Model):
     response_tokens: Mapped[list["ApplicationResponseToken"]] = relationship(
         back_populates="application"
     )
+
+    @property
+    def logo_document(self) -> "ApplicationDocument | None":
+        for doc in self.documents:
+            if doc.doc_type == "company_logo":
+                return doc
+        return None
+
+    @property
+    def cover_document(self) -> "ApplicationDocument | None":
+        for doc in self.documents:
+            if doc.doc_type == "company_cover":
+                return doc
+        return None
+
+    @property
+    def supporting_documents(self) -> list["ApplicationDocument"]:
+        return [
+            doc
+            for doc in self.documents
+            if doc.doc_type not in ("company_logo", "company_cover")
+        ]
 
     __table_args__ = (
         UniqueConstraint("company_id", name="uq_company_applications_company"),

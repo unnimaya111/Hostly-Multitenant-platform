@@ -343,7 +343,12 @@ def onboarding_complete():
         form = dict(request.form)
         selected_departments = request.form.getlist("departments")
         result, errors = onboarding.submit_detailed_application(
-            company, g.staff_user, request.form, request.files.get("document")
+            company,
+            g.staff_user,
+            request.form,
+            request.files.get("document"),
+            logo_file=request.files.get("logo"),
+            cover_file=request.files.get("cover"),
         )
         if not errors and result is not None:
             flash(

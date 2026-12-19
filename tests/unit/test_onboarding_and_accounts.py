@@ -27,6 +27,7 @@ from tests.conftest import PASSWORD, login_platform, login_staff
 PDF_BYTES = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
 PNG_BYTES = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15c4"
 JPG_BYTES = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9"
+WEBP_BYTES = b"RIFF\x18\x00\x00\x00WEBPVP8 \x0c\x00\x00\x000\x01\x00\x9d\x01*\x01\x00\x01\x00\x00\x00"
 
 
 def _initial_reg_payload(slug="acme-new", email="asha@acme-new.test", password=PASSWORD, confirm_password=None):
@@ -39,8 +40,14 @@ def _initial_reg_payload(slug="acme-new", email="asha@acme-new.test", password=P
     }
 
 
-def _complete_reg_payload(doc_name="cert.pdf", doc_bytes=PDF_BYTES, departments=None):
-    return {
+def _complete_reg_payload(
+    doc_name="cert.pdf",
+    doc_bytes=PDF_BYTES,
+    departments=None,
+    logo=None,
+    cover=None,
+):
+    data = {
         "legal_name": "Acme New Pvt Ltd",
         "display_name": "Acme New",
         "company_type": "Private limited",
@@ -57,6 +64,11 @@ def _complete_reg_payload(doc_name="cert.pdf", doc_bytes=PDF_BYTES, departments=
         "employee_count": "25",
         "document": (io.BytesIO(doc_bytes), doc_name),
     }
+    if logo is not None:
+        data["logo"] = (io.BytesIO(logo[1]), logo[0])
+    if cover is not None:
+        data["cover"] = (io.BytesIO(cover[1]), cover[0])
+    return data
 
 
 def _submit_full_application(
@@ -66,6 +78,8 @@ def _submit_full_application(
     doc_name="cert.pdf",
     doc_bytes=PDF_BYTES,
     departments=None,
+    logo=None,
+    cover=None,
 ):
     c = app.test_client()
     reg = c.post("/register", data=_initial_reg_payload(slug=slug, email=email))
@@ -73,7 +87,13 @@ def _submit_full_application(
     assert login_staff(c, slug, email).status_code == 302
     res = c.post(
         f"/c/{slug}/onboarding/complete",
-        data=_complete_reg_payload(doc_name=doc_name, doc_bytes=doc_bytes, departments=departments),
+        data=_complete_reg_payload(
+            doc_name=doc_name,
+            doc_bytes=doc_bytes,
+            departments=departments,
+            logo=logo,
+            cover=cover,
+        ),
         content_type="multipart/form-data",
     )
     assert res.status_code == 302
@@ -263,7 +283,7 @@ def test_upload_rejects_mismatched_magic_bytes_and_forbidden_types(client, seed,
         ("vector.svg", b"<svg xmlns='http://www.w3.org/2000/svg'></svg>"),
         ("archive.zip", b"PK\x03\x04test"),
         ("empty.pdf", b""),
-        ("big.pdf", PDF_BYTES + b"x" * (2 * 1024 * 1024)),
+        ("big.pdf", PDF_BYTES + b"x" * (10 * 1024 * 1024)),
     ]
     for fname, payload in bad_cases:
         res = reg_client.post(
@@ -304,6 +324,234 @@ def test_upload_rejects_mismatched_magic_bytes_and_forbidden_types(client, seed,
             doc_name=fname,
             doc_bytes=payload,
         )
+
+
+def test_logo_cover_uploads_per_route_10mb_limits_and_cleanup(client, seed, app):
+    reg_client = app.test_client()
+    assert reg_client.post("/register", data=_initial_reg_payload(slug="img-co", email="img@up.test")).status_code == 200
+    login_staff(reg_client, "img-co", "img@up.test")
+
+    # Ordinary non-upload routes retain the 2 MB request limit
+    oversize_other = reg_client.post(
+        "/platform/login",
+        data={"email": "pm@hostly.test", "password": "x" * (2 * 1024 * 1024 + 64)},
+    )
+    assert oversize_other.status_code == 413
+
+    # Invalid logo / cover signatures, SVG, PDF-as-image, spoofed WebP RIFF-WAVE, and >2MB image clean up ALL files (incl. valid doc)
+    bad_images = [
+        {"logo": ("vector.svg", b"<svg xmlns='http://www.w3.org/2000/svg'></svg>")},
+        {"logo": ("doc.pdf", PDF_BYTES)},
+        {"logo": ("fake.webp", b"RIFF\x18\x00\x00\x00WAVEfmt ")},
+        {"cover": ("spoof.png", JPG_BYTES)},
+        {"logo": ("big-logo.png", PNG_BYTES + b"x" * (2 * 1024 * 1024))},
+        {"cover": ("big-cover.webp", WEBP_BYTES + b"x" * (2 * 1024 * 1024))},
+    ]
+    for extra in bad_images:
+        res = reg_client.post(
+            "/c/img-co/onboarding/complete",
+            data=_complete_reg_payload(**extra),
+            content_type="multipart/form-data",
+        )
+        assert res.status_code == 422, extra
+        _assert_no_uploads(app)
+
+    # Registration accepts 9.5 MB PDF + 1.8 MB WebP logo + 1.8 MB PNG cover together (~13.1 MB within 15 MB route envelope)
+    big_pdf = PDF_BYTES + b"x" * (9 * 1024 * 1024 + 500 * 1024)
+    big_logo = WEBP_BYTES + b"y" * (1800 * 1024)
+    big_cover = PNG_BYTES + b"z" * (1800 * 1024)
+    res_ok = reg_client.post(
+        "/c/img-co/onboarding/complete",
+        data=_complete_reg_payload(
+            doc_name="licence.pdf",
+            doc_bytes=big_pdf,
+            logo=("brand.webp", big_logo),
+            cover=("hero.png", big_cover),
+        ),
+        content_type="multipart/form-data",
+    )
+    assert res_ok.status_code == 302
+    uploads = list(Path(app.config["UPLOAD_FOLDER"]).iterdir())
+    assert len(uploads) == 3 and all(p.suffix in {".pdf", ".webp", ".png"} for p in uploads)
+
+    # Info-response route supports 10 MB attachment (3 MB succeeds; >10 MB rejected with 413/422)
+    seed.manager()
+    login_platform(client)
+    app_id, ref = seed.read(lambda: db.session.execute(select(CompanyApplication.id, CompanyApplication.reference)).one())
+    req_resp = client.post(f"/platform/applications/{app_id}/request-info", data={"message": "Need 3 MB scan."})
+    resp_token = _extract_token(req_resp.get_data(as_text=True), r"/register/respond/([A-Za-z0-9_-]+)")
+    anon = app.test_client()
+    too_big_resp = anon.post(
+        f"/register/respond/{resp_token}",
+        data={
+            "reference": ref,
+            "rep_email": "asha@acme-new.test",
+            "message": "Oversize attachment",
+            "document": (io.BytesIO(PDF_BYTES + b"x" * (10 * 1024 * 1024)), "huge.pdf"),
+        },
+        content_type="multipart/form-data",
+    )
+    assert too_big_resp.status_code in (413, 422)
+    ok_resp = anon.post(
+        f"/register/respond/{resp_token}",
+        data={
+            "reference": ref,
+            "rep_email": "asha@acme-new.test",
+            "message": "3 MB PDF attached.",
+            "document": (io.BytesIO(PDF_BYTES + b"x" * (3 * 1024 * 1024)), "extra.pdf"),
+        },
+        content_type="multipart/form-data",
+    )
+    assert ok_resp.status_code == 200 and b"Response submitted" in ok_resp.data
+
+
+def test_branding_transfer_on_approval_and_private_document_preview_audit(client, seed, app):
+    seed.manager()
+    admin_a = _submit_full_application(
+        app,
+        slug="brand-co",
+        email="owner@brand.test",
+        logo=("logo.webp", WEBP_BYTES),
+        cover=("cover.jpg", JPG_BYTES),
+    )
+    plain_admin = _submit_full_application(app, slug="plain-co", email="owner@plain.test")
+    _submit_full_application(
+        app,
+        slug="rej-brand",
+        email="rej@brand.test",
+        logo=("logo.png", PNG_BYTES),
+    )
+
+    def _ids():
+        rows = db.session.execute(
+            select(Company.slug, Company.id, CompanyApplication.id)
+            .join(CompanyApplication, CompanyApplication.company_id == Company.id)
+        ).all()
+        return {slug: (cid, aid) for slug, cid, aid in rows}
+
+    ids = seed.read(_ids)
+    brand_cid, brand_app_id = ids["brand-co"]
+    _plain_cid, plain_app_id = ids["plain-co"]
+    rej_cid, rej_app_id = ids["rej-brand"]
+    brand_doc_id = seed.read(
+        lambda: db.session.scalars(
+            select(ApplicationDocument.id).where(
+                ApplicationDocument.application_id == brand_app_id,
+                ApplicationDocument.doc_type == "registration_proof",
+            )
+        ).one()
+    )
+
+    # Pre-approval: Company record has NO transferred branding fields
+    def _company_branding(cid):
+        co = db.session.get(Company, cid)
+        return (co.logo_stored_name, co.logo_content_type, co.cover_stored_name, co.cover_content_type)
+
+    assert seed.read(lambda: _company_branding(brand_cid)) == (None, None, None, None)
+
+    # Unauthenticated and Company Admin (cross-tenant or same-tenant) cannot access platform documents, previews, or branding assets
+    anon = app.test_client()
+    for url in (
+        f"/platform/applications/{brand_app_id}/documents/{brand_doc_id}",
+        f"/platform/applications/{brand_app_id}/documents/{brand_doc_id}/preview",
+        f"/platform/applications/{brand_app_id}/branding/logo",
+        f"/platform/applications/{brand_app_id}/branding/cover",
+    ):
+        assert anon.get(url).status_code == 302
+        assert admin_a.get(url).status_code == 302
+        assert plain_admin.get(url).status_code == 302
+
+    login_platform(client)
+
+    # Applications list renders uploaded logo asset for brand-co and initials fallback for plain-co
+    apps_html = client.get("/platform/applications").get_data(as_text=True)
+    assert f"/platform/applications/{brand_app_id}/branding/logo" in apps_html
+    assert f"/platform/applications/{plain_app_id}/branding/logo" not in apps_html
+
+    # Detail shows green Approve (.btn-ok), red Reject (.btn-no), logo/cover assets, and Preview + Download links
+    detail_html = client.get(f"/platform/applications/{brand_app_id}").get_data(as_text=True)
+    assert 'class="btn btn-ok"' in detail_html and 'class="btn btn-no"' in detail_html
+    assert f"/platform/applications/{brand_app_id}/branding/cover" in detail_html
+    assert f"/platform/applications/{brand_app_id}/documents/{brand_doc_id}/preview" in detail_html
+
+    # Branding assets serve privately with no-store & restrictive headers
+    logo_resp = client.get(f"/platform/applications/{brand_app_id}/branding/logo")
+    assert logo_resp.status_code == 200 and logo_resp.data == WEBP_BYTES
+    assert logo_resp.headers.get("Cache-Control") == "no-store"
+    assert logo_resp.headers.get("X-Content-Type-Options") == "nosniff"
+
+    # Preview returns inline PDF with strict CSP + no-store + nosniff + X-Frame-Options: DENY + audit row
+    prev_resp = client.get(f"/platform/applications/{brand_app_id}/documents/{brand_doc_id}/preview")
+    assert prev_resp.status_code == 200 and prev_resp.data == PDF_BYTES
+    assert "inline" in prev_resp.headers.get("Content-Disposition", "")
+    assert prev_resp.headers.get("Cache-Control") == "no-store"
+    assert prev_resp.headers.get("X-Content-Type-Options") == "nosniff"
+    assert "default-src 'none'" in prev_resp.headers.get("Content-Security-Policy", "")
+    assert prev_resp.headers.get("X-Frame-Options") == "DENY"
+
+    # Download writes audit row too
+    dl_resp = client.get(f"/platform/applications/{brand_app_id}/documents/{brand_doc_id}")
+    assert dl_resp.status_code == 200 and dl_resp.data == PDF_BYTES
+
+    def _doc_audit_actions():
+        return db.session.scalars(
+            select(AuditLog.action)
+            .where(
+                AuditLog.company_id == brand_cid,
+                AuditLog.action.in_(("application.document_previewed", "application.document_downloaded")),
+            )
+            .order_by(AuditLog.created_at.asc())
+        ).all()
+
+    assert seed.read(_doc_audit_actions) == [
+        "application.document_previewed",
+        "application.document_downloaded",
+    ]
+
+    # Wrong document/application pairing -> 404
+    assert client.get(f"/platform/applications/{plain_app_id}/documents/{brand_doc_id}/preview").status_code == 404
+
+    # Path traversal / missing storage file handling -> 404, and audit log omits raw storage path
+    def _audit_details():
+        return db.session.scalars(
+            select(AuditLog.detail).where(
+                AuditLog.company_id == brand_cid,
+                AuditLog.action.in_(("application.document_previewed", "application.document_downloaded")),
+            )
+        ).all()
+
+    reg_stored_name = seed.read(lambda: db.session.get(ApplicationDocument, brand_doc_id).stored_name)
+    for detail in seed.read(_audit_details):
+        assert reg_stored_name not in str(detail) and "uploads" not in str(detail).lower()
+
+    def _corrupt_stored_name():
+        doc = db.session.get(ApplicationDocument, brand_doc_id)
+        doc.stored_name = "../secret.pdf"
+        db.session.commit()
+
+    seed.read(_corrupt_stored_name)
+    assert client.get(f"/platform/applications/{brand_app_id}/documents/{brand_doc_id}/preview").status_code == 404
+    assert client.get(f"/platform/applications/{brand_app_id}/documents/{brand_doc_id}").status_code == 404
+
+    def _restore_stored_name():
+        doc = db.session.get(ApplicationDocument, brand_doc_id)
+        doc.stored_name = reg_stored_name
+        db.session.commit()
+
+    seed.read(_restore_stored_name)
+
+    # Rejection never transfers logo/cover onto Company
+    assert client.post(f"/platform/applications/{rej_app_id}/reject", data={"reason": "Invalid document."}).status_code == 302
+    assert seed.read(lambda: _company_branding(rej_cid)) == (None, None, None, None)
+
+    # Approval transfers ONLY logo & cover metadata (never registration_proof) onto active Company
+    assert client.post(f"/platform/applications/{brand_app_id}/approve").status_code == 302
+    transferred = seed.read(lambda: _company_branding(brand_cid))
+    assert transferred[1] == "image/webp" and transferred[3] == "image/jpeg"
+    assert transferred[0].endswith(".webp") and transferred[2].endswith(".jpg")
+    # Registration document stayed solely in ApplicationDocument (not transferred into Company branding)
+    reg_stored = seed.read(lambda: db.session.get(ApplicationDocument, brand_doc_id).stored_name)
+    assert reg_stored not in (transferred[0], transferred[2])
 
 
 # ---------------------------------------------------------------- Platform review, response link & suspension
@@ -457,7 +705,10 @@ def test_rejection_cancellation_and_suspension_revokes_sessions(client, seed, ap
     assert client.post(f"/platform/applications/{rej_id}/reject", data={"reason": "Document unreadable."}).status_code == 302
 
     login_page = client.get("/c/rej-co/login")
-    assert login_page.status_code == 200 and b"Document unreadable." in login_page.data
+    login_html = login_page.get_data(as_text=True)
+    assert login_page.status_code == 200 and "Document unreadable." in login_html
+    assert "You cannot sign in" not in login_html
+    assert "Operational workspace access is blocked" in login_html
     assert client.get("/companies?q=Acme").get_data(as_text=True).find("rej-co") == -1
 
     # Rejected company sees prominent rejection notification + reason + date, no resubmit form, operational routes blocked

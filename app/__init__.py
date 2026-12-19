@@ -1,7 +1,7 @@
 """Hostly application factory."""
 import os
 
-from flask import Flask
+from flask import Flask, abort, request
 
 from app.config import CONFIGS
 from app.extensions import csrf, db, limiter, migrate
@@ -18,6 +18,15 @@ def create_app(config_name: str | None = None) -> Flask:
     config = CONFIGS[config_name]
     app.config.from_object(config)
     config.validate()
+
+    @app.before_request
+    def apply_route_content_limit():
+        endpoint = request.endpoint or ""
+        route_limits = app.config.get("ROUTE_MAX_CONTENT_LENGTHS") or {}
+        limit = route_limits.get(endpoint, app.config.get("MAX_CONTENT_LENGTH"))
+        request.max_content_length = limit
+        if limit is not None and request.content_length is not None and request.content_length > limit:
+            abort(413)
 
     db.init_app(app)
     migrate.init_app(app, db)

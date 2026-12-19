@@ -4,9 +4,16 @@
 {% block content %}
 <div class="stack">
   <div class="section-head">
-    <div>
-      <h1>{{ company.display_name }}</h1>
-      <p class="muted">Reference <strong class="num">{{ application.reference }}</strong> · <a href="{{ url_for('platform.applications') }}">Back to applications</a></p>
+    <div class="app-brand-cell">
+      {% if logo_doc %}
+        <img class="app-logo-thumb" src="{{ url_for('platform.application_branding_asset', application_id=application.id, kind='logo') }}" width="36" height="36" alt="">
+      {% else %}
+        <span class="company-monogram company-monogram-sm" aria-hidden="true">{{ company.display_name[:2]|upper }}</span>
+      {% endif %}
+      <div>
+        <h1>{{ company.display_name }}</h1>
+        <p class="muted">Reference <strong class="num">{{ application.reference }}</strong> · <a href="{{ url_for('platform.applications') }}">Back to applications</a></p>
+      </div>
     </div>
     <span class="chip chip-{{ 'pending' if application.status in ('pending', 'under_review') else ('reschedule' if application.status == 'information_requested' else application.status) }}">{{ status_labels.get(application.status, application.status) }}</span>
   </div>
@@ -54,11 +61,37 @@
     </section>
   </div>
 
+  <section class="panel stack" aria-label="Branding images">
+    <h2>Submitted branding images</h2>
+    {% if logo_doc or cover_doc %}
+    <div class="g g-2">
+      <div>
+        <p class="muted"><strong>Company logo</strong></p>
+        {% if logo_doc %}
+          <img class="app-logo-preview" src="{{ url_for('platform.application_branding_asset', application_id=application.id, kind='logo') }}" alt="{{ company.display_name }} logo">
+        {% else %}
+          <p class="muted">No logo uploaded.</p>
+        {% endif %}
+      </div>
+      <div>
+        <p class="muted"><strong>Cover image</strong></p>
+        {% if cover_doc %}
+          <img class="app-cover-preview" src="{{ url_for('platform.application_branding_asset', application_id=application.id, kind='cover') }}" alt="{{ company.display_name }} cover image">
+        {% else %}
+          <p class="muted">No cover image uploaded.</p>
+        {% endif %}
+      </div>
+    </div>
+    {% else %}
+    <p class="muted">No optional logo or cover image attached.</p>
+    {% endif %}
+  </section>
+
   <section class="panel stack" aria-label="Supporting documents">
     <h2>Supporting documents</h2>
     {% if documents %}
     <div class="table-wrap"><table class="table">
-      <thead><tr><th>File</th><th>Type</th><th class="num">Size</th><th>Uploaded</th><th>Action</th></tr></thead>
+      <thead><tr><th>File</th><th>Type</th><th class="num">Size</th><th>Uploaded</th><th>Actions</th></tr></thead>
       <tbody>
       {% for doc in documents %}
         <tr>
@@ -66,7 +99,12 @@
           <td>{{ doc.content_type }}</td>
           <td class="num">{{ doc.size_bytes }} B</td>
           <td>{{ when(doc.created_at) }}</td>
-          <td><a class="btn btn-secondary btn-sm" href="{{ url_for('platform.application_document_download', application_id=application.id, document_id=doc.id) }}">Download</a></td>
+          <td>
+            <div class="row-actions">
+              <a class="btn btn-secondary btn-sm" href="{{ url_for('platform.application_document_preview', application_id=application.id, document_id=doc.id) }}" target="_blank" rel="noopener">Preview</a>
+              <a class="btn btn-secondary btn-sm" href="{{ url_for('platform.application_document_download', application_id=application.id, document_id=doc.id) }}">Download</a>
+            </div>
+          </td>
         </tr>
       {% endfor %}
       </tbody>
@@ -87,7 +125,7 @@
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         {{ textarea_field('Rejection reason (required)', 'reason', rows=3, value=reject_reason|default(''), error=error or '', required=True) }}
         <div class="row-actions">
-          <button class="btn btn-danger" type="submit">Confirm Rejection</button>
+          <button class="btn btn-no" type="submit">Confirm Rejection</button>
           <a class="btn btn-secondary" href="{{ url_for('platform.application_detail', application_id=application.id) }}">Cancel</a>
         </div>
       </form>
@@ -102,9 +140,9 @@
       {% endif %}
       <form method="post" action="{{ url_for('platform.application_approve', application_id=application.id) }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <button class="btn btn-primary" type="submit">Approve</button>
+        <button class="btn btn-ok" type="submit">Approve</button>
       </form>
-      <a class="btn btn-danger" href="{{ url_for('platform.application_reject_confirm', application_id=application.id) }}">Reject</a>
+      <a class="btn btn-no" href="{{ url_for('platform.application_reject_confirm', application_id=application.id) }}">Reject</a>
     </div>
 
     <form method="post" action="{{ url_for('platform.application_request_info', application_id=application.id) }}" class="stack">

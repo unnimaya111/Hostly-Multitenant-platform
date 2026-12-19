@@ -3,29 +3,46 @@
   --ink: #13201f;
   --ink-soft: #3a4c47;
   --mist: #f3efe3;
+  --bg-tint-1: #e5f1ea;
+  --bg-tint-2: #f6ead0;
   --surface: #faf7ef;
   --surface-pure: #ffffff;
-  --glass: rgba(250, 247, 239, 0.78);
-  --glass-strong: rgba(255, 255, 255, 0.88);
-  --glass-line: rgba(19, 32, 31, 0.1);
+  --glass: rgba(255, 255, 255, 0.72);
+  --glass-strong: rgba(255, 255, 255, 0.82);
+  --glass-line: rgba(255, 255, 255, 0.85);
   --line: #e2dac6;
   --teal: #0b5f58;
   --teal-mid: #10736a;
   --teal-strong: #08443f;
   --teal-tint: #e0f0ee;
   --on-teal: #ffffff;
-  --forest: #08443f;
-  --hero-bg: linear-gradient(135deg, #08443f 0%, #0b5f58 65%, #10736a 100%);
+  --forest: #0b5f58;
+  --forest-heading: #0b5f58;
+  --hero-bg: #0b5f58;
   --hero-ink: #ffffff;
-  --hero-muted: #d4ebe7;
+  --hero-muted: #d4e8e3;
+  --hero-panel-bg: #faf7ef;
+  --spot-bg: #faf7ef;
+  --ico-bg: #ffffff;
   --sage: #6f958e;
-  --brass: #e0a64a;
-  --brass-ink: #966619;
-  --brass-tint: #f8ecd6;
+  --gold: #c9a45c;
+  --gold-hover: #d8b56f;
+  --gold-ink: #10231c;
+  --brass: #c9a45c;
+  --brass-ink: #6b4a06;
+  --brass-tint: #f6ecd2;
+  --pastel-mint: #e0f0ee;
+  --pastel-sand: #f6ecd2;
+  --pastel-peach: #f8e4da;
+  --pastel-lavender: #ece8f5;
   --pastel-sage: #e0f0ee;
-  --pastel-cream: #f5ecdc;
+  --pastel-cream: #f6ecd2;
   --pastel-blue: #dfe9ec;
   --pastel-rose: #f8e4da;
+  --tag-planned-bg: #f6ecd2;
+  --tag-planned-ink: #6b4a06;
+  --tag-avail-bg: #d9efe0;
+  --tag-avail-ink: #1d5c38;
   --role-platform: #12303a;
   --role-platform-soft: #dfe9ec;
   --role-company: #0b5f58;
@@ -36,9 +53,9 @@
   --role-assistant: #5b4b8a;
   --role-assistant-soft: #ece8f5;
   --success: #1d7a45;
-  --success-tint: #dff1e7;
-  --warning: #9a5b0c;
-  --warning-tint: #fbedd5;
+  --success-tint: #d9efe0;
+  --warning: #8f540a;
+  --warning-tint: #fbeccb;
   --danger: #b3402e;
   --danger-tint: #f9e1dd;
   --info: #12303a;
@@ -48,23 +65,23 @@
   --font-display: "Sora", "Noto Sans Malayalam", system-ui, sans-serif;
   --font-ui: "Source Sans 3", "Noto Sans Malayalam", system-ui, -apple-system, "Segoe UI", sans-serif;
   --text-xs: 0.78rem;
-  --text-sm: 0.9rem;
+  --text-sm: 0.92rem;
   --text-md: 1rem;
   --text-lg: 1.25rem;
   --text-xl: 1.75rem;
   --text-2xl: 2.5rem;
 
-  /* Type scale: brand > page title > section > card > body. Change sizes here only. */
-  --fs-hero: clamp(2.25rem, 4.4vw, 3.25rem);       /* homepage headline */
-  --fs-tagline: clamp(1.05rem, 1.8vw, 1.3rem);    /* always smaller than every heading and the header brand */
-  --fs-brand: 1.75rem;
-  --fs-brand-header: 2.25rem;                     /* the brand in the top header */
+  /* Type scale: hero > h1 > h2 > header brand > footer brand > h3 > body. */
+  --fs-hero: clamp(2.25rem, 4.2vw, 3.5rem);       /* homepage headline */
+  --fs-tagline: clamp(1rem, 1.5vw, 1.15rem);      /* always smaller and lighter than every heading and the header brand */
+  --fs-brand: 1.25rem;
+  --fs-brand-header: 1.45rem;                     /* wordmark in header */
   --fs-h1: clamp(2rem, 3.5vw, 2.5rem);
   --fs-page: 1.75rem;
-  --fs-h2: clamp(1.4rem, 2vw, 1.625rem);
-  --fs-h3: 1.1875rem;
+  --fs-h2: clamp(1.5rem, 2.1vw, 1.65rem);
+  --fs-h3: 1.1rem;
   --fs-card: 1rem;
-  --fs-lead: 1.125rem;
+  --fs-lead: 1.1rem;
 
   --space-1: 4px;
   --space-2: 8px;
@@ -75,63 +92,80 @@
   --space-7: 48px;
   --space-8: 72px;
 
-  --radius-control: 12px;
-  --radius-panel: 22px;
-  --radius-hero: 34px;
+  --radius-control: 14px;
+  --radius-panel: 24px;
+  --radius-hero: 40px;
   --radius-pill: 999px;
-  --shadow-1: 0 14px 38px rgba(8, 68, 63, 0.12);
-  --shadow-card: 0 4px 18px rgba(19, 32, 31, 0.06);
-  --focus: 0 0 0 3px rgba(11, 95, 88, 0.35);
+  --shadow-1: 0 14px 38px rgba(15, 59, 46, 0.11);
+  --shadow-card: 0 10px 28px rgba(15, 59, 46, 0.08);
+  --focus: 0 0 0 3px rgba(11, 95, 88, 0.38);
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --ink: #edf4f1;
-    --ink-soft: #b8cac3;
+    --ink-soft: #bfd0c9;
     --mist: #0d1615;
+    --bg-tint-1: #112925;
+    --bg-tint-2: #211e14;
     --surface: #142220;
-    --surface-pure: #182927;
-    --glass: rgba(20, 34, 32, 0.84);
-    --glass-strong: rgba(24, 41, 39, 0.92);
-    --glass-line: rgba(237, 244, 241, 0.12);
+    --surface-pure: #172725;
+    --glass: rgba(20, 34, 32, 0.82);
+    --glass-strong: rgba(20, 34, 32, 0.88);
+    --glass-line: rgba(237, 244, 241, 0.14);
     --line: #273d39;
     --teal: #3fb3a8;
     --teal-mid: #53c2b7;
-    --teal-strong: #6cd0c6;
+    --teal-strong: #73dad0;
     --teal-tint: #13312d;
     --on-teal: #0b1615;
-    --forest: #a9dad3;
-    --hero-bg: linear-gradient(135deg, #092c29 0%, #0d3d39 65%, #114b46 100%);
+    --forest: #094540;
+    --forest-heading: #9bd6ce;
+    --hero-bg: #093c38;
     --hero-ink: #edf4f1;
-    --hero-muted: #bce0db;
+    --hero-muted: #cbe5df;
+    --hero-panel-bg: #142220;
+    --spot-bg: #faf7ef;
+    --ico-bg: #182b29;
     --sage: #6f958e;
+    --gold: #c9a45c;
+    --gold-hover: #dab872;
+    --gold-ink: #10231c;
     --brass: #e0a64a;
-    --brass-ink: #e9be72;
+    --brass-ink: #f0cb75;
     --brass-tint: #2f2512;
-    --pastel-sage: #13312d;
-    --pastel-cream: #2b2416;
+    --pastel-mint: #132e2b;
+    --pastel-sand: #2d2514;
+    --pastel-peach: #351f19;
+    --pastel-lavender: #241f37;
+    --pastel-sage: #132e2b;
+    --pastel-cream: #2d2514;
     --pastel-blue: #152b33;
-    --pastel-rose: #36201a;
-    --role-platform: #7ab4c7;
+    --pastel-rose: #351f19;
+    --tag-planned-bg: #352b13;
+    --tag-planned-ink: #f0cb75;
+    --tag-avail-bg: #133120;
+    --tag-avail-ink: #7ad69e;
+    --role-platform: #85bfd1;
     --role-platform-soft: #152b33;
     --role-company: #3fb3a8;
     --role-company-soft: #13312d;
     --role-visitor: #e58e72;
     --role-visitor-ink: #f2ae96;
-    --role-visitor-soft: #36201a;
-    --role-assistant: #a998db;
-    --role-assistant-soft: #252038;
-    --success: #5cc48a;
+    --role-visitor-soft: #351f19;
+    --role-assistant: #b7a8e6;
+    --role-assistant-soft: #241f37;
+    --success: #66cf93;
     --success-tint: #12301f;
-    --warning: #e0a64a;
+    --warning: #e6b25c;
     --warning-tint: #33290f;
-    --danger: #ef8b7a;
+    --danger: #f09585;
     --danger-tint: #3a1c17;
     --info: #89bfd1;
     --info-tint: #152b33;
-    --muted: #93aba2;
-    --shadow-1: 0 14px 36px rgba(0, 0, 0, 0.35);
-    --shadow-card: 0 4px 16px rgba(0, 0, 0, 0.25);
+    --muted: #9eb5ac;
+    --shadow-1: 0 14px 36px rgba(0, 0, 0, 0.38);
+    --shadow-card: 0 8px 22px rgba(0, 0, 0, 0.28);
     --focus: 0 0 0 3px rgba(63, 179, 168, 0.45);
   }
 }

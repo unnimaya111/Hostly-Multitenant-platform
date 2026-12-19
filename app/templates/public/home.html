@@ -1,81 +1,71 @@
 {% extends "layouts/public.html" %}
-{% from "components/macros.html" import field %}
 {% block title %}{{ config.PRODUCT_NAME }}: visitor and appointment management for companies{% endblock %}
-{% block content %}
+{% block header_class %} is-hero-header{% endblock %}
+{% block hero %}
 <section class="hero-lagoon">
-  <div class="hero">
-    <div class="stack">
-      <h1 class="hero-title">A calmer front desk for every company</h1>
-      <p class="hero-tagline">From first enquiry to check-out, every visit on record.</p>
-      <p class="lead">{{ config.PRODUCT_NAME }} gives each company one workspace for visitors, appointments and reception, with an assistant that answers from approved FAQs and calls in a person when it should.</p>
-      <div class="row">
-        <a class="btn btn-hero-light btn-lg" href="{{ url_for('public.access') }}">Open the Access Portal</a>
-        <a class="btn btn-hero-outline btn-lg" href="{{ url_for('public.how_it_works') }}">See how it works</a>
+  <div class="hero-inner">
+    <div class="hero">
+      <div class="stack">
+        <h1 class="hero-title">A calmer front desk for every company</h1>
+        <div class="eyebrow-rule" aria-hidden="true"></div>
+        <p class="hero-tagline">From first enquiry to check-out, every visit on record.</p>
+        <div class="row">
+          <a class="btn btn-gold btn-lg" href="{{ url_for('public.access') }}">Open the Access Portal</a>
+          <a class="btn btn-hero-outline btn-lg" href="{{ url_for('public.how_it_works') }}">See how it works</a>
+        </div>
       </div>
-      <p class="note">Works in English and Malayalam. Every company's records stay inside its own workspace.</p>
-    </div>
-    <div class="hero-panel-light">
-      <img class="hero-art" src="{{ url_for('static', filename='brand/hostly-hero.svg') }}" width="520" height="440" alt="A visitor's route from an approved appointment, through a visitor pass, to the reception desk">
+      <div class="hero-panel-light">
+        <img class="hero-art" src="{{ url_for('static', filename='brand/hostly-hero.svg') }}" width="520" height="440" alt="A visitor's route from an approved appointment, through a visitor pass, to the reception desk">
+      </div>
     </div>
   </div>
 </section>
-
-<section class="section section-tight-top" aria-labelledby="find-company-heading">
-  <div class="panel panel-glass search-band role-accent-company">
-    <div class="stack">
-      <div>
-        <span class="eyebrow-rule" aria-hidden="true"></span>
-        <h2 id="find-company-heading">Find your company</h2>
-      </div>
-      <p class="muted">Look up an active company workspace by name to open its public page and staff sign-in.</p>
-      <div><a class="btn btn-quiet" href="{{ url_for('public.companies') }}">Open full company search</a></div>
-    </div>
-    <form class="form-panel" method="get" action="{{ url_for('public.companies') }}" role="search">
-      <div class="search-inline">
-        {{ field('Company name', 'q', type='search', hint='Enter 2 to 100 characters.', required=True) }}
-        <button class="btn btn-primary" type="submit">Find company</button>
-      </div>
-    </form>
-  </div>
+{% endblock %}
+{% block content %}
+<section class="find-wrap" aria-labelledby="find-company-heading">
+  <h2 id="find-company-heading" class="sr-only">Find your company</h2>
+  <form class="find-pill" method="get" action="{{ url_for('public.companies') }}" role="search">
+    <label class="sr-only" for="q">Company name</label>
+    <input id="q" name="q" type="search" placeholder="Find your company by name" required aria-describedby="find-company-hint">
+    <span id="find-company-hint" class="sr-only">Enter 2 to 100 characters.</span>
+    <button class="btn btn-primary" type="submit">Search</button>
+  </form>
 </section>
 
 <section class="section" aria-labelledby="capabilities-heading">
-  <div class="section-head">
-    <div>
-      <span class="eyebrow-rule" aria-hidden="true"></span>
-      <h2 id="capabilities-heading">Everything for a visit</h2>
-    </div>
+  <div class="section-head section-head-centered">
+    <h2 id="capabilities-heading">Everything for a visit</h2>
     <a href="{{ url_for('public.features') }}">See every feature</a>
   </div>
   <div class="g g-3">
-    <article class="panel panel-glass">
-      <span class="icon-badge icon-badge-forest"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></svg></span>
-      <h3 class="card-title">Appointments</h3>
+    <article class="panel pastel-mint">
+      <div class="ico"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></svg></div>
+      <h3 class="card-title">Appointments <span class="tag">Planned</span></h3>
       <p class="muted">Request, approve and reschedule visits with real department hours and slot capacity.</p>
     </article>
-    <article class="panel panel-glass">
-      <span class="icon-badge"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21V7l8-4 8 4v14"/><path d="M9 21v-5h6v5"/></svg></span>
-      <h3 class="card-title">Reception</h3>
+    <article class="panel pastel-sand">
+      <div class="ico"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21V7l8-4 8 4v14"/><path d="M9 21v-5h6v5"/></svg></div>
+      <h3 class="card-title">Reception <span class="tag">Planned</span></h3>
       <p class="muted">Walk-in registration, daily desk overview and searchable visitor history in one view.</p>
     </article>
-    <article class="panel panel-glass">
-      <span class="icon-badge icon-badge-blue"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
-      <h3 class="card-title">Check-in and check-out</h3>
+    <article class="panel pastel-peach">
+      <div class="ico"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div>
+      <h3 class="card-title">Check-in and check-out <span class="tag">Planned</span></h3>
       <p class="muted">Server-recorded arrival, meeting-start and departure timestamps kept on record.</p>
     </article>
-    <article class="panel panel-glass">
-      <span class="icon-badge icon-badge-cream"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><path d="M14 14h2v2h-2zM18 14h2v6h-6v-2"/></svg></span>
-      <h3 class="card-title">QR passes</h3>
+    <article class="panel pastel-lavender">
+      <div class="ico"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><path d="M14 14h2v2h-2zM18 14h2v6h-6v-2"/></svg></div>
+      <h3 class="card-title">QR passes <span class="tag">Planned</span></h3>
       <p class="muted">Expiring visitor passes verified with a signed opaque token and checked once per entry.</p>
     </article>
-    <article class="panel panel-glass">
-      <span class="icon-badge icon-badge-plum"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span>
-      <h3 class="card-title">Bilingual assistant</h3>
+    <article class="panel pastel-mint">
+      <div class="ico"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div>
+      <h3 class="card-title">Bilingual assistant <span class="tag">Planned</span></h3>
       <p class="muted">Answers from approved FAQs in English and Malayalam, and hands over when uncertain.</p>
     </article>
-    <article class="panel panel-glass">
-      <span class="icon-badge icon-badge-sage"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M9.5 12l2 2 3.5-4"/></svg></span>
-      <h3 class="card-title">Company workspaces</h3>
+    <article class="panel pastel-sand">
+      <div class="ico"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M9.5 12l2 2 3.5-4"/></svg></div>
+      <h3 class="card-title">Company workspaces <span class="tag tag-ok">Available</span></h3>
       <p class="muted">Each company's staff, directory, records and settings stay strictly isolated.</p>
     </article>
   </div>
@@ -83,55 +73,48 @@
 
 <section class="section" aria-labelledby="journey-heading">
   <div class="section-head">
-    <div>
-      <span class="eyebrow-rule" aria-hidden="true"></span>
-      <h2 id="journey-heading">How it works</h2>
-    </div>
+    <h2 id="journey-heading">How it works</h2>
     <a href="{{ url_for('public.how_it_works') }}">The full picture</a>
   </div>
   <ol class="journey journey-3">
-    <li><h3>A company joins</h3><p>It applies, and the platform team reviews and approves it into a separate workspace.</p></li>
-    <li><h3>It sets up reception</h3><p>Departments, employee records, FAQs, working hours and receptionist accounts are configured.</p></li>
-    <li><h3>Visitors come in</h3><p>Visitors request slots, check in on arrival, and leave feedback with every step recorded.</p></li>
+    <li class="pastel-mint"><h3>A company joins</h3><p>It applies, and the platform team reviews and approves it into a separate workspace.</p></li>
+    <li class="pastel-sand"><h3>It sets up reception</h3><p>Departments, employee records, working hours and receptionist accounts are configured.</p></li>
+    <li class="pastel-lavender"><h3>Visitors come in</h3><p>Visitors request slots, check in on arrival, and leave feedback with every step recorded.</p></li>
   </ol>
 </section>
 
 <section class="section" aria-labelledby="benefits-heading">
-  <div class="section-head">
-    <div>
-      <span class="eyebrow-rule" aria-hidden="true"></span>
-      <h2 id="benefits-heading">Who it helps</h2>
-    </div>
+  <div class="section-head section-head-centered">
+    <h2 id="benefits-heading">Who it helps</h2>
   </div>
   <div class="g g-4">
-    <article class="panel panel-glass audience-card audience-card-company">
-      <span class="audience-tag">Organisation</span>
+    <article class="panel pastel-mint">
       <h3 class="card-title">Companies</h3>
       <p class="muted">Clear records of every visit, configurable hours and isolated tenant workspaces.</p>
     </article>
-    <article class="panel panel-glass audience-card audience-card-teal">
-      <span class="audience-tag">Front desk</span>
+    <article class="panel pastel-sand">
       <h3 class="card-title">Reception</h3>
       <p class="muted">Daily appointments, walk-ins, pass checks and handovers organised in one place.</p>
     </article>
-    <article class="panel panel-glass audience-card audience-card-visitor">
-      <span class="audience-tag">Guests</span>
+    <article class="panel pastel-peach">
       <h3 class="card-title">Visitors</h3>
       <p class="muted">Request appointments online, follow decisions, carry a pass and share feedback.</p>
     </article>
-    <article class="panel panel-glass audience-card audience-card-platform">
-      <span class="audience-tag">Governance</span>
+    <article class="panel pastel-lavender">
       <h3 class="card-title">Platform managers</h3>
       <p class="muted">Review company applications and manage company status without reading tenant operations.</p>
     </article>
   </div>
 </section>
 
-<section class="cta">
+<section class="band" aria-labelledby="portal-cta-heading">
   <div>
-    <h2>Three ways in</h2>
+    <h2 id="portal-cta-heading">Three ways in</h2>
     <p>Platform Manager, Company Portal and Visitor Portal, each kept separate.</p>
+    <a class="btn btn-gold btn-lg" href="{{ url_for('public.access') }}">Open the Access Portal</a>
   </div>
-  <a class="btn btn-hero-light btn-lg" href="{{ url_for('public.access') }}">Open the Access Portal</a>
+  <div class="spot-panel">
+    <img class="spot-ill" src="{{ url_for('static', filename='brand/spot-door.svg') }}" width="320" height="220" alt="">
+  </div>
 </section>
 {% endblock %}

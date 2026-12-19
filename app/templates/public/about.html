@@ -1,64 +1,46 @@
 {% extends "layouts/public.html" %}
 {% block title %}About | {{ config.PRODUCT_NAME }}{% endblock %}
 {% block content %}
-<section class="page-head">
-  <span class="eyebrow">About Hostly</span>
-  <h1>About {{ config.PRODUCT_NAME }}</h1>
-  <p class="hero-tagline">From first enquiry to check-out, every visit on record.</p>
-  <p class="lead">{{ config.PRODUCT_NAME }} brings visitor records, appointments and an approved-FAQ assistant together, so front desks spend less time on repeated questions and manual logs.</p>
+<section class="page-hero">
+  <div>
+    <h1>About {{ config.PRODUCT_NAME }}</h1>
+    <p class="hero-tagline">From first enquiry to check-out, every visit on record.</p>
+    <p class="lead">Reception should feel calm for visitors and clear for the company. {{ config.PRODUCT_NAME }} keeps each organisation separate, records visits accurately, and lets a person step in whenever needed.</p>
+  </div>
+  <div class="spot-panel">
+    <img class="spot-ill" src="{{ url_for('static', filename='brand/spot-desk.svg') }}" width="320" height="220" alt="">
+  </div>
 </section>
 
 <section class="section">
   <div class="g g-2">
-    <article class="panel panel-glass role-accent-company">
-      <span class="icon-badge icon-badge-forest"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21V7l8-4 8 4v14"/><path d="M9 21v-5h6v5"/></svg></span>
-      <h2>Why {{ config.PRODUCT_NAME }} exists</h2>
-      <p>Reception teams often rely on paper registers, scattered spreadsheets and repeated phone calls. {{ config.PRODUCT_NAME }} gives each organisation one structured, auditable workspace from enquiry to departure.</p>
+    <article class="panel pastel-mint">
+      <div class="ico"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div>
+      <h2 class="card-title">Clear records</h2>
+      <p class="muted">Every visit has a recorded start and end, replacing paper logs with an auditable record.</p>
     </article>
-    <article class="panel panel-glass role-accent-platform">
-      <span class="icon-badge icon-badge-blue"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M9.5 12l2 2 3.5-4"/></svg></span>
-      <h2>Built for strict boundaries</h2>
-      <p>Every company operates inside its own isolated tenant boundary enforced by server checks and PostgreSQL row-level security. Platform governance stays separate from daily company visitor operations.</p>
+    <article class="panel pastel-sand">
+      <div class="ico"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/><path d="M9.5 12l2 2 3.5-4"/></svg></div>
+      <h2 class="card-title">Separate by design</h2>
+      <p class="muted">One company never sees another. Company boundaries are enforced in application code and PostgreSQL row-level security.</p>
     </article>
-  </div>
-</section>
-
-<section class="section">
-  <div class="section-head">
-    <div>
-      <span class="eyebrow-rule" aria-hidden="true"></span>
-      <h2>What we hold to</h2>
-    </div>
-  </div>
-  <div class="g g-2">
-    <article class="panel panel-glass">
-      <span class="icon-badge"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="8" height="16" rx="2"/><rect x="13" y="4" width="8" height="16" rx="2"/></svg></span>
-      <h3 class="card-title">Companies stay separate</h3>
-      <p class="muted">One platform, many companies, and no shared operational records. Company ownership is verified on every request and at the database layer.</p>
+    <article class="panel pastel-lavender">
+      <div class="ico"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div>
+      <h2 class="card-title">Responsible assistants</h2>
+      <p class="muted">Answers come only from company-approved information—never invented—and a person can step in whenever needed.</p>
     </article>
-    <article class="panel panel-glass">
-      <span class="icon-badge icon-badge-plum"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span>
-      <h3 class="card-title">The assistant never guesses</h3>
-      <p class="muted">It answers strictly from what a company has approved, and hands over to reception with context whenever a request is uncertain or urgent.</p>
-    </article>
-    <article class="panel panel-glass">
-      <span class="icon-badge icon-badge-blue"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19h16"/><path d="M7 15V9M12 15V5M17 15v-3"/></svg></span>
-      <h3 class="card-title">Numbers are real</h3>
-      <p class="muted">Reports and waiting-time estimates come only from recorded visits. When there are too few records, Hostly says so plainly.</p>
-    </article>
-    <article class="panel panel-glass">
-      <span class="icon-badge icon-badge-rose"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg></span>
-      <h3 class="card-title">Only the data needed</h3>
-      <p class="muted">Visitor details stay limited to what a visit requires, with transparent purpose, recovery codes and account closure options.</p>
+    <article class="panel pastel-peach">
+      <div class="ico"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg></div>
+      <h2 class="card-title">Private by default</h2>
+      <p class="muted">Visitor and organisational records stay restricted to authorised people for the visit purpose only.</p>
     </article>
   </div>
 </section>
 
 <section class="section">
-  <div class="panel panel-blue">
-    <span class="eyebrow-rule" aria-hidden="true"></span>
+  <div class="panel panel-glass">
     <h2>Built with</h2>
-    <p>Python, Flask and PostgreSQL, with English and Malayalam support. {{ config.PRODUCT_NAME }} is delivered in verified stages so every capability shown as available is backed by real database records and tests.</p>
+    <p class="muted">Python, Flask and PostgreSQL. {{ config.PRODUCT_NAME }} is under active development in verified stages so every capability marked Available is backed by real database records and tests.</p>
   </div>
 </section>
 {% endblock %}

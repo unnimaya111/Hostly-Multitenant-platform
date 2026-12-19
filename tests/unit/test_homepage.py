@@ -142,13 +142,17 @@ def _rem(value):
     return float(re.search(r"([\d.]+)rem", value).group(1))
 
 
-def test_type_scale_keeps_brand_above_section_headings():
+def test_type_scale_follows_lagoon_hierarchy():
     css = TOKENS.read_text()
-    brand = _rem(re.search(r"--fs-brand:\s*([^;]+);", css).group(1))
+    hero_min = _rem(re.search(r"--fs-hero:\s*clamp\(\s*([^,]+),", css).group(1))
+    h1_min = _rem(re.search(r"--fs-h1:\s*clamp\(\s*([^,]+),", css).group(1))
     h2_max = _rem(re.search(r"--fs-h2:\s*clamp\([^,]+,[^,]+,\s*([^)]+)\)", css).group(1))
     h3 = _rem(re.search(r"--fs-h3:\s*([^;]+);", css).group(1))
     card = _rem(re.search(r"--fs-card:\s*([^;]+);", css).group(1))
-    assert brand > h2_max > h3 > card
+    brand = _rem(re.search(r"--fs-brand:\s*([^;]+);", css).group(1))
+    brand_header = _rem(re.search(r"--fs-brand-header:\s*([^;]+);", css).group(1))
+    assert hero_min > h1_min > h2_max > h3 > card
+    assert brand_header > brand > h3
 
 
 def test_tagline_is_smaller_than_every_heading_and_the_header_brand():
@@ -253,7 +257,8 @@ def test_company_public_page_only_opens_for_active_companies(client, seed):
     assert active.status_code == 200
     assert "Acme Holdings" in html
     assert 'href="/c/acme/login"' in html
-    assert "disabled" in html
+    assert "Visitor booking is not open yet" in html
+    assert "Request appointment" not in html
 
     assert client.get("/c/pending-co").status_code == 404
     assert client.get("/c/paused-co").status_code == 404
@@ -268,7 +273,7 @@ def test_responsive_breakpoints_and_static_js(client):
     assert js.status_code == 200
     design_html = client.get("/_design").get_data(as_text=True)
     assert "Not Attended" in design_html and "Card grid" in design_html and "Pills" in design_html
-    assert "Lagoon role accents" in design_html and "company monogram" in design_html
+    assert "Pastel card system" in design_html and "Spot illustration panel" in design_html and "company monogram" in design_html
 
 
 def test_lagoon_fonts_licences_and_tokens_are_served(client):
@@ -293,9 +298,22 @@ def test_lagoon_hero_monograms_and_strict_csp(client, seed):
     assert "style-src 'self'" in csp and "script-src 'self'" in csp
     home_html = home.get_data(as_text=True)
     assert "hero-lagoon" in home_html and "hero-panel-light" in home_html
+    assert (
+        '<img class="hero-art" src="/static/brand/hostly-hero.svg" width="520" height="440" '
+        'alt="A visitor\'s route from an approved appointment, through a visitor pass, to the reception desk">'
+    ) in home_html
+    assert 'method="get" action="/companies" role="search"' in home_html
+    assert 'id="q" name="q" type="search"' in home_html and 'aria-describedby="find-company-hint"' in home_html
+
+    for spot in ("spot-desk.svg", "spot-laptop.svg", "spot-pass.svg", "spot-door.svg", "spot-building.svg"):
+        assert client.get(f"/static/brand/{spot}").status_code == 200
+
+    for path in PUBLIC_PAGES:
+        body = client.get(path).get_data(as_text=True)
+        assert "Ask Hostly" not in body and 'class="fab"' not in body
 
     seed.company(slug="lagoon-co", status="active", name="Lagoon Works")
     search_html = client.get("/companies?q=Lagoon").get_data(as_text=True)
     assert "company-monogram" in search_html and ">LA<" in search_html
     profile_html = client.get("/c/lagoon-co").get_data(as_text=True)
-    assert "company-monogram" in profile_html and ">LA<" in profile_html
+    assert "company-monogram" in profile_html and ">LA<" in profile_html and "spot-building.svg" in profile_html

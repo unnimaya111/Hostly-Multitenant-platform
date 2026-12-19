@@ -2,7 +2,7 @@
 {% from "components/macros.html" import brand %}
 {% block body %}
 {% set ep = request.endpoint %}
-<header class="site-header">
+<header class="site-header{% block header_class %}{% endblock %}">
   <div class="site-header-inner">
     {{ brand(url_for('public.home')) }}
     <button class="btn btn-secondary menu" type="button" aria-expanded="false" aria-controls="site-nav">Menu</button>
@@ -16,12 +16,13 @@
     </nav>
   </div>
 </header>
+{% block hero %}{% endblock %}
 <main id="main" class="public-main">{% block content %}{% endblock %}</main>
 <footer class="site-footer">
   <div class="site-footer-inner">
     <div>
       {{ brand(url_for('public.home')) }}
-      <p class="muted">Reception, visitors and appointments for every company.</p>
+      <p class="muted">From first enquiry to check-out, every visit on record.</p>
     </div>
     <nav aria-label="Footer">
       <a href="{{ url_for('public.about') }}">About</a>

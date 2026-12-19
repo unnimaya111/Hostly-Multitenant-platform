@@ -2,24 +2,25 @@
 {% from "components/macros.html" import empty_state %}
 {% block title %}Contact | {{ config.PRODUCT_NAME }}{% endblock %}
 {% block content %}
-<section class="page-head">
-  <span class="eyebrow">Contact</span>
-  <h1>Contact</h1>
-  <p class="lead">Reach the {{ config.PRODUCT_NAME }} platform team using the configured contact details below.</p>
+<section class="page-hero">
+  <div>
+    <h1>Contact</h1>
+    <p class="lead">Reach the {{ config.PRODUCT_NAME }} platform team using the configured contact details below.</p>
+  </div>
+  <div class="spot-panel">
+    <img class="spot-ill" src="{{ url_for('static', filename='brand/spot-desk.svg') }}" width="320" height="220" alt="">
+  </div>
 </section>
 
 {% if contact_items %}
 <section class="section" aria-labelledby="contact-details-heading">
   <div class="section-head">
-    <div>
-      <span class="eyebrow-rule" aria-hidden="true"></span>
-      <h2 id="contact-details-heading">Platform contact details</h2>
-    </div>
+    <h2 id="contact-details-heading">Platform contact details</h2>
   </div>
   <div class="g g-2">
     {% for label, value in contact_items %}
-    <article class="panel panel-glass role-accent-platform">
-      <span class="icon-badge icon-badge-blue"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4z"/><path d="M4 7l8 6 8-6"/></svg></span>
+    <article class="panel {{ 'pastel-mint' if loop.index0 % 2 == 0 else 'pastel-sand' }}">
+      <div class="ico"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4z"/><path d="M4 7l8 6 8-6"/></svg></div>
       <h3 class="card-title">{{ label }}</h3>
       <p>{% if label == 'Email' %}<a href="mailto:{{ value }}">{{ value }}</a>{% else %}{{ value }}{% endif %}</p>
     </article>
@@ -28,7 +29,7 @@
 </section>
 {% else %}
 <section class="section">
-  <div class="panel panel-glass role-accent-platform">
+  <div class="panel panel-glass">
     {{ empty_state('Contact details are not set up yet', 'Please check back later.') }}
   </div>
 </section>

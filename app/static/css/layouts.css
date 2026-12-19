@@ -94,9 +94,10 @@
 }
 .hero-art { width: 100%; max-width: 480px; height: auto; display: block; margin: auto; }
 
-/* Floating frosted company search pill */
-.find-wrap { position: relative; z-index: 6; margin: -30px auto 0; max-width: 660px; }
+/* Floating frosted company search pill & two-column directory cards */
+.find-wrap { position: relative; z-index: 6; margin: -30px auto 0; max-width: 100%; }
 .find-pill {
+  max-width: 660px; margin: 0 auto;
   display: flex; align-items: center; gap: 8px; border-radius: var(--radius-pill);
   padding: 7px 7px 7px 22px; background: var(--glass-strong);
   border: 1px solid var(--glass-line); box-shadow: var(--shadow-1);
@@ -109,6 +110,15 @@
 .find-pill input::placeholder { color: var(--muted); }
 .find-pill .btn { min-height: 44px; padding: 0 20px; flex-shrink: 0; }
 .find-pill-inline { margin: 0 auto var(--space-5); }
+.find-directory { margin-top: var(--space-5); display: grid; gap: var(--space-4); }
+.find-directory-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+.find-directory-head p { margin: 0; font-size: var(--text-sm); }
+.company-cards-grid {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4); align-items: stretch;
+}
+.company-card-meta-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; margin-top: auto; }
+.company-card-location { font-size: var(--text-sm); color: var(--muted); }
 
 /* Inner page header with optional spot illustration */
 .page-hero {
@@ -167,9 +177,10 @@
   transition: transform 0.12s, box-shadow 0.15s;
 }
 .company-card-link:hover { transform: translateY(-2px); box-shadow: var(--shadow-1); color: inherit; }
-.company-card-head { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
-.company-card-head h2, .company-card-head h3 { margin: 0; }
-.company-card-cta { font-size: var(--text-sm); font-weight: 700; color: var(--teal-strong); margin-top: auto; }
+.company-card-head { display: flex; align-items: center; gap: var(--space-3); }
+.company-card-head-text { flex: 1 1 auto; min-width: 0; }
+.company-card-head h2, .company-card-head h3 { margin: 0; overflow-wrap: anywhere; }
+.company-card-cta { font-size: var(--text-sm); font-weight: 700; color: var(--teal-strong); white-space: nowrap; }
 
 .company-cover { overflow: hidden; padding: 0; }
 .company-cover-art { background: var(--spot-bg); padding: 18px; display: grid; place-items: center; }
@@ -252,7 +263,7 @@
 @media (min-width: 821px) and (max-width: 1024px) {
   .hero, .page-hero, .band { grid-template-columns: 1fr 1fr; gap: var(--space-5); }
   .portal-layout { grid-template-columns: 0.85fr 1.15fr; gap: var(--space-5); }
-  .points, .g, .g-2, .g-3, .g-4, .journey, .journey-3, .journey-4, .portal-grid, .dept-grid {
+  .points, .g, .g-2, .g-3, .g-4, .company-cards-grid, .journey, .journey-3, .journey-4, .portal-grid, .dept-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--space-4);
   }
@@ -278,9 +289,9 @@
   .hero, .page-hero, .band, .portal-layout { grid-template-columns: 1fr; gap: var(--space-5); }
   .portal-aside { display: none; }
   .hero-art { max-width: 340px; }
-  .find-wrap { padding: 0 var(--space-3); }
+  .find-wrap { padding: 0; }
   .find-pill { padding: 6px 6px 6px 16px; }
-  .points, .g, .g-2, .g-3, .g-4, .journey, .journey-3, .journey-4, .portal-grid, .portal-subactions, .dept-grid, .login-tabs { grid-template-columns: 1fr; gap: var(--space-3); }
+  .points, .g, .g-2, .g-3, .g-4, .company-cards-grid, .journey, .journey-3, .journey-4, .portal-grid, .portal-subactions, .dept-grid, .login-tabs { grid-template-columns: 1fr; gap: var(--space-3); }
   .portal-tabs { width: 100%; display: grid; grid-template-columns: 1fr; border-radius: 20px; }
   .step-item { grid-template-columns: 28px 1fr; }
   .step-item .chip { grid-column: 2; justify-self: start; }

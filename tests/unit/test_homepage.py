@@ -342,3 +342,85 @@ def test_company_suggest_endpoint_and_access_portal_combobox(client, seed):
     codes = [item["code"] for item in items]
     assert "alpha-hidden-inactive" not in codes and "alpha-hidden-susp" not in codes
     assert codes == [f"alpha-{i:02d}" for i in range(8)]
+
+
+def test_homepage_lists_approved_companies_two_columns_and_live_search(client, seed, app):
+    from io import BytesIO
+
+    from werkzeug.datastructures import FileStorage
+
+    from app.extensions import db
+    from app.models import Company
+    from app.services.onboarding import validate_and_store_upload
+
+    approved_co = seed.company(slug="horizon-tech", status="active", name="Horizon Tech")
+    seed.application(approved_co, status="approved", reference="HST-HOR01")
+    seed.company(slug="summit-co", status="active", name="Summit Partners")
+    pending_co = seed.company(slug="secret-pending", status="inactive", name="Secret Pending")
+    seed.application(pending_co, status="pending", reference="HST-PEN01")
+    rejected_co = seed.company(slug="secret-rejected", status="inactive", name="Secret Rejected")
+    seed.application(rejected_co, status="rejected", reference="HST-REJ01")
+    seed.company(slug="paused-co", status="suspended", name="Paused Co")
+
+    tiny_png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15c4"
+    with app.app_context():
+        meta, _ = validate_and_store_upload(
+            FileStorage(BytesIO(tiny_png), filename="logo.png", content_type="image/png"),
+            kind="image",
+            required=True,
+        )
+
+    def attach_logo():
+        co = db.session.get(Company, approved_co)
+        co.logo_stored_name = meta["stored_name"]
+        co.logo_content_type = meta["content_type"]
+        db.session.commit()
+
+    seed.read(attach_logo)
+
+    # Homepage renders eligible active companies automatically on initial load with 2-column grid
+    home_html = client.get("/").get_data(as_text=True)
+    assert home_html.count("<section") == 6
+    assert "company-cards-grid" in home_html
+    assert "Horizon Tech" in home_html and "Kochi, India" in home_html and "Approved" in home_html
+    assert "Summit Partners" in home_html
+    assert "/c/horizon-tech/branding/logo" in home_html
+    assert "/c/horizon-tech" in home_html and "/c/summit-co" in home_html
+    assert "Secret Pending" not in home_html
+    assert "Secret Rejected" not in home_html
+    assert "Paused Co" not in home_html
+
+    # /companies initial listing without ?q shows both active companies cleanly
+    dir_html = client.get("/companies").get_data(as_text=True)
+    assert "Horizon Tech" in dir_html and "Summit Partners" in dir_html
+
+    # Public logo route serves active company logo safely and hides inactive company
+    logo_res = client.get("/c/horizon-tech/branding/logo")
+    assert logo_res.status_code == 200
+    assert logo_res.headers["X-Content-Type-Options"] == "nosniff"
+    assert client.get("/c/secret-pending/branding/logo").status_code == 404
+    assert client.get("/c/horizon-tech").status_code == 200
+
+    # Live search JSON: partial & case-insensitive matching, unrelated excluded, clear restores all
+    res_match = client.get("/api/companies/search?q=ori")
+    assert res_match.status_code == 200
+    payload = res_match.get_json()
+    assert [c["slug"] for c in payload["companies"]] == ["horizon-tech"]
+    assert payload["companies"][0]["location"] == "Kochi, India"
+    assert "rep_email" not in str(payload) and "business_email" not in str(payload)
+
+    res_empty = client.get("/api/companies/search?q=DoesNotExistAnywhere")
+    assert res_empty.get_json()["companies"] == []
+
+    res_cleared = client.get("/api/companies/search?q=")
+    assert {c["slug"] for c in res_cleared.get_json()["companies"]} == {"horizon-tech", "summit-co"}
+
+
+def test_password_toggle_css_and_two_column_responsive_rules():
+    components_css = (TOKENS.parent / "components.css").read_text(encoding="utf-8")
+    layouts_css = LAYOUTS.read_text(encoding="utf-8")
+    assert ".form .btn:not(.password-toggle)" in components_css
+    assert ".form .password-wrap .btn.password-toggle" in components_css
+    assert "width: auto" in components_css
+    assert "grid-template-columns: repeat(2, minmax(0, 1fr))" in layouts_css
+    assert ".company-cards-grid" in layouts_css

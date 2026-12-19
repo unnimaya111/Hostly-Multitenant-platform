@@ -10,7 +10,11 @@
       </div>
     </div>
     <div class="company-cover-meta">
-      <span class="company-monogram" aria-hidden="true">{{ company.display_name[:2]|upper }}</span>
+      {% if logo_url %}
+        <img class="company-logo-thumb" src="{{ logo_url }}" width="44" height="44" alt="{{ company.display_name }} logo">
+      {% else %}
+        <span class="company-monogram" aria-hidden="true">{{ company.display_name[:2]|upper }}</span>
+      {% endif %}
       <div class="company-cover-title">
         <h1>{{ company.display_name }}</h1>
         {% if company.legal_name != company.display_name %}

@@ -10,13 +10,14 @@ from flask import (
     redirect,
     render_template,
     request,
+    send_file,
     url_for,
 )
 from sqlalchemy import func, or_, select
 
 from app.extensions import db, limiter
-from app.models.company import Company, CompanyStatus
-from app.security.tenancy import resolve_company
+from app.models.company import ApplicationStatus, Company, CompanyApplication, CompanyStatus
+from app.security.tenancy import resolve_company, tenant_context
 from app.services import onboarding
 from app.services.directory import like_pattern
 from app.services.staff_accounts import no_store
@@ -33,9 +34,70 @@ SUGGEST_MAX = 40
 SUGGEST_LIMIT = 8
 
 
+def _public_logo_url(company: Company) -> str | None:
+    if (
+        company.status == CompanyStatus.ACTIVE.value
+        and company.logo_stored_name
+        and company.logo_content_type
+        and onboarding.resolve_stored_file(company.logo_stored_name) is not None
+    ):
+        return url_for("public.company_logo", slug=company.slug)
+    return None
+
+
+def _public_company_cards(query_text: str | None = None, limit: int = SEARCH_LIMIT) -> list[dict]:
+    """Return active eligible companies for public discovery, reading only safe public metadata."""
+    stmt = select(Company).where(Company.status == CompanyStatus.ACTIVE.value)
+    if query_text:
+        pattern = like_pattern(query_text)
+        stmt = stmt.where(
+            or_(
+                Company.display_name.ilike(pattern, escape="\\"),
+                Company.legal_name.ilike(pattern, escape="\\"),
+            )
+        )
+    companies_rows = db.session.execute(
+        stmt.order_by(func.lower(Company.display_name), Company.id).limit(limit)
+    ).scalars().all()
+
+    cards: list[dict] = []
+    for company in companies_rows:
+        location = None
+        approval_label = "Active"
+        with tenant_context(company.id):
+            app_row = db.session.execute(
+                select(
+                    CompanyApplication.status,
+                    CompanyApplication.city,
+                    CompanyApplication.country,
+                ).where(CompanyApplication.company_id == company.id)
+            ).first()
+        if app_row is not None:
+            app_status, city, country = app_row
+            if app_status != ApplicationStatus.APPROVED.value:
+                continue
+            approval_label = "Approved"
+            parts = [part.strip() for part in (city, country) if part and part.strip()]
+            location = ", ".join(parts) if parts else None
+        cards.append(
+            {
+                "slug": company.slug,
+                "name": company.display_name,
+                "legal_name": company.legal_name if company.legal_name != company.display_name else "",
+                "initials": company.display_name[:2].upper(),
+                "logo_url": _public_logo_url(company),
+                "location": location,
+                "status_label": approval_label,
+                "url": url_for("public.company_page", slug=company.slug),
+            }
+        )
+    return cards
+
+
 @bp.get("/")
 def home():
-    return render_template("public/home.html")
+    companies_list = _public_company_cards(limit=SEARCH_LIMIT)
+    return render_template("public/home.html", companies=companies_list)
 
 
 @bp.get("/about")
@@ -68,30 +130,20 @@ def contact():
 @bp.get("/companies")
 @limiter.limit("20 per minute")
 def companies():
-    """Search active companies by name (2-100 characters, maximum 20 results)."""
+    """Search active companies by name (2-100 characters, maximum 20 results), or list active ones."""
     raw_q = request.args.get("q")
     q = " ".join(raw_q.split()) if raw_q is not None else ""
     error = None
     results = []
     searched = False
-    if raw_q is not None:
+    if raw_q is not None and len(q) > 0:
         if len(q) < SEARCH_MIN or len(q) > SEARCH_MAX:
             error = f"Enter between {SEARCH_MIN} and {SEARCH_MAX} characters to search."
         else:
             searched = True
-            pattern = like_pattern(q)
-            results = db.session.execute(
-                select(Company)
-                .where(
-                    Company.status == CompanyStatus.ACTIVE.value,
-                    or_(
-                        Company.display_name.ilike(pattern, escape="\\"),
-                        Company.legal_name.ilike(pattern, escape="\\"),
-                    ),
-                )
-                .order_by(func.lower(Company.display_name), Company.id)
-                .limit(SEARCH_LIMIT)
-            ).scalars().all()
+            results = _public_company_cards(query_text=q, limit=SEARCH_LIMIT)
+    else:
+        results = _public_company_cards(limit=SEARCH_LIMIT)
     return render_template(
         "public/companies.html",
         q=q,
@@ -107,7 +159,30 @@ def company_page(slug):
     company = resolve_company(slug)
     if company.status != CompanyStatus.ACTIVE.value:
         abort(404)
-    return render_template("public/company.html", company=company)
+    return render_template(
+        "public/company.html",
+        company=company,
+        logo_url=_public_logo_url(company),
+    )
+
+
+@bp.get("/c/<slug>/branding/logo")
+def company_logo(slug):
+    """Serve an active company's uploaded logo cleanly to the public website."""
+    company = resolve_company(slug)
+    if company.status != CompanyStatus.ACTIVE.value:
+        abort(404)
+    if not company.logo_stored_name or not company.logo_content_type:
+        abort(404)
+    path = onboarding.resolve_stored_file(company.logo_stored_name)
+    if path is None:
+        abort(404)
+    response = make_response(
+        send_file(path, mimetype=company.logo_content_type, as_attachment=False, conditional=True)
+    )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Cache-Control"] = "public, max-age=300"
+    return response
 
 
 @bp.route("/register", methods=["GET", "POST"])
@@ -238,6 +313,18 @@ def company_suggest():
         jsonify(companies=[{"code": row.slug, "name": row.display_name} for row in rows])
     )
     resp.headers["Cache-Control"] = "private, max-age=30"
+    return resp
+
+
+@bp.get("/api/companies/search")
+@limiter.limit("60 per minute")
+def company_search_api():
+    """Return active eligible companies matching a name query (or all active companies when empty)."""
+    raw_q = request.args.get("q") or ""
+    q = " ".join(raw_q.split())[:SEARCH_MAX]
+    results = _public_company_cards(query_text=q or None, limit=SEARCH_LIMIT)
+    resp = make_response(jsonify(query=q, companies=results))
+    resp.headers["Cache-Control"] = "no-store"
     return resp
 
 

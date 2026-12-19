@@ -1,4 +1,5 @@
 {% extends "layouts/public.html" %}
+{% from "components/macros.html" import company_cards_grid, empty_state %}
 {% block title %}{{ config.PRODUCT_NAME }}: visitor and appointment management for companies{% endblock %}
 {% block header_class %} is-hero-header{% endblock %}
 {% block hero %}
@@ -22,14 +23,35 @@
 </section>
 {% endblock %}
 {% block content %}
-<section class="find-wrap" aria-labelledby="find-company-heading">
+<section class="find-wrap" aria-labelledby="find-company-heading" data-company-directory data-search-url="{{ url_for('public.company_search_api') }}" data-heading-tag="h3" data-clear-href="{{ url_for('public.home') }}">
   <h2 id="find-company-heading" class="sr-only">Find your company</h2>
-  <form class="find-pill" method="get" action="{{ url_for('public.companies') }}" role="search">
+  <form class="find-pill" method="get" action="{{ url_for('public.companies') }}" role="search" data-company-search-form>
     <label class="sr-only" for="q">Company name</label>
-    <input id="q" name="q" type="search" placeholder="Find your company by name" required aria-describedby="find-company-hint">
+    <input id="q" name="q" type="search" placeholder="Find your company by name" required aria-describedby="find-company-hint" data-company-search-input>
     <span id="find-company-hint" class="sr-only">Enter 2 to 100 characters.</span>
+    <button class="btn btn-quiet btn-sm is-hidden" type="button" data-company-clear>Clear</button>
     <button class="btn btn-primary" type="submit">Search</button>
   </form>
+
+  <div class="find-directory" aria-live="polite" data-company-results>
+    <div class="find-directory-head">
+      <p class="muted" data-company-status>
+        {% if companies %}
+          Showing {{ companies|length }} active compan{{ 'y' if companies|length == 1 else 'ies' }}.
+        {% else %}
+          No active companies are listed yet.
+        {% endif %}
+      </p>
+      <a href="{{ url_for('public.companies') }}">Open full directory</a>
+    </div>
+    {% if companies %}
+      {{ company_cards_grid(companies, heading_tag='h3') }}
+    {% else %}
+      <div class="panel panel-glass">
+        {{ empty_state('No approved companies yet', 'Approved active companies will appear here automatically.') }}
+      </div>
+    {% endif %}
+  </div>
 </section>
 
 <section class="section" aria-labelledby="capabilities-heading">

@@ -1,48 +1,44 @@
 {% extends "layouts/public.html" %}
-{% from "components/macros.html" import empty_state %}
+{% from "components/macros.html" import company_cards_grid, empty_state %}
 {% block title %}Find your company | {{ config.PRODUCT_NAME }}{% endblock %}
 {% block content %}
 <section class="page-hero-single">
   <h1>Find your company</h1>
-  <p class="lead">Search active companies on {{ config.PRODUCT_NAME }} by name to open their company page.</p>
+  <p class="lead">Browse approved active companies on {{ config.PRODUCT_NAME }} or search by name to open their company page.</p>
 </section>
 
-<div class="stack">
-  <form class="find-pill find-pill-inline" method="get" action="{{ url_for('public.companies') }}" role="search" novalidate>
+<div class="stack" data-company-directory data-search-url="{{ url_for('public.company_search_api') }}" data-heading-tag="h2" data-clear-href="{{ url_for('public.companies') }}">
+  <form class="find-pill find-pill-inline" method="get" action="{{ url_for('public.companies') }}" role="search" novalidate data-company-search-form>
     <label class="sr-only" for="q">Company name</label>
-    <input id="q" name="q" type="search" value="{{ q }}" placeholder="Company name (2 to 100 characters)" required aria-describedby="company-search-hint{% if error %} company-search-error{% endif %}"{% if error %} aria-invalid="true"{% endif %}>
+    <input id="q" name="q" type="search" value="{{ q }}" placeholder="Company name (2 to 100 characters)" required aria-describedby="company-search-hint{% if error %} company-search-error{% endif %}"{% if error %} aria-invalid="true"{% endif %} data-company-search-input>
     <span id="company-search-hint" class="sr-only">Enter between 2 and 100 characters. Only active companies appear.</span>
+    <button class="btn btn-quiet btn-sm{% if not q %} is-hidden{% endif %}" type="button" data-company-clear>Clear</button>
     <button class="btn btn-primary" type="submit">Find company</button>
-    {% if q %}<a class="btn btn-quiet btn-sm" href="{{ url_for('public.companies') }}">Clear</a>{% endif %}
+    {% if q %}<noscript><a class="btn btn-quiet btn-sm" href="{{ url_for('public.companies') }}">Clear</a></noscript>{% endif %}
   </form>
   {% if error %}<div class="alert alert-error form-panel" id="company-search-error" role="alert">{{ error }}</div>{% endif %}
 
-  {% if results %}
-  <p class="muted" aria-live="polite">Showing {{ results|length }} active compan{{ 'y' if results|length == 1 else 'ies' }} (maximum 20).</p>
-  <div class="g g-3">
-    {% for company in results %}
-    {% set tint = ('pastel-mint', 'pastel-sand', 'pastel-peach', 'pastel-lavender')[loop.index0 % 4] %}
-    <a class="panel {{ tint }} company-card-link" href="{{ url_for('public.company_page', slug=company.slug) }}">
-      <div class="company-card-head">
-        <span class="company-monogram" aria-hidden="true">{{ company.display_name[:2]|upper }}</span>
-        <div>
-          <h2 class="card-title">{{ company.display_name }}</h2>
-          {% if company.legal_name != company.display_name %}<p class="muted">{{ company.legal_name }}</p>{% endif %}
-        </div>
-      </div>
-      <div><span class="chip chip-approved">Active</span></div>
-      <span class="company-card-cta">Open company page</span>
-    </a>
-    {% endfor %}
+  <div class="find-directory" aria-live="polite" data-company-results>
+    {% if results %}
+    <div class="find-directory-head">
+      <p class="muted" data-company-status>Showing {{ results|length }} active compan{{ 'y' if results|length == 1 else 'ies' }} (maximum 20).</p>
+    </div>
+    {{ company_cards_grid(results, heading_tag='h2') }}
+    {% elif searched %}
+    <div class="find-directory-head">
+      <p class="muted" data-company-status>No matching active companies found.</p>
+    </div>
+    <div class="panel panel-glass">
+      {{ empty_state('No company found', 'Check the spelling or clear the search to view all active companies.') }}
+    </div>
+    {% else %}
+    <div class="find-directory-head">
+      <p class="muted" data-company-status>No active companies are listed yet.</p>
+    </div>
+    <div class="panel panel-glass">
+      {{ empty_state('No active companies yet', 'Only approved active companies appear in the directory.') }}
+    </div>
+    {% endif %}
   </div>
-  {% elif searched %}
-  <div class="panel panel-glass">
-    {{ empty_state('No company found', 'Check the spelling or ask the company for its link.') }}
-  </div>
-  {% else %}
-  <div class="panel panel-glass">
-    {{ empty_state('Search by company name', 'Only approved active companies appear in the directory.') }}
-  </div>
-  {% endif %}
 </div>
 {% endblock %}

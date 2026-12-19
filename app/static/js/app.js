@@ -54,6 +54,7 @@ document.addEventListener("click", (event) => {
     input.type = reveal ? "text" : "password";
     pwBtn.textContent = reveal ? "Hide" : "Show";
     pwBtn.setAttribute("aria-pressed", String(reveal));
+    pwBtn.setAttribute("aria-label", reveal ? "Hide password" : "Show password");
     return;
   }
 
@@ -343,6 +344,180 @@ document.addEventListener("DOMContentLoaded", () => {
         syncEditor();
       }
     });
+  });
+
+  const tints = ["pastel-mint", "pastel-sand", "pastel-peach", "pastel-lavender"];
+  document.querySelectorAll("[data-company-directory]").forEach((rootEl) => {
+    const form = rootEl.querySelector("[data-company-search-form]");
+    const input = rootEl.querySelector("[data-company-search-input]");
+    const clearBtn = rootEl.querySelector("[data-company-clear]");
+    const resultsBox = rootEl.querySelector("[data-company-results]");
+    const searchUrl = rootEl.getAttribute("data-search-url");
+    const headingTag = rootEl.getAttribute("data-heading-tag") === "h2" ? "h2" : "h3";
+    if (!form || !input || !resultsBox || !searchUrl) return;
+
+    const fullDirLink = resultsBox.querySelector('.find-directory-head a');
+    let timerId = null;
+    let controller = null;
+
+    const syncClearVisibility = () => {
+      if (!clearBtn) return;
+      clearBtn.classList.toggle("is-hidden", input.value.trim().length === 0);
+    };
+
+    const buildCard = (item, index) => {
+      const link = document.createElement("a");
+      link.className = `panel ${tints[index % tints.length]} company-card-link`;
+      link.href = item.url;
+
+      const head = document.createElement("div");
+      head.className = "company-card-head";
+
+      if (item.logo_url) {
+        const img = document.createElement("img");
+        img.className = "company-logo-thumb";
+        img.src = item.logo_url;
+        img.width = 44;
+        img.height = 44;
+        img.alt = "";
+        head.appendChild(img);
+      } else {
+        const mono = document.createElement("span");
+        mono.className = "company-monogram";
+        mono.setAttribute("aria-hidden", "true");
+        mono.textContent = item.initials || "";
+        head.appendChild(mono);
+      }
+
+      const textWrap = document.createElement("div");
+      textWrap.className = "company-card-head-text";
+      const title = document.createElement(headingTag);
+      title.className = "card-title";
+      title.textContent = item.name || "";
+      textWrap.appendChild(title);
+      if (item.legal_name) {
+        const sub = document.createElement("p");
+        sub.className = "muted";
+        sub.textContent = item.legal_name;
+        textWrap.appendChild(sub);
+      }
+      head.appendChild(textWrap);
+
+      const chip = document.createElement("span");
+      chip.className = "chip chip-approved";
+      chip.textContent = item.status_label || "Active";
+      head.appendChild(chip);
+      link.appendChild(head);
+
+      const metaRow = document.createElement("div");
+      metaRow.className = "company-card-meta-row";
+      const loc = document.createElement("span");
+      loc.className = "company-card-location";
+      loc.textContent = item.location || "Public company workspace";
+      const cta = document.createElement("span");
+      cta.className = "company-card-cta";
+      cta.textContent = "Open company page";
+      metaRow.append(loc, cta);
+      link.appendChild(metaRow);
+
+      return link;
+    };
+
+    const renderDirectory = (companies, query) => {
+      const headRow = document.createElement("div");
+      headRow.className = "find-directory-head";
+      const statusP = document.createElement("p");
+      statusP.className = "muted";
+      statusP.setAttribute("data-company-status", "");
+      if (companies.length) {
+        const plural = companies.length === 1 ? "y" : "ies";
+        statusP.textContent = query
+          ? `Showing ${companies.length} matching active compan${plural}.`
+          : `Showing ${companies.length} active compan${plural}.`;
+      } else {
+        statusP.textContent = query
+          ? "No matching active companies found."
+          : "No active companies are listed yet.";
+      }
+      headRow.appendChild(statusP);
+      if (fullDirLink) headRow.appendChild(fullDirLink.cloneNode(true));
+
+      resultsBox.innerHTML = "";
+      resultsBox.appendChild(headRow);
+
+      if (companies.length) {
+        const grid = document.createElement("div");
+        grid.className = "g company-cards-grid";
+        grid.setAttribute("data-company-grid", "");
+        companies.forEach((item, idx) => grid.appendChild(buildCard(item, idx)));
+        resultsBox.appendChild(grid);
+      } else {
+        const emptyPanel = document.createElement("div");
+        emptyPanel.className = "panel panel-glass";
+        const emptyDiv = document.createElement("div");
+        emptyDiv.className = "empty";
+        const arch = document.createElement("div");
+        arch.className = "arch";
+        arch.setAttribute("aria-hidden", "true");
+        const h3 = document.createElement("h3");
+        h3.textContent = query ? "No company found" : "No approved companies yet";
+        const p = document.createElement("p");
+        p.textContent = query
+          ? "Check the spelling or clear the search to view all active companies."
+          : "Approved active companies will appear here automatically.";
+        emptyDiv.append(arch, h3, p);
+        emptyPanel.appendChild(emptyDiv);
+        resultsBox.appendChild(emptyPanel);
+      }
+    };
+
+    const runSearch = async (rawQuery) => {
+      if (controller) controller.abort();
+      controller = new AbortController();
+      const q = (rawQuery || "").trim();
+      try {
+        const res = await fetch(`${searchUrl}?q=${encodeURIComponent(q)}`, {
+          signal: controller.signal,
+          headers: { Accept: "application/json" },
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        const items = Array.isArray(data.companies) ? data.companies : [];
+        renderDirectory(items, data.query || q);
+      } catch (err) {
+        // Ignore aborts; leave current cards visible on transient error
+      }
+    };
+
+    input.addEventListener("input", () => {
+      syncClearVisibility();
+      window.clearTimeout(timerId);
+      timerId = window.setTimeout(() => runSearch(input.value), 160);
+    });
+
+    input.addEventListener("search", () => {
+      syncClearVisibility();
+      window.clearTimeout(timerId);
+      runSearch(input.value);
+    });
+
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      window.clearTimeout(timerId);
+      syncClearVisibility();
+      runSearch(input.value);
+    });
+
+    if (clearBtn) {
+      clearBtn.addEventListener("click", () => {
+        input.value = "";
+        syncClearVisibility();
+        runSearch("");
+        input.focus();
+      });
+    }
+
+    syncClearVisibility();
   });
 
   document.querySelectorAll("[data-dept-group]").forEach((group) => {

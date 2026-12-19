@@ -1,10 +1,12 @@
-"""Staff accounts, D3 invitations (72h), password resets (1h), and self-service password changes."""
+"""Staff accounts: D3 admin invitations (72h), direct receptionist creation, resets, and passwords."""
 import hmac
+import re
 import secrets
 from datetime import timedelta
 
 from flask import current_app
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 
 from app.extensions import db
 from app.models.accounts import AccountStatus, StaffRole, StaffToken, StaffUser, TokenPurpose
@@ -23,6 +25,12 @@ from app.security.auth import (
 )
 from app.services import audit
 from app.services.directory import EMAIL_PATTERN
+
+LOGIN_ID_PATTERN = re.compile(r"^[a-z0-9._-]{3,32}$")
+
+
+def normalize_login_id(raw: str | None) -> str:
+    return (raw or "").strip().lower()
 
 
 def _clean_line(raw: str | None, maximum: int) -> str:
@@ -94,7 +102,9 @@ def invite_staff_member(
     actor_audience: str,
     actor_id,
 ) -> tuple[StaffUser | None, str | None, dict[str, str]]:
-    """Create a pending staff account (or reissue invite if already pending) and return raw token."""
+    """Create a pending Company Admin (D3 invite) and return raw token. Receptionists are created directly."""
+    if role != StaffRole.COMPANY_ADMIN:
+        return None, None, {"_form": "Invitations are only issued for Company Admin accounts."}
     errors: dict[str, str] = {}
     name = _clean_line(full_name, 120)
     mail = (email or "").strip().lower()[:254]
@@ -175,6 +185,148 @@ def revoke_staff_token(
     )
     db.session.commit()
     return None
+
+
+def create_receptionist(
+    company: Company,
+    *,
+    full_name: str | None,
+    login_id: str | None,
+    password: str,
+    confirm_password: str,
+    actor_id,
+) -> tuple[StaffUser | None, dict[str, str]]:
+    """Create an active Receptionist account directly (no invitation link, must change password at first login)."""
+    errors: dict[str, str] = {}
+    name = _clean_line(full_name, 120)
+    norm_id = normalize_login_id(login_id)
+    if company.status != CompanyStatus.ACTIVE.value:
+        errors["_form"] = "Receptionist accounts can only be created for active companies."
+    if not name:
+        errors["full_name"] = "Full name is required."
+    if not norm_id:
+        errors["login_id"] = "Login ID is required."
+    elif not LOGIN_ID_PATTERN.match(norm_id):
+        errors["login_id"] = "Use 3 to 32 characters from a-z, 0-9, ., _, or -."
+    problem = password_problem(password or "", login_id=norm_id)
+    if problem:
+        errors["password"] = problem
+    if password != confirm_password:
+        errors["confirm_password"] = "Passwords do not match."
+    if errors:
+        return None, errors
+
+    existing = db.session.execute(
+        select(StaffUser.id).where(
+            StaffUser.company_id == company.id,
+            func.lower(StaffUser.login_id) == norm_id,
+        )
+    ).scalar_one_or_none()
+    if existing is not None:
+        return None, {"login_id": "A staff account with this Login ID already exists in this company."}
+
+    user = StaffUser(
+        company_id=company.id,
+        email=None,
+        login_id=norm_id,
+        full_name=name,
+        password_hash=hash_password(password),
+        role=StaffRole.RECEPTIONIST.value,
+        status=AccountStatus.ACTIVE.value,
+        must_change_password=True,
+    )
+    try:
+        db.session.add(user)
+        db.session.flush()
+    except IntegrityError:
+        db.session.rollback()
+        return None, {"login_id": "A staff account with this Login ID already exists in this company."}
+
+    audit.record(
+        "staff.receptionist_created",
+        actor_audience="staff",
+        actor_id=actor_id,
+        company_id=company.id,
+        target_type="staff_user",
+        target_id=user.id,
+        detail={"login_id": norm_id},
+    )
+    db.session.commit()
+    return user, {}
+
+
+def enable_staff_account(
+    company: Company,
+    staff_user: StaffUser,
+    *,
+    actor_audience: str,
+    actor_id,
+) -> str | None:
+    """Re-enable a disabled staff account and reset lockout counters."""
+    if company.status != CompanyStatus.ACTIVE.value:
+        return "Accounts can only be enabled for active companies."
+    if staff_user.status == AccountStatus.ACTIVE.value:
+        return "This account is already active."
+    if staff_user.status != AccountStatus.DISABLED.value:
+        return "Only disabled accounts can be enabled."
+    staff_user.status = AccountStatus.ACTIVE.value
+    staff_user.failed_attempts = 0
+    staff_user.locked_until = None
+    audit.record(
+        "staff.account_enabled",
+        actor_audience=actor_audience,
+        actor_id=actor_id,
+        company_id=company.id,
+        target_type="staff_user",
+        target_id=staff_user.id,
+        detail={"role": staff_user.role},
+    )
+    db.session.commit()
+    return None
+
+
+def reset_receptionist_password(
+    company: Company,
+    staff_user: StaffUser,
+    password: str,
+    confirm_password: str,
+    *,
+    actor_id,
+) -> dict[str, str]:
+    """Set a new temporary password for a receptionist, revoke sessions, and force change at next sign-in."""
+    if company.status != CompanyStatus.ACTIVE.value:
+        return {"_form": "Password resets are only available for active companies."}
+    if staff_user.role != StaffRole.RECEPTIONIST.value:
+        return {"_form": "Only receptionist accounts can be reset here."}
+    errors: dict[str, str] = {}
+    problem = password_problem(
+        password or "",
+        staff_user.email or "",
+        login_id=staff_user.login_id or "",
+    )
+    if problem:
+        errors["password"] = problem
+    if password != confirm_password:
+        errors["confirm_password"] = "Passwords do not match."
+    if errors:
+        return errors
+
+    staff_user.password_hash = hash_password(password)
+    staff_user.must_change_password = True
+    staff_user.failed_attempts = 0
+    staff_user.locked_until = None
+    revoked = revoke_subject_sessions("staff", staff_user.id)
+    audit.record(
+        "staff.receptionist_password_reset",
+        actor_audience="staff",
+        actor_id=actor_id,
+        company_id=company.id,
+        target_type="staff_user",
+        target_id=staff_user.id,
+        detail={"sessions_revoked": revoked},
+    )
+    db.session.commit()
+    return {}
 
 
 def disable_staff_account(
@@ -294,7 +446,11 @@ def activate_invitation(
         return None, None, {"_form": "This invitation link is invalid, expired, or already used."}
 
     errors: dict[str, str] = {}
-    problem = password_problem(password, staff_user.email)
+    problem = password_problem(
+        password,
+        staff_user.email or "",
+        login_id=staff_user.login_id or "",
+    )
     if problem:
         errors["password"] = problem
     if password != confirm_password:
@@ -335,7 +491,11 @@ def complete_reset(
         return None, {"_form": "This reset link is invalid, expired, or already used."}
 
     errors: dict[str, str] = {}
-    problem = password_problem(password, staff_user.email)
+    problem = password_problem(
+        password,
+        staff_user.email or "",
+        login_id=staff_user.login_id or "",
+    )
     if problem:
         errors["password"] = problem
     if password != confirm_password:
@@ -374,15 +534,27 @@ def change_own_password(
     errors: dict[str, str] = {}
     if not verify_password(user.password_hash, current_password):
         errors["current_password"] = "Current password is not correct."
-    problem = password_problem(new_password, user.email)
+    problem = password_problem(
+        new_password,
+        user.email or "",
+        login_id=getattr(user, "login_id", None) or "",
+    )
     if problem:
         errors["new_password"] = problem
+    if (
+        not problem
+        and getattr(user, "must_change_password", False)
+        and new_password == current_password
+    ):
+        errors["new_password"] = "Choose a new password different from your temporary password."
     if new_password != confirm_password:
         errors["confirm_password"] = "Passwords do not match."
     if errors:
         return errors
 
     user.password_hash = hash_password(new_password)
+    if hasattr(user, "must_change_password"):
+        user.must_change_password = False
     revoke_subject_sessions(audience, user.id, except_session_id=current_session_id)
     audit.record(
         f"{audience}.password_changed",

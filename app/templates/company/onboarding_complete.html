@@ -1,5 +1,5 @@
 {% extends "layouts/workspace.html" %}
-{% from "components/macros.html" import field, select_field, textarea_field, flash_messages %}
+{% from "components/macros.html" import field, select_field, textarea_field, flash_messages, staffing_rows_editor %}
 {% block title %}Complete Registration | {{ company.display_name }}{% endblock %}
 {% block content %}
 <div class="stack">
@@ -43,24 +43,9 @@
 
     <section class="stack" aria-labelledby="ops-details">
       <h2 id="ops-details">Planned departments, staffing and documents</h2>
-      <div class="field" data-dept-group>
-        <label>Planned departments</label>
-        <span class="hint">Select one or more predefined departments.</span>
-        <div class="dept-grid">
-          {% for dept_name in departments_list %}
-          <label class="dept-option">
-            <input type="checkbox" name="departments" value="{{ dept_name }}"{% if dept_name in selected_departments %} checked{% endif %}>
-            <span>{{ dept_name }}</span>
-          </label>
-          {% endfor %}
-        </div>
-        <div class="dept-summary" data-dept-summary aria-live="polite">
-          {% if selected_departments %}Selected ({{ selected_departments|length }}): {{ selected_departments|join(', ') }}{% else %}No departments selected yet.{% endif %}
-        </div>
-        {% if errors.get('departments') %}<span class="error">{{ errors.get('departments') }}</span>{% endif %}
-      </div>
+      {{ staffing_rows_editor(staffing_rows, departments_list, error=errors.get('departments', '')) }}
 
-      {{ textarea_field('Vacancies or staffing needs', 'staffing_needs', value=form.get('staffing_needs', ''), error=errors.get('staffing_needs', ''), hint='Briefly describe front-desk or reception staffing needs.', required=True) }}
+      {{ textarea_field('Additional staffing notes (optional)', 'staffing_needs', value=form.get('staffing_needs', ''), error=errors.get('staffing_needs', ''), hint='Optional notes about reception or department hiring needs.') }}
       {{ field('Approximate employee count', 'employee_count', type='number', value=form.get('employee_count', ''), error=errors.get('employee_count', ''), required=True) }}
 
       <div class="field">

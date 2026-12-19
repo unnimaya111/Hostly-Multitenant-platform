@@ -116,6 +116,8 @@ class CompanyApplication(UUIDMixin, TimestampMixin, TenantMixin, db.Model):
     rep_phone: Mapped[str | None] = mapped_column(String(30))
     proposed_departments: Mapped[str | None] = mapped_column(Text)
     staffing_needs: Mapped[str | None] = mapped_column(Text)
+    # JSON list of {"department": str, "employees_needed": int} additional hires requested at onboarding.
+    department_staffing: Mapped[str | None] = mapped_column(Text)
     employee_count: Mapped[int | None] = mapped_column(Integer)
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

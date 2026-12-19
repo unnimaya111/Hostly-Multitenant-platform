@@ -24,9 +24,13 @@ from app.services.staff_accounts import no_store
 bp = Blueprint("public", __name__)
 
 SLUG_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$")
+SUGGEST_PREFIX_PATTERN = re.compile(r"^[a-z0-9-]+$")
 SEARCH_MIN = 2
 SEARCH_MAX = 100
 SEARCH_LIMIT = 20
+SUGGEST_MIN = 2
+SUGGEST_MAX = 40
+SUGGEST_LIMIT = 8
 
 
 @bp.get("/")
@@ -210,6 +214,31 @@ def find_company():
     if company is not None:
         return redirect(url_for("company.login", slug=company.slug))
     return render_template("public/access.html", company_error=True, slug=slug[:63], active_tab="company"), 404
+
+
+@bp.get("/api/companies/suggest")
+@limiter.limit("60 per minute")
+def company_suggest():
+    """Return active company code/name prefix suggestions (2..40 chars) for the Access Portal."""
+    prefix = (request.args.get("q") or "").strip().lower()
+    if len(prefix) < SUGGEST_MIN or len(prefix) > SUGGEST_MAX or not SUGGEST_PREFIX_PATTERN.match(prefix):
+        resp = make_response(jsonify(companies=[]))
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+    rows = db.session.execute(
+        select(Company.slug, Company.display_name)
+        .where(
+            Company.status == CompanyStatus.ACTIVE.value,
+            Company.slug.startswith(prefix),
+        )
+        .order_by(Company.slug.asc())
+        .limit(SUGGEST_LIMIT)
+    ).all()
+    resp = make_response(
+        jsonify(companies=[{"code": row.slug, "name": row.display_name} for row in rows])
+    )
+    resp.headers["Cache-Control"] = "private, max-age=30"
+    return resp
 
 
 @bp.get("/health")

@@ -11,6 +11,7 @@ from sqlalchemy import (
     CheckConstraint,
     ForeignKeyConstraint,
     Index,
+    Integer,
     String,
     UniqueConstraint,
     Uuid,
@@ -27,6 +28,8 @@ class Department(UUIDMixin, TimestampMixin, TenantMixin, db.Model):
 
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     description: Mapped[str | None] = mapped_column(String(500))
+    # Additional hires wanted per department (distinct from Employee directory headcount and any published team size).
+    employees_needed: Mapped[int | None] = mapped_column(Integer)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
     employees: Mapped[list["Employee"]] = relationship(back_populates="department")
@@ -37,6 +40,10 @@ class Department(UUIDMixin, TimestampMixin, TenantMixin, db.Model):
         # Target of the composite foreign key from employees (blocks cross-company links).
         UniqueConstraint("company_id", "id", name="uq_departments_company_id_id"),
         CheckConstraint("length(btrim(name)) > 0", name="ck_departments_name_not_blank"),
+        CheckConstraint(
+            "employees_needed IS NULL OR (employees_needed >= 0 AND employees_needed <= 10000)",
+            name="ck_departments_employees_needed",
+        ),
     )
 
 

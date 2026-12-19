@@ -53,6 +53,67 @@
 
 {% macro flash_messages() %}
 {% for category, message in get_flashed_messages(with_categories=true) %}
-<div class="alert {{ 'alert-error' if category == 'error' else 'alert-success' }}" role="{{ 'alert' if category == 'error' else 'status' }}">{{ message }}</div>
+<div class="alert {{ 'alert-error' if category == 'error' else ('alert-info' if category == 'info' else 'alert-success') }}" role="{{ 'alert' if category == 'error' else 'status' }}">{{ message }}</div>
 {% endfor %}
+{% endmacro %}
+
+{% macro staffing_rows_editor(rows, departments_list, error='') %}
+{% set safe_rows = rows if rows else [{'department': '', 'employees_needed': 0}] %}
+<div class="field" data-staffing-editor>
+  <label>Planned departments &amp; employees needed</label>
+  <span class="hint">Select one department per row and enter additional employees needed (0 to 10,000).</span>
+  <div class="staffing-rows" data-staffing-rows>
+    {% for r in safe_rows %}
+    <div class="staffing-row" data-staffing-row>
+      <div class="staffing-dept-col">
+        <label class="sr-only" for="staff-dept-{{ loop.index0 }}">Department</label>
+        <select class="input staffing-select" id="staff-dept-{{ loop.index0 }}" name="staff_dept" data-staffing-dept>
+          <option value="">Choose department…</option>
+          {% for dept_name in departments_list %}
+          <option value="{{ dept_name }}"{% if dept_name|lower == (r.department|default('')|lower) %} selected{% endif %}>{{ dept_name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="staffing-stepper" role="group" aria-label="Employees needed">
+        <button class="btn btn-secondary btn-step" type="button" data-step="-1" aria-label="Decrease employees needed">-</button>
+        <input
+          class="input staffing-count num"
+          type="number"
+          name="staff_needed"
+          min="0"
+          max="10000"
+          value="{{ r.employees_needed if r.employees_needed is not none else 0 }}"
+          data-staffing-count
+          aria-label="Employees needed"
+        >
+        <button class="btn btn-secondary btn-step" type="button" data-step="1" aria-label="Increase employees needed">+</button>
+      </div>
+      <div class="staffing-row-actions">
+        <button
+          class="btn btn-secondary btn-sm staffing-remove"
+          type="submit"
+          name="staff_action"
+          value="remove:{{ loop.index0 }}"
+          formnovalidate
+          data-staffing-remove
+          aria-label="Remove department row"
+          {% if safe_rows|length <= 1 %}disabled{% endif %}
+        >-</button>
+        {% if loop.last %}
+        <button
+          class="btn btn-quiet btn-sm staffing-add"
+          type="submit"
+          name="staff_action"
+          value="add"
+          formnovalidate
+          data-staffing-add
+          aria-label="Add department row"
+        >+</button>
+        {% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  <span class="error{% if not error %} is-hidden{% endif %}" data-staffing-hint role="status">{{ error }}</span>
+</div>
 {% endmacro %}

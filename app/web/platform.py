@@ -146,11 +146,27 @@ def overview():
         + applications.get(ApplicationStatus.UNDER_REVIEW.value, 0)
         + applications.get(ApplicationStatus.INFORMATION_REQUESTED.value, 0)
     )
+    recent_applications = db.session.execute(
+        select(CompanyApplication)
+        .order_by(CompanyApplication.created_at.desc())
+        .limit(5)
+    ).scalars().all()
+    recent_companies = db.session.execute(
+        select(Company)
+        .order_by(Company.created_at.desc())
+        .limit(5)
+    ).scalars().all()
     return render_template(
         "platform/overview.html",
         total_companies=sum(companies.values()),
         active_companies=companies.get(CompanyStatus.ACTIVE.value, 0),
+        suspended_companies=companies.get(CompanyStatus.SUSPENDED.value, 0),
+        pending_applications=applications.get(ApplicationStatus.PENDING.value, 0),
         waiting=waiting,
+        recent_applications=recent_applications,
+        recent_companies=recent_companies,
+        status_labels=APP_STATUS_LABELS,
+        when=_when,
         **_platform_context("overview"),
     )
 

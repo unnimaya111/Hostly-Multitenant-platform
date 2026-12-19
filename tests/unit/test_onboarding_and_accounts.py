@@ -201,11 +201,21 @@ def test_initial_company_registration_and_restricted_onboarding_dashboard(client
     assert "Unavailable while company status is awaiting approval" in dash_html
     assert "/c/acme-new/onboarding/complete" in dash_html
 
-    for op_path in ("/c/acme-new/app/overview", "/c/acme-new/app/departments", "/c/acme-new/app/receptionists"):
+    for op_path in (
+        "/c/acme-new/app/overview",
+        "/c/acme-new/app/departments",
+        "/c/acme-new/app/receptionists",
+        "/c/acme-new/app/staffing",
+    ):
         assert staff_client.get(op_path).status_code == 403
     assert staff_client.post(
-        "/c/acme-new/app/receptionists/invite",
-        data={"full_name": "Rita", "email": "rita@acme-new.test"},
+        "/c/acme-new/app/receptionists/create",
+        data={
+            "full_name": "Rita",
+            "login_id": "rita",
+            "password": PASSWORD,
+            "confirm_password": PASSWORD,
+        },
     ).status_code == 403
 
     # Cross-company isolation: another company cannot open acme-new's onboarding dashboard
@@ -749,102 +759,118 @@ def test_rejection_cancellation_and_suspension_revokes_sessions(client, seed, ap
 
 # ---------------------------------------------------------------- Receptionists, D3 rules, resets, password change
 
-def test_receptionist_invite_lifecycle_revoke_expiry_disable_and_reset(client, seed, app):
+def test_receptionist_direct_creation_first_login_reset_disable_enable(client, seed, app):
     a = seed.company("acme")
     b = seed.company("beta")
     seed.staff(a, "admin@acme.test", "company_admin")
-    b_rec = seed.staff(b, "desk@beta.test", "receptionist")
+    b_rec = seed.staff(b, None, "receptionist", login_id="desk-beta")
     login_staff(client, "acme", "admin@acme.test")
 
-    # Invite receptionist
-    inv1 = client.post(
-        "/c/acme/app/receptionists/invite",
-        data={"full_name": "Rita Desk", "email": "rita@acme.test"},
+    # Old receptionist invite-link endpoint is removed
+    assert client.post("/c/acme/app/receptionists/invite", data={}).status_code == 404
+
+    # Create receptionist directly with Login ID + Password + Confirm Password (normalized lowercase)
+    bad = client.post(
+        "/c/acme/app/receptionists/create",
+        data={
+            "full_name": "Rita Desk",
+            "login_id": "x",
+            "password": "short",
+            "confirm_password": "different",
+        },
     )
-    assert inv1.status_code == 200 and inv1.headers.get("Cache-Control") == "no-store"
-    tok1 = _extract_token(inv1.get_data(as_text=True), r"/c/acme/invite/([A-Za-z0-9_-]+)")
+    assert bad.status_code == 422
 
-    # Re-inviting same pending receptionist cancels previous active invite
-    inv2 = client.post(
-        "/c/acme/app/receptionists/invite",
-        data={"full_name": "Rita Desk", "email": "rita@acme.test"},
+    created = client.post(
+        "/c/acme/app/receptionists/create",
+        data={
+            "full_name": "Rita Desk",
+            "login_id": "Rita.Desk_1",
+            "password": PASSWORD,
+            "confirm_password": PASSWORD,
+        },
     )
-    tok2 = _extract_token(inv2.get_data(as_text=True), r"/c/acme/invite/([A-Za-z0-9_-]+)")
-    assert tok1 != tok2
-    assert client.get(f"/c/acme/invite/{tok1}").status_code == 404
+    assert created.status_code == 302
 
-    # Revoking cancels tok2
-    tok2_id = seed.read(
-        lambda: db.session.scalars(select(StaffToken.id).where(StaffToken.token_hash == hash_token(tok2))).one(),
-        company_id=a,
+    # Duplicate login ID (ignoring case) rejected
+    dup = client.post(
+        "/c/acme/app/receptionists/create",
+        data={
+            "full_name": "Rita Clone",
+            "login_id": "rita.desk_1",
+            "password": PASSWORD,
+            "confirm_password": PASSWORD,
+        },
     )
-    assert client.post(f"/c/acme/app/receptionists/invitations/{tok2_id}/revoke").status_code == 302
-    assert client.get(f"/c/acme/invite/{tok2}").status_code == 404
+    assert dup.status_code == 422 and "already exists" in dup.get_data(as_text=True)
 
-    # New invite, verify 72h expiry blocks activation when expired
-    inv3 = client.post(
-        "/c/acme/app/receptionists/invite",
-        data={"full_name": "Rita Desk", "email": "rita@acme.test"},
-    )
-    tok3 = _extract_token(inv3.get_data(as_text=True), r"/c/acme/invite/([A-Za-z0-9_-]+)")
+    # Stored without email, active, must_change_password=True, zero invite tokens, no plaintext password in logs
+    def check_rec():
+        u = db.session.scalars(
+            select(StaffUser).where(StaffUser.company_id == a, StaffUser.login_id == "rita.desk_1")
+        ).one()
+        assert u.email is None and u.status == "active" and u.must_change_password is True
+        assert db.session.scalars(select(StaffToken).where(StaffToken.staff_user_id == u.id)).all() == []
+        audits = " ".join(str(row.detail) for row in db.session.scalars(select(AuditLog)))
+        assert PASSWORD not in audits
+        return u.id
 
-    def age_invite():
-        t = db.session.scalars(select(StaffToken).where(StaffToken.token_hash == hash_token(tok3))).one()
-        t.expires_at = utcnow() - timedelta(minutes=1)
-        db.session.commit()
+    rita_id = seed.read(check_rec, company_id=a)
 
-    seed.read(age_invite, company_id=a)
-    assert client.get(f"/c/acme/invite/{tok3}").status_code == 404
-
-    # Fresh invite -> activate -> lands on /c/acme/app/today as receptionist
-    inv4 = client.post(
-        "/c/acme/app/receptionists/invite",
-        data={"full_name": "Rita Desk", "email": "rita@acme.test"},
-    )
-    tok4 = _extract_token(inv4.get_data(as_text=True), r"/c/acme/invite/([A-Za-z0-9_-]+)")
+    # First login redirects to Change Password and blocks /app/today until updated
     rec_client = app.test_client()
-    act = rec_client.post(
-        f"/c/acme/invite/{tok4}",
-        data={"password": PASSWORD, "confirm_password": PASSWORD},
+    first_login = login_staff(
+        rec_client, "acme", login_id="rita.desk_1", password=PASSWORD, login_role="receptionist", company_code="acme"
     )
-    assert act.status_code == 302 and act.headers["Location"].endswith("/c/acme/app/today")
+    assert first_login.status_code == 302 and first_login.headers["Location"].endswith("/c/acme/app/account/password")
+    blocked_today = rec_client.get("/c/acme/app/today")
+    assert blocked_today.status_code == 302 and blocked_today.headers["Location"].endswith("/c/acme/app/account/password")
+
+    # Cannot reuse the temporary password
+    same_pw = rec_client.post(
+        "/c/acme/app/account/password",
+        data={"current_password": PASSWORD, "new_password": PASSWORD, "confirm_password": PASSWORD},
+    )
+    assert same_pw.status_code == 422
+
+    # Changing password unlocks /app/today and clears must_change_password
+    rec_pw = "desk chosen passphrase 77"
+    changed = rec_client.post(
+        "/c/acme/app/account/password",
+        data={"current_password": PASSWORD, "new_password": rec_pw, "confirm_password": rec_pw},
+    )
+    assert changed.status_code == 302 and changed.headers["Location"].endswith("/c/acme/app/today")
     assert rec_client.get("/c/acme/app/today").status_code == 200
-    assert rec_client.get("/c/acme/app/receptionists").status_code == 403  # receptionist cannot manage staff
+    assert rec_client.get("/c/acme/app/receptionists").status_code == 403
+    assert rec_client.get("/c/acme/app/staffing").status_code == 403
 
     # Cross-company protection: admin A cannot manage beta's receptionist
     assert client.post(f"/c/acme/app/receptionists/{b_rec}/disable").status_code == 404
+    assert client.post(f"/c/acme/app/receptionists/{b_rec}/enable").status_code == 404
     assert client.post(f"/c/beta/app/receptionists/{b_rec}/disable").status_code == 403
 
-    # 1-hour password reset for receptionist
-    rita_id = seed.read(
-        lambda: db.session.scalars(select(StaffUser.id).where(StaffUser.email == "rita@acme.test")).one(),
-        company_id=a,
+    # Admin password reset sets temporary password, revokes sessions, and forces password change
+    temp_pw = "admin reset secret phrase 88"
+    assert client.get(f"/c/acme/app/receptionists/{rita_id}/reset").status_code == 200
+    rst = client.post(
+        f"/c/acme/app/receptionists/{rita_id}/reset",
+        data={"password": temp_pw, "confirm_password": temp_pw},
     )
-    rst = client.post(f"/c/acme/app/receptionists/{rita_id}/reset")
-    assert rst.status_code == 200 and rst.headers.get("Cache-Control") == "no-store"
-    rtok = _extract_token(rst.get_data(as_text=True), r"/c/acme/reset/([A-Za-z0-9_-]+)")
-
-    # Verify 1h expiry enforced
-    def check_reset_expiry():
-        t = db.session.scalars(select(StaffToken).where(StaffToken.token_hash == hash_token(rtok))).one()
-        assert abs((t.expires_at - t.created_at).total_seconds() - 3600) < 5
-
-    seed.read(check_reset_expiry, company_id=a)
-    new_pw = "brand new secret passphrase 99"
-    done_reset = app.test_client().post(
-        f"/c/acme/reset/{rtok}",
-        data={"password": new_pw, "confirm_password": new_pw},
-    )
-    assert done_reset.status_code == 302
-    assert app.test_client().get(f"/c/acme/reset/{rtok}").status_code == 404
-    # Old receptionist session was revoked by reset; new password works
+    assert rst.status_code == 302
+    assert temp_pw not in rst.get_data(as_text=True)
+    # Old receptionist session was revoked immediately
     assert rec_client.get("/c/acme/app/today").status_code == 302
-    assert login_staff(rec_client, "acme", "rita@acme.test", new_pw).status_code == 302
+    # Logging in with temporary password forces change before /app/today
+    rec2 = app.test_client()
+    rlogin = login_staff(rec2, "acme", login_id="rita.desk_1", password=temp_pw, login_role="receptionist")
+    assert rlogin.status_code == 302 and rlogin.headers["Location"].endswith("/c/acme/app/account/password")
 
-    # Disabling receptionist revokes session immediately
+    # Disable revokes sessions immediately and blocks sign-in; enable restores sign-in
     assert client.post(f"/c/acme/app/receptionists/{rita_id}/disable").status_code == 302
-    assert rec_client.get("/c/acme/app/today").status_code == 302
-    assert login_staff(app.test_client(), "acme", "rita@acme.test", new_pw).status_code == 401
+    assert rec2.get("/c/acme/app/account/password").status_code == 302
+    assert login_staff(app.test_client(), "acme", login_id="rita.desk_1", password=temp_pw, login_role="receptionist").status_code == 401
+    assert client.post(f"/c/acme/app/receptionists/{rita_id}/enable").status_code == 302
+    assert login_staff(app.test_client(), "acme", login_id="rita.desk_1", password=temp_pw, login_role="receptionist").status_code == 302
 
 
 def test_platform_admin_reset_and_self_service_password_change_and_cli_recovery(client, seed, app):
@@ -957,3 +983,171 @@ def test_stage2_csrf_protection(client, seed, app):
     assert client.post("/register", data={}).status_code == 400
     login_platform(client)
     assert client.post(f"/platform/companies/{co}/suspend", data={}).status_code == 400
+
+
+def test_dynamic_department_staffing_onboarding_and_workspace(client, seed, app):
+    # Register initial company and sign into onboarding
+    assert client.post("/register", data=_initial_reg_payload(slug="staff-co")).status_code == 200
+    admin_client = app.test_client()
+    login_staff(admin_client, "staff-co", "asha@acme-new.test", login_role="company_admin", company_code="staff-co")
+
+    # Non-JS Add/Remove row submission works without saving yet
+    added = admin_client.post(
+        "/c/staff-co/onboarding/complete",
+        data={"staff_dept": ["Engineering"], "staff_needed": ["3"], "staff_action": "add"},
+    )
+    assert added.status_code == 200
+    assert added.get_data(as_text=True).count('name="staff_dept"') == 2
+
+    # Duplicate department rejected on server
+    dup_payload = _complete_reg_payload()
+    dup_payload.pop("departments")
+    dup_payload["staff_dept"] = ["Engineering", "Engineering"]
+    dup_payload["staff_needed"] = ["2", "4"]
+    dup = admin_client.post("/c/staff-co/onboarding/complete", data=dup_payload)
+    assert dup.status_code == 422 and "only once" in dup.get_data(as_text=True)
+
+    # Valid dynamic staffing rows save and appear after approval on /app/staffing
+    good_payload = _complete_reg_payload()
+    good_payload.pop("departments")
+    good_payload["staff_dept"] = ["Engineering", "Sales"]
+    good_payload["staff_needed"] = ["4", "0"]
+    ok = admin_client.post("/c/staff-co/onboarding/complete", data=good_payload)
+    assert ok.status_code == 302
+
+    # Approve via Platform Manager
+    seed.manager()
+    pm = app.test_client()
+    login_platform(pm)
+    app_id = seed.read(
+        lambda: db.session.scalars(
+            select(CompanyApplication.id).where(CompanyApplication.proposed_departments == "Engineering, Sales")
+        ).one()
+    )
+    assert pm.post(f"/platform/applications/{app_id}/approve").status_code == 302
+
+    # Overview seeds departments + staffing counts and renders staffing link
+    assert "Engineering (4)" in admin_client.get("/c/staff-co/app/overview").get_data(as_text=True)
+    staff_html = admin_client.get("/c/staff-co/app/staffing").get_data(as_text=True)
+    assert "Engineering" in staff_html and "Sales" in staff_html
+
+    # Admin updates staffing (removing Sales, updating Engineering to 12, adding Finance = 2) and reloads
+    saved = admin_client.post(
+        "/c/staff-co/app/staffing",
+        data={"staff_dept": ["Engineering", "Finance"], "staff_needed": ["12", "2"]},
+    )
+    assert saved.status_code == 302
+    reloaded = admin_client.get("/c/staff-co/app/staffing").get_data(as_text=True)
+    assert 'value="12"' in reloaded and 'value="2"' in reloaded
+
+    # Receptionist cannot open /app/staffing
+    admin_client.post(
+        "/c/staff-co/app/receptionists/create",
+        data={"full_name": "Rec User", "login_id": "recuser", "password": PASSWORD, "confirm_password": PASSWORD},
+    )
+    rec = app.test_client()
+    login_staff(rec, "staff-co", login_id="recuser", password=PASSWORD, login_role="receptionist")
+    assert rec.get("/c/staff-co/app/staffing").status_code == 403
+
+
+def test_company_branding_header_and_asset_protection(client, seed, app):
+    co_a = seed.company("brand-a", status="active", name="Brand Alpha")
+    co_b = seed.company("brand-b", status="active", name="Brand Beta")
+    seed.staff(co_a, "admin@a.test", "company_admin")
+    seed.staff(co_b, "admin@b.test", "company_admin")
+
+    # Without branding uploads, fallback spot-building + monogram render cleanly
+    a_client = app.test_client()
+    login_staff(a_client, "brand-a", "admin@a.test")
+    fallback_html = a_client.get("/c/brand-a/app/overview").get_data(as_text=True)
+    assert "spot-building.svg" in fallback_html
+    assert "company-monogram" in fallback_html
+    assert a_client.get("/c/brand-a/app/branding/logo").status_code == 404
+
+    # Store private branding files and attach to Brand Alpha
+    from io import BytesIO
+
+    from werkzeug.datastructures import FileStorage
+
+    from app.services.onboarding import validate_and_store_upload
+
+    with app.app_context():
+        logo_meta, _ = validate_and_store_upload(
+            FileStorage(BytesIO(PNG_BYTES), filename="logo.png", content_type="image/png"),
+            kind="image",
+            required=True,
+        )
+        cover_meta, _ = validate_and_store_upload(
+            FileStorage(BytesIO(PNG_BYTES), filename="cover.png", content_type="image/png"),
+            kind="image",
+            required=True,
+        )
+
+    def attach():
+        c = db.session.get(Company, co_a)
+        c.logo_stored_name = logo_meta["stored_name"]
+        c.logo_content_type = logo_meta["content_type"]
+        c.cover_stored_name = cover_meta["stored_name"]
+        c.cover_content_type = cover_meta["content_type"]
+        db.session.commit()
+
+    seed.read(attach)
+
+    home_html = a_client.get("/c/brand-a/app/overview").get_data(as_text=True)
+    assert "/c/brand-a/app/branding/logo" in home_html
+    assert "/c/brand-a/app/branding/cover" in home_html
+
+    logo_res = a_client.get("/c/brand-a/app/branding/logo")
+    assert logo_res.status_code == 200
+    assert logo_res.headers["X-Content-Type-Options"] == "nosniff"
+    assert "private" in logo_res.headers.get("Cache-Control", "")
+
+    # Unauthenticated and cross-tenant users are blocked
+    assert client.get("/c/brand-a/app/branding/logo").status_code == 302
+    b_client = app.test_client()
+    login_staff(b_client, "brand-b", "admin@b.test")
+    assert b_client.get("/c/brand-a/app/branding/logo").status_code == 403
+
+
+def test_platform_overview_links_and_disable_reason_and_password_toggles(client, seed, app):
+    co = seed.company("ops-co", status="active", name="Ops Corp")
+    app_id = seed.application(co, "pending", reference="HST-OPS01")
+    seed.staff(co, "admin@ops.test", "company_admin")
+    seed.manager()
+
+    # Every password screen renders consistent inside-input toggle markup
+    for path in ("/platform/login", "/access", "/c/ops-co/login", "/register"):
+        html = client.get(path).get_data(as_text=True)
+        assert "password-wrap" in html and "data-password-toggle" in html
+
+    login_platform(client)
+    ov_html = client.get("/platform/").get_data(as_text=True)
+    assert f'/platform/companies/{co}' in ov_html
+    assert f'/platform/applications/{app_id}' in ov_html
+    assert '/platform/audit' in ov_html
+    assert "password-wrap" in client.get("/platform/account/password").get_data(as_text=True)
+
+    # Platform disables active company with optional reason stored in audit log
+    detail_html = client.get(f"/platform/companies/{co}").get_data(as_text=True)
+    assert 'class="btn btn-no"' in detail_html and "Disable" in detail_html
+    client.post(f"/platform/companies/{co}/suspend", data={"reason": "Verification hold"})
+    assert client.get(f"/platform/companies/{co}").get_data(as_text=True).count("btn-ok") == 1
+    audit_details = seed.read(
+        lambda: db.session.scalars(
+            select(AuditLog.detail).where(AuditLog.company_id == co, AuditLog.action == "company.suspended")
+        ).all()
+    )
+    assert audit_details and audit_details[0].get("reason") == "Verification hold"
+    # Re-enable returns company to active
+    client.post(f"/platform/companies/{co}/reactivate")
+    assert seed.read(lambda: db.session.get(Company, co).status) == "active"
+
+    # Cancelled company cannot be disabled or re-enabled
+    c_co = seed.company("dead-co", status="cancelled")
+    assert client.post(f"/platform/companies/{c_co}/reactivate").status_code == 302
+    assert seed.read(lambda: db.session.get(Company, c_co).status) == "cancelled"
+
+    # Staff change password page also uses toggle
+    staff = app.test_client()
+    login_staff(staff, "ops-co", "admin@ops.test")
+    assert "password-wrap" in staff.get("/c/ops-co/app/account/password").get_data(as_text=True)

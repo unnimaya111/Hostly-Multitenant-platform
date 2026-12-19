@@ -46,7 +46,7 @@ def verify_password(password_hash: str, password: str) -> bool:
     return check_password_hash(password_hash, password)
 
 
-def password_problem(password: str, email: str = "") -> str | None:
+def password_problem(password: str, email: str = "", *, login_id: str = "") -> str | None:
     """Return a plain-language reason the password is not acceptable, or None."""
     if len(password) < PASSWORD_MIN_LENGTH:
         return f"Use at least {PASSWORD_MIN_LENGTH} characters."
@@ -56,6 +56,8 @@ def password_problem(password: str, email: str = "") -> str | None:
         return "That password repeats too few different characters."
     if email and password.lower() == email.lower():
         return "The password must not be the same as the email address."
+    if login_id and password.lower() == login_id.lower():
+        return "The password must not be the same as the login ID."
     return None
 
 

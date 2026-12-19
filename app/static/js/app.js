@@ -111,6 +111,240 @@ document.addEventListener("DOMContentLoaded", () => {
     activateRoleTab(roleRoot, serverRole === "receptionist" ? "receptionist" : "company_admin");
   }
 
+  document.querySelectorAll("[data-company-suggest]").forEach((wrap) => {
+    const input = wrap.querySelector("input");
+    const list = wrap.querySelector(".suggest-list");
+    const url = wrap.getAttribute("data-suggest-url");
+    if (!input || !list || !url) return;
+
+    let items = [];
+    let activeIdx = -1;
+    let timerId = null;
+    let controller = null;
+
+    const closeList = () => {
+      items = [];
+      activeIdx = -1;
+      list.innerHTML = "";
+      list.hidden = true;
+      input.setAttribute("aria-expanded", "false");
+      input.setAttribute("aria-activedescendant", "");
+    };
+
+    const pickItem = (idx) => {
+      const picked = items[idx];
+      if (!picked) return;
+      input.value = picked.code;
+      closeList();
+      input.focus();
+    };
+
+    const renderList = () => {
+      list.innerHTML = "";
+      if (!items.length) {
+        closeList();
+        return;
+      }
+      items.forEach((item, idx) => {
+        const li = document.createElement("li");
+        li.id = `company-suggest-opt-${idx}`;
+        li.className = `suggest-option${idx === activeIdx ? " is-active" : ""}`;
+        li.setAttribute("role", "option");
+        li.setAttribute("aria-selected", String(idx === activeIdx));
+
+        const codeSpan = document.createElement("span");
+        codeSpan.className = "suggest-code";
+        codeSpan.textContent = item.code;
+
+        const nameSpan = document.createElement("span");
+        nameSpan.className = "suggest-name";
+        nameSpan.textContent = item.name;
+
+        li.append(codeSpan, nameSpan);
+        li.addEventListener("mousedown", (e) => {
+          e.preventDefault();
+          pickItem(idx);
+        });
+        list.appendChild(li);
+      });
+      list.hidden = false;
+      input.setAttribute("aria-expanded", "true");
+      input.setAttribute(
+        "aria-activedescendant",
+        activeIdx >= 0 ? `company-suggest-opt-${activeIdx}` : ""
+      );
+    };
+
+    const fetchSuggestions = async (query) => {
+      if (controller) controller.abort();
+      controller = new AbortController();
+      try {
+        const res = await fetch(`${url}?q=${encodeURIComponent(query)}`, {
+          signal: controller.signal,
+          headers: { Accept: "application/json" },
+        });
+        if (!res.ok) return closeList();
+        const data = await res.json();
+        items = Array.isArray(data.companies) ? data.companies : [];
+        activeIdx = -1;
+        renderList();
+      } catch (err) {
+        if (err && err.name !== "AbortError") closeList();
+      }
+    };
+
+    input.addEventListener("input", () => {
+      const q = input.value.trim().toLowerCase();
+      window.clearTimeout(timerId);
+      if (q.length < 2 || !/^[a-z0-9-]+$/.test(q)) {
+        closeList();
+        return;
+      }
+      timerId = window.setTimeout(() => fetchSuggestions(q), 180);
+    });
+
+    input.addEventListener("keydown", (event) => {
+      if (list.hidden || !items.length) return;
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        activeIdx = (activeIdx + 1) % items.length;
+        renderList();
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        activeIdx = activeIdx <= 0 ? items.length - 1 : activeIdx - 1;
+        renderList();
+      } else if (event.key === "Enter" && activeIdx >= 0) {
+        event.preventDefault();
+        pickItem(activeIdx);
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        closeList();
+      }
+    });
+
+    document.addEventListener("click", (event) => {
+      if (!wrap.contains(event.target)) closeList();
+    });
+  });
+
+  document.querySelectorAll("[data-staffing-editor]").forEach((editor) => {
+    const container = editor.querySelector("[data-staffing-rows]");
+    const hint = editor.querySelector("[data-staffing-hint]");
+    if (!container) return;
+
+    const clampCount = (val) => {
+      const parsed = Number.parseInt(val, 10);
+      if (Number.isNaN(parsed) || parsed < 0) return 0;
+      return Math.min(10000, parsed);
+    };
+
+    const syncEditor = () => {
+      const rows = Array.from(container.querySelectorAll("[data-staffing-row]"));
+      const counts = new Map();
+      rows.forEach((row) => {
+        const sel = row.querySelector("[data-staffing-dept]");
+        const val = (sel ? sel.value : "").trim().toLowerCase();
+        if (val) counts.set(val, (counts.get(val) || 0) + 1);
+      });
+
+      let hasDuplicate = false;
+      rows.forEach((row, idx) => {
+        const sel = row.querySelector("[data-staffing-dept]");
+        const label = row.querySelector("label");
+        const removeBtn = row.querySelector("[data-staffing-remove]");
+        const actions = row.querySelector(".staffing-row-actions");
+        if (sel) {
+          const newId = `staff-dept-${idx}`;
+          sel.id = newId;
+          if (label) label.setAttribute("for", newId);
+          const key = sel.value.trim().toLowerCase();
+          const dup = Boolean(key && counts.get(key) > 1);
+          sel.setAttribute("aria-invalid", dup ? "true" : "false");
+          if (dup) hasDuplicate = true;
+        }
+        if (removeBtn) {
+          removeBtn.value = `remove:${idx}`;
+          removeBtn.disabled = rows.length <= 1;
+        }
+        const existingAdd = row.querySelector("[data-staffing-add]");
+        if (idx === rows.length - 1) {
+          if (!existingAdd && actions) {
+            const addBtn = document.createElement("button");
+            addBtn.className = "btn btn-quiet btn-sm staffing-add";
+            addBtn.type = "submit";
+            addBtn.name = "staff_action";
+            addBtn.value = "add";
+            addBtn.formNoValidate = true;
+            addBtn.setAttribute("data-staffing-add", "");
+            addBtn.setAttribute("aria-label", "Add department row");
+            addBtn.textContent = "+";
+            actions.appendChild(addBtn);
+          }
+        } else if (existingAdd) {
+          existingAdd.remove();
+        }
+      });
+
+      if (hint) {
+        if (hasDuplicate) {
+          hint.textContent = "Select each department only once.";
+          hint.classList.remove("is-hidden");
+        } else {
+          hint.textContent = "";
+          hint.classList.add("is-hidden");
+        }
+      }
+    };
+
+    editor.addEventListener("click", (event) => {
+      const stepBtn = event.target.closest("[data-step]");
+      if (stepBtn) {
+        const row = stepBtn.closest("[data-staffing-row]");
+        const input = row ? row.querySelector("[data-staffing-count]") : null;
+        if (!input) return;
+        const delta = Number.parseInt(stepBtn.getAttribute("data-step") || "0", 10);
+        input.value = String(clampCount(Number(input.value || 0) + delta));
+        return;
+      }
+
+      const addBtn = event.target.closest("[data-staffing-add]");
+      if (addBtn) {
+        event.preventDefault();
+        const rows = container.querySelectorAll("[data-staffing-row]");
+        const template = rows[rows.length - 1];
+        if (!template) return;
+        const clone = template.cloneNode(true);
+        const sel = clone.querySelector("[data-staffing-dept]");
+        const cnt = clone.querySelector("[data-staffing-count]");
+        if (sel) sel.selectedIndex = 0;
+        if (cnt) cnt.value = "0";
+        container.appendChild(clone);
+        syncEditor();
+        if (sel) sel.focus();
+        return;
+      }
+
+      const remBtn = event.target.closest("[data-staffing-remove]");
+      if (remBtn) {
+        event.preventDefault();
+        const rows = container.querySelectorAll("[data-staffing-row]");
+        if (rows.length <= 1) return;
+        const row = remBtn.closest("[data-staffing-row]");
+        if (row) row.remove();
+        syncEditor();
+      }
+    });
+
+    editor.addEventListener("change", (event) => {
+      if (event.target.matches("[data-staffing-count]")) {
+        event.target.value = String(clampCount(event.target.value));
+      }
+      if (event.target.matches("[data-staffing-dept]")) {
+        syncEditor();
+      }
+    });
+  });
+
   document.querySelectorAll("[data-dept-group]").forEach((group) => {
     const summary = group.querySelector("[data-dept-summary]");
     if (!summary) return;

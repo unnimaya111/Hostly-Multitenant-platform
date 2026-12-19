@@ -10,6 +10,7 @@ Rules kept here (and repeated by database triggers as a backstop):
 - An employee must be placed in an active department when created, moved or reactivated.
   An employee who is already inactive keeps their department even if it later becomes inactive.
 """
+import json
 import re
 import uuid
 
@@ -30,6 +31,23 @@ CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 
 DEPARTMENT_FIELDS = ("name", "description")
 EMPLOYEE_FIELDS = ("full_name", "employee_code", "job_title", "work_email", "work_phone")
+
+# Additional hires wanted per department (distinct from Employee directory headcount and any published team size).
+STAFFING_MAX = 10000
+PREDEFINED_DEPARTMENTS = (
+    "Administration",
+    "Customer Support",
+    "Engineering",
+    "Facilities",
+    "Finance",
+    "Human Resources",
+    "IT & Security",
+    "Legal",
+    "Marketing",
+    "Operations",
+    "Procurement",
+    "Sales",
+)
 
 
 # ---------------------------------------------------------------- small helpers
@@ -415,3 +433,217 @@ def set_employee_active(user, company, employee, active: bool) -> str | None:
     _log(user, company, "employee.activated" if active else "employee.deactivated", "employee", employee)
     db.session.commit()
     return None
+
+
+# ---------------------------------------------------------------- department staffing needs
+
+
+def parse_staffing_json(raw: str | None) -> list[dict]:
+    """Decode saved onboarding department_staffing JSON safely."""
+    if not raw:
+        return []
+    try:
+        loaded = json.loads(raw)
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(loaded, list):
+        return []
+    rows = []
+    for item in loaded:
+        if not isinstance(item, dict):
+            continue
+        dept = str(item.get("department") or "").strip()
+        try:
+            needed = int(item.get("employees_needed", 0))
+        except (TypeError, ValueError):
+            needed = 0
+        if dept and 0 <= needed <= STAFFING_MAX:
+            rows.append({"department": dept, "employees_needed": needed})
+    return rows
+
+
+def extract_raw_staffing_rows(form) -> list[dict]:
+    """Read submitted staff_dept / staff_needed lists into row dicts preserving user input."""
+    depts = form.getlist("staff_dept") if hasattr(form, "getlist") else []
+    counts = form.getlist("staff_needed") if hasattr(form, "getlist") else []
+    total = max(len(depts), len(counts))
+    if total == 0:
+        return [{"department": "", "employees_needed": 0}]
+    rows = []
+    for idx in range(total):
+        dept = (depts[idx] if idx < len(depts) else "") or ""
+        needed = (counts[idx] if idx < len(counts) else "0") or "0"
+        rows.append({"department": dept.strip(), "employees_needed": needed.strip()})
+    return rows
+
+
+def apply_staffing_row_action(rows: list[dict], action: str | None) -> list[dict]:
+    """Server-rendered Add/Remove row support so staffing works without JavaScript."""
+    updated = [dict(r) for r in rows] or [{"department": "", "employees_needed": 0}]
+    if action == "add":
+        updated.append({"department": "", "employees_needed": 0})
+    elif action and action.startswith("remove:") and len(updated) > 1:
+        try:
+            idx = int(action.split(":", 1)[1])
+            if 0 <= idx < len(updated):
+                updated.pop(idx)
+        except ValueError:
+            pass
+    return updated
+
+
+def clean_staffing_rows(form, allowed_names) -> tuple[list[dict], list[dict], dict[str, str]]:
+    """Validate submitted dynamic staffing rows against allowed departments (0..10000, no duplicates)."""
+    raw_rows = extract_raw_staffing_rows(form)
+    allowed_map = {name.lower(): name for name in allowed_names}
+    errors: dict[str, str] = {}
+    if not raw_rows:
+        errors["departments"] = "Add at least one department staffing row."
+        return [], [{"department": "", "employees_needed": 0}], errors
+
+    seen: set[str] = set()
+    cleaned: list[dict] = []
+    for row in raw_rows:
+        dept_raw = row["department"]
+        key = dept_raw.lower()
+        canonical = allowed_map.get(key)
+        if not dept_raw:
+            errors["departments"] = "Select a department for every staffing row."
+            break
+        if canonical is None:
+            errors["departments"] = "Only allowed department options may be selected."
+            break
+        if key in seen:
+            errors["departments"] = f"Select each department only once (duplicate: {canonical})."
+            break
+        seen.add(key)
+
+        try:
+            needed = int(str(row["employees_needed"]))
+        except ValueError:
+            errors["departments"] = f"Enter a whole number between 0 and {STAFFING_MAX:,} for {canonical}."
+            break
+        if needed < 0 or needed > STAFFING_MAX:
+            errors["departments"] = f"Enter a whole number between 0 and {STAFFING_MAX:,} for {canonical}."
+            break
+        cleaned.append({"department": canonical, "employees_needed": needed})
+
+    if errors:
+        return [], raw_rows, errors
+    return cleaned, cleaned, {}
+
+
+def staffing_department_options(company) -> list[str]:
+    """Return predefined departments merged with any active custom company departments."""
+    existing_active = db.session.scalars(
+        select(Department.name).where(
+            Department.company_id == company.id,
+            Department.is_active.is_(True),
+        )
+    ).all()
+    seen = {name.lower() for name in PREDEFINED_DEPARTMENTS}
+    options = list(PREDEFINED_DEPARTMENTS)
+    for name in existing_active:
+        if name.lower() not in seen:
+            seen.add(name.lower())
+            options.append(name)
+    return options
+
+
+def ensure_onboarding_staffing(company) -> None:
+    """Seed Department rows with onboarding staffing counts once an approved admin enters workspace."""
+    has_depts = db.session.execute(
+        select(Department.id).where(Department.company_id == company.id).limit(1)
+    ).scalar_one_or_none()
+    if has_depts is not None:
+        return
+    application = company.application
+    if application is None:
+        return
+    rows = parse_staffing_json(application.department_staffing)
+    if not rows and application.proposed_departments:
+        rows = [
+            {"department": part.strip(), "employees_needed": 0}
+            for part in application.proposed_departments.split(",")
+            if part.strip()
+        ]
+    if not rows:
+        return
+    seen: set[str] = set()
+    for row in rows:
+        key = row["department"].lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        db.session.add(
+            Department(
+                company_id=company.id,
+                name=row["department"][:100],
+                employees_needed=row["employees_needed"],
+                is_active=True,
+            )
+        )
+    db.session.commit()
+
+
+def list_staffing_rows(company) -> list[dict]:
+    """Return saved department staffing rows (additional hires needed per department)."""
+    ensure_onboarding_staffing(company)
+    depts = db.session.scalars(
+        select(Department)
+        .where(
+            Department.company_id == company.id,
+            Department.employees_needed.is_not(None),
+        )
+        .order_by(Department.name.asc())
+    ).all()
+    if not depts:
+        return [{"department": "", "employees_needed": 0}]
+    return [{"department": d.name, "employees_needed": d.employees_needed} for d in depts]
+
+
+def save_staffing_rows(user, company, form) -> tuple[list[dict], dict[str, str]]:
+    """Save department staffing rows inside tenant context without ever deleting department rows."""
+    ensure_onboarding_staffing(company)
+    allowed = staffing_department_options(company)
+    rows, raw_rows, errors = clean_staffing_rows(form, allowed)
+    if errors:
+        return raw_rows, errors
+
+    existing = db.session.scalars(
+        select(Department).where(Department.company_id == company.id)
+    ).all()
+    by_lower = {d.name.lower(): d for d in existing}
+    keep_keys: set[str] = set()
+    for row in rows:
+        key = row["department"].lower()
+        keep_keys.add(key)
+        dept = by_lower.get(key)
+        if dept is None:
+            db.session.add(
+                Department(
+                    company_id=company.id,
+                    name=row["department"],
+                    employees_needed=row["employees_needed"],
+                    is_active=True,
+                )
+            )
+        else:
+            dept.employees_needed = row["employees_needed"]
+            if not dept.is_active:
+                dept.is_active = True
+
+    for key, dept in by_lower.items():
+        if key not in keep_keys and dept.employees_needed is not None:
+            dept.employees_needed = None
+
+    db.session.flush()
+    audit.record(
+        "company.staffing_updated",
+        actor_audience="staff",
+        actor_id=user.id,
+        company_id=company.id,
+        detail={"departments": [r["department"] for r in rows], "count": len(rows)},
+    )
+    db.session.commit()
+    return rows, {}

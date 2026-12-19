@@ -63,7 +63,7 @@
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="login_role" value="receptionist">
       {{ field('Company Code', 'company_code', value=submitted_code, autocomplete='organization', required=True, input_id='rec-company-code') }}
-      {{ field('Receptionist Email Address', 'email', 'email', value=(email if current_role == 'receptionist' else ''), autocomplete='username', required=True, input_id='rec-email') }}
+      {{ field('Receptionist Login ID', 'login_id', value=(login_id if current_role == 'receptionist' else ''), autocomplete='username', required=True, input_id='rec-login-id') }}
       {{ field('Password', 'password', 'password', autocomplete='current-password', required=True, password_toggle=True, input_id='rec-password') }}
       <button class="btn btn-primary btn-lg" type="submit">Sign in as Receptionist</button>
     </form>

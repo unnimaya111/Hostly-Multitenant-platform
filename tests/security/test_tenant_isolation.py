@@ -101,6 +101,7 @@ def test_platform_context_is_restricted_by_d2(app, two_companies, seed):
             StaffUser(
                 company_id=a,
                 email="desk2@a.test",
+                login_id="desk2",
                 full_name="Desk Two",
                 password_hash="!",
                 role="receptionist",

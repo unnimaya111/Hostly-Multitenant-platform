@@ -5,58 +5,73 @@
 <div class="stack">
   <div>
     <h1>Receptionists</h1>
-    <p class="muted">Invite receptionists, manage active accounts, and issue 1-hour password resets. Employees remain directory records, not sign-in accounts.</p>
+    <p class="muted">Create and manage receptionist accounts directly with a login ID and temporary password. Receptionists must change their password at first sign-in and after any reset. Employees remain directory records, not sign-in accounts.</p>
   </div>
   {{ flash_messages() }}
 
-  {% if one_time_link %}
-  <section class="token-box" aria-live="polite">
-    <strong>{{ one_time_link[0] }}</strong>
-    <p class="muted">Copy and share this link now. It is stored as a hash only and cannot be viewed again.</p>
-    <div class="token-url">{{ one_time_link[1] }}</div>
+  {% if reset_target %}
+  <section class="panel form-panel stack" aria-labelledby="reset-rec-title">
+    <div class="section-head">
+      <div>
+        <h2 id="reset-rec-title">Reset password for {{ reset_target.full_name }}</h2>
+        <p class="muted">Login ID: <code>{{ reset_target.login_id }}</code>. Saving sets a new temporary password, ends all active sessions, and requires a password change at next sign-in.</p>
+      </div>
+      <a class="btn btn-secondary btn-sm" href="{{ url_for('company.receptionists') }}">Cancel</a>
+    </div>
+    {% if reset_errors.get('_form') %}<div class="alert alert-error" role="alert">{{ reset_errors.get('_form') }}</div>{% endif %}
+    <form method="post" action="{{ url_for('company.receptionist_reset', user_id=reset_target.id) }}" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      {{ field('New temporary password', 'password', type='password', error=reset_errors.get('password', ''), hint='At least 12 characters and not the same as the Login ID.', autocomplete='new-password', required=True, password_toggle=True, input_id='reset-rec-password') }}
+      {{ field('Confirm temporary password', 'confirm_password', type='password', error=reset_errors.get('confirm_password', ''), autocomplete='new-password', required=True, password_toggle=True, input_id='reset-rec-confirm-password') }}
+      <div class="row-actions">
+        <button class="btn btn-primary" type="submit">Set temporary password</button>
+        <a class="btn btn-secondary" href="{{ url_for('company.receptionists') }}">Back to list</a>
+      </div>
+    </form>
   </section>
   {% endif %}
 
-  <section class="panel form-panel stack" aria-labelledby="invite-rec-title">
-    <h2 id="invite-rec-title">Invite a receptionist</h2>
-    <p class="muted">Generates a single-use 72-hour activation link. Re-inviting a pending receptionist cancels their previous active link.</p>
-    <form method="post" action="{{ url_for('company.receptionist_invite') }}" novalidate>
+  <section class="panel form-panel stack" aria-labelledby="create-rec-title">
+    <h2 id="create-rec-title">Add a receptionist</h2>
+    <p class="muted">Set an initial temporary password. Share the Company Code, Login ID, and temporary password securely with your receptionist.</p>
+    {% if errors.get('_form') %}<div class="alert alert-error" role="alert">{{ errors.get('_form') }}</div>{% endif %}
+    <form method="post" action="{{ url_for('company.receptionist_create') }}" novalidate>
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       {{ field('Full name', 'full_name', value=form.get('full_name', ''), error=errors.get('full_name', ''), required=True) }}
-      {{ field('Email', 'email', type='email', value=form.get('email', ''), error=errors.get('email', ''), required=True) }}
-      <button class="btn btn-primary" type="submit">Create invitation link</button>
+      {{ field('Login ID', 'login_id', value=form.get('login_id', ''), error=errors.get('login_id', ''), hint='3 to 32 characters: lowercase letters, numbers, ., _, or -.', autocomplete='off', required=True) }}
+      {{ field('Password', 'password', type='password', error=errors.get('password', ''), hint='At least 12 characters.', autocomplete='new-password', required=True, password_toggle=True, input_id='create-rec-password') }}
+      {{ field('Confirm password', 'confirm_password', type='password', error=errors.get('confirm_password', ''), autocomplete='new-password', required=True, password_toggle=True, input_id='create-rec-confirm-password') }}
+      <button class="btn btn-primary" type="submit">Create receptionist</button>
     </form>
   </section>
 
   {% if rows %}
   <div class="table-wrap"><table class="table">
-    <thead><tr><th>Name</th><th>Email</th><th>Status</th><th>Last sign-in</th><th>Actions</th></tr></thead>
+    <thead><tr><th>Name</th><th>Login ID</th><th>Status</th><th>Last sign-in</th><th>Actions</th></tr></thead>
     <tbody>
     {% for r in rows %}
-      {% set open_invite = invite_by_user.get(r.id) %}
       <tr>
         <td><strong>{{ r.full_name }}</strong></td>
-        <td>{{ r.email }}</td>
-        <td><span class="chip chip-{{ 'approved' if r.status == 'active' else ('pending' if r.status == 'pending' else 'cancelled') }}">{{ r.status.title() }}</span></td>
+        <td><code>{{ r.login_id }}</code></td>
+        <td>
+          <span class="chip chip-{{ 'approved' if r.status == 'active' else 'cancelled' }}">{{ r.status.title() }}</span>
+          {% if r.must_change_password and r.status == 'active' %}
+            <span class="chip chip-pending">Password change required</span>
+          {% endif %}
+        </td>
         <td>{{ when(r.last_login_at) }}</td>
         <td>
           <div class="row-actions">
             {% if r.status == 'active' %}
-            <form method="post" action="{{ url_for('company.receptionist_reset', user_id=r.id) }}">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-              <button class="btn btn-secondary btn-sm" type="submit">Reset password (1h)</button>
-            </form>
-            {% endif %}
-            {% if open_invite %}
-            <form method="post" action="{{ url_for('company.receptionist_invite_revoke', token_id=open_invite.id) }}" data-confirm="Revoke this pending invitation link?">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-              <button class="btn btn-secondary btn-sm" type="submit">Revoke invite</button>
-            </form>
-            {% endif %}
-            {% if r.status != 'disabled' %}
+            <a class="btn btn-secondary btn-sm" href="{{ url_for('company.receptionist_reset', user_id=r.id) }}">Reset password</a>
             <form method="post" action="{{ url_for('company.receptionist_disable', user_id=r.id) }}" data-confirm="Disable this receptionist and sign out active sessions?">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-              <button class="btn btn-danger btn-sm" type="submit">Disable</button>
+              <button class="btn btn-no btn-sm" type="submit">Disable</button>
+            </form>
+            {% elif r.status == 'disabled' %}
+            <form method="post" action="{{ url_for('company.receptionist_enable', user_id=r.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button class="btn btn-ok btn-sm" type="submit">Enable</button>
             </form>
             {% endif %}
           </div>
@@ -66,7 +81,7 @@
     </tbody>
   </table></div>
   {% else %}
-  <div class="panel">{{ empty_state('No receptionists yet', 'Invite your first receptionist above.') }}</div>
+  <div class="panel">{{ empty_state('No receptionists yet', 'Create your first receptionist account above.') }}</div>
   {% endif %}
 
   {% if admin_notices %}

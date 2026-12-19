@@ -18,7 +18,7 @@
     <tbody>
     {% for c in rows %}
       <tr>
-        <td><strong>{{ c.display_name }}</strong><br><span class="muted">{{ c.legal_name }}</span></td>
+        <td><a href="{{ url_for('platform.company_detail', company_id=c.id) }}"><strong>{{ c.display_name }}</strong></a><br><span class="muted">{{ c.legal_name }}</span></td>
         <td><code>/c/{{ c.slug }}</code></td>
         <td><span class="chip chip-{{ 'approved' if c.status == 'active' else ('rejected' if c.status == 'suspended' else 'cancelled') }}">{{ c.status.title() }}</span></td>
         <td>{{ when(c.activated_at) }}</td>

@@ -153,6 +153,7 @@ def create_demo_company(reset_passwords: bool) -> None:
                     account = StaffUser(
                         company_id=company.id,
                         email=email,
+                        login_id="reception" if role == StaffRole.RECEPTIONIST else None,
                         full_name=full_name,
                         password_hash=hash_password(password),
                         role=role.value,
@@ -161,6 +162,8 @@ def create_demo_company(reset_passwords: bool) -> None:
                     db.session.add(account)
                     action = "dev.demo_account_created"
                 else:
+                    if role == StaffRole.RECEPTIONIST and not account.login_id:
+                        account.login_id = "reception"
                     account.password_hash = hash_password(password)
                     account.status = AccountStatus.ACTIVE.value
                     account.failed_attempts = 0

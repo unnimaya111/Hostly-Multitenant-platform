@@ -10,8 +10,8 @@
 {% else %}
 <form method="post" action="{{ action }}" class="form" novalidate>
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-  {{ field('New password', 'password', 'password', hint='At least 12 characters.', error=errors.get('password', ''), autocomplete='new-password', required=True) }}
-  {{ field('Confirm password', 'confirm_password', 'password', error=errors.get('confirm_password', ''), autocomplete='new-password', required=True) }}
+  {{ field('New password', 'password', 'password', hint='At least 12 characters.', error=errors.get('password', ''), autocomplete='new-password', required=True, password_toggle=True) }}
+  {{ field('Confirm password', 'confirm_password', 'password', error=errors.get('confirm_password', ''), autocomplete='new-password', required=True, password_toggle=True) }}
   <button class="btn btn-primary btn-lg" type="submit">{{ submit_label }}</button>
 </form>
 {% endif %}

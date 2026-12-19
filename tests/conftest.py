@@ -118,15 +118,31 @@ class Seed:
             )
         )
 
-    def staff(self, company_id, email, role="company_admin", status="active", name="Test Person"):
+    def staff(
+        self,
+        company_id,
+        email=None,
+        role="company_admin",
+        status="active",
+        name="Test Person",
+        *,
+        login_id=None,
+        must_change_password=False,
+    ):
+        if role == "receptionist" and login_id is None:
+            raw = (email.split("@", 1)[0] if email else "desk").lower()
+            cleaned = "".join(ch if ch in "abcdefghijklmnopqrstuvwxyz0123456789._-" else "-" for ch in raw)
+            login_id = (cleaned + "000")[:32] if len(cleaned) < 3 else cleaned[:32]
         return self._save(
             StaffUser(
                 company_id=company_id,
                 email=email,
+                login_id=login_id,
                 full_name=name,
                 password_hash=self.password_hash,
                 role=role,
                 status=status,
+                must_change_password=must_change_password,
             )
         )
 
@@ -195,8 +211,21 @@ def strict_app(monkeypatch, _schema):
 def login_platform(client, email="pm@hostly.test", password=PASSWORD):
     return client.post("/platform/login", data={"email": email, "password": password})
 
-def login_staff(client, slug, email, password=PASSWORD, *, login_role=None, company_code=None):
-    data = {"email": email, "password": password}
+def login_staff(
+    client,
+    slug,
+    email=None,
+    password=PASSWORD,
+    *,
+    login_id=None,
+    login_role=None,
+    company_code=None,
+):
+    data = {"password": password}
+    if email is not None:
+        data["email"] = email
+    if login_id is not None:
+        data["login_id"] = login_id
     if login_role is not None:
         data["login_role"] = login_role
     if company_code is not None:

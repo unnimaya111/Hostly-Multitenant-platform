@@ -10,12 +10,13 @@ from flask import (
     redirect,
     render_template,
     request,
+    send_file,
     url_for,
 )
 from sqlalchemy import func, select
 
 from app.extensions import db, limiter
-from app.models.accounts import AccountStatus, StaffRole, StaffToken, StaffUser, TokenPurpose
+from app.models.accounts import AccountStatus, StaffRole, StaffUser, TokenPurpose
 from app.models.company import ApplicationReview, CompanyStatus, ReviewAction
 from app.models.directory import Department, Employee
 from app.models.system import AuditLog
@@ -29,8 +30,13 @@ from app.security.auth import (
 )
 from app.security.permissions import get_staff_user, onboarding_required, staff_required
 from app.security.tenancy import resolve_company
-from app.services import audit, onboarding, staff_accounts
+from app.services import audit, directory, onboarding, staff_accounts
 from app.services.onboarding import status_summary
+
+GENERIC_LOGIN_ERROR = (
+    "The company code, credentials, or sign-in option is not correct, "
+    "or the account is temporarily locked."
+)
 
 bp = Blueprint("company", __name__, url_prefix="/c/<slug>")
 
@@ -66,12 +72,15 @@ def login():
     company = g.company
     user = get_staff_user(allow_inactive=True)
     if user is not None:
-        if company.status == CompanyStatus.ACTIVE.value:
-            return redirect(url_for(HOME[user.role]))
-        return redirect(url_for("company.onboarding_dashboard"))
+        if company.status != CompanyStatus.ACTIVE.value:
+            return redirect(url_for("company.onboarding_dashboard"))
+        if getattr(user, "must_change_password", False):
+            return redirect(url_for("company.change_password"))
+        return redirect(url_for(HOME[user.role]))
     status = status_summary(company)
     error = None
     email = ""
+    login_id = ""
     submitted_code = company.slug
     requested_role = request.args.get("role", "")
     active_role = (
@@ -82,6 +91,7 @@ def login():
     code = 200
     if request.method == "POST":
         email = request.form.get("email", "").strip().lower()[:254]
+        login_id = request.form.get("login_id", "").strip().lower()[:64]
         password = request.form.get("password", "")
         has_code_field = "company_code" in request.form
         if has_code_field:
@@ -113,7 +123,7 @@ def login():
                 detail={"known_account": False, "reason": "company_code_mismatch"},
             )
             db.session.commit()
-            error = "The company code, email, or password is not correct, or the account is temporarily locked."
+            error = GENERIC_LOGIN_ERROR
             code = 401
         elif has_role_field and login_role not in (
             StaffRole.COMPANY_ADMIN.value,
@@ -126,7 +136,7 @@ def login():
                 detail={"known_account": False, "reason": "invalid_login_role"},
             )
             db.session.commit()
-            error = "Select Company Admin Login or Receptionist Login and try again."
+            error = GENERIC_LOGIN_ERROR
             code = 401
         elif (
             company.status == CompanyStatus.INACTIVE.value
@@ -143,12 +153,25 @@ def login():
             code = 403
         else:
             account = None
-            if email and password:
+            use_login_id = login_role == StaffRole.RECEPTIONIST.value or (
+                login_role is None and "login_id" in request.form
+            )
+            if use_login_id:
+                if login_id and password:
+                    account = db.session.execute(
+                        select(StaffUser).where(
+                            StaffUser.company_id == company.id,
+                            func.lower(StaffUser.login_id) == login_id,
+                        )
+                    ).scalar_one_or_none()
+            elif email and password:
                 account = db.session.execute(
                     select(StaffUser).where(
-                        StaffUser.company_id == company.id, func.lower(StaffUser.email) == email
+                        StaffUser.company_id == company.id,
+                        func.lower(StaffUser.email) == email,
                     )
                 ).scalar_one_or_none()
+
             if (
                 company.status == CompanyStatus.INACTIVE.value
                 and account is not None
@@ -177,7 +200,7 @@ def login():
                         },
                     )
                     db.session.commit()
-                    error = "The company code, email, password, or selected login role is not correct, or the account is temporarily locked."
+                    error = GENERIC_LOGIN_ERROR
                     code = 401
                 else:
                     token = start_session("staff", account.id, company.id)
@@ -188,11 +211,12 @@ def login():
                         company_id=company.id,
                     )
                     db.session.commit()
-                    dest = (
-                        url_for(HOME[account.role])
-                        if company.status == CompanyStatus.ACTIVE.value
-                        else url_for("company.onboarding_dashboard")
-                    )
+                    if company.status != CompanyStatus.ACTIVE.value:
+                        dest = url_for("company.onboarding_dashboard")
+                    elif getattr(account, "must_change_password", False):
+                        dest = url_for("company.change_password")
+                    else:
+                        dest = url_for(HOME[account.role])
                     response = redirect(dest)
                     set_auth_cookie(response, "staff", token)
                     return response
@@ -205,7 +229,7 @@ def login():
                     detail={"known_account": account is not None},
                 )
                 db.session.commit()
-                error = "The email or password is not correct, or the account is temporarily locked."
+                error = GENERIC_LOGIN_ERROR
                 code = 401
     return render_template(
         "company/login.html",
@@ -219,6 +243,7 @@ def login():
         action=url_for("company.login"),
         error=error,
         email=email,
+        login_id=login_id,
         submitted_code=submitted_code,
         active_role=active_role,
         status=status,
@@ -338,10 +363,27 @@ def onboarding_complete():
     if company.application is not None:
         return redirect(url_for("company.onboarding_dashboard"))
     errors = {}
-    selected_departments = []
+    staffing_rows = [{"department": "", "employees_needed": 0}]
     if request.method == "POST":
         form = dict(request.form)
-        selected_departments = request.form.getlist("departments")
+        staff_action = request.form.get("staff_action", "").strip()
+        if staff_action:
+            staffing_rows = directory.apply_staffing_row_action(
+                directory.extract_raw_staffing_rows(request.form), staff_action
+            )
+            return render_template(
+                "company/onboarding_complete.html",
+                company=company,
+                form=form,
+                staffing_rows=staffing_rows,
+                departments_list=onboarding.PREDEFINED_DEPARTMENTS,
+                type_options=onboarding.COMPANY_TYPE_OPTIONS,
+                industry_options=onboarding.INDUSTRY_OPTIONS,
+                errors={},
+                **_onboarding_context(),
+            )
+        if request.form.getlist("staff_dept"):
+            staffing_rows = directory.extract_raw_staffing_rows(request.form)
         result, errors = onboarding.submit_detailed_application(
             company,
             g.staff_user,
@@ -366,7 +408,7 @@ def onboarding_complete():
         "company/onboarding_complete.html",
         company=company,
         form=form,
-        selected_departments=selected_departments,
+        staffing_rows=staffing_rows,
         departments_list=onboarding.PREDEFINED_DEPARTMENTS,
         type_options=onboarding.COMPANY_TYPE_OPTIONS,
         industry_options=onboarding.INDUSTRY_OPTIONS,
@@ -383,6 +425,7 @@ def workspace_context(active: str) -> dict:
             {"group": "Daily work", "key": "overview", "label": "Overview", "href": url_for("company.admin_home")},
             {"group": "Directory", "key": "departments", "label": "Departments", "href": url_for("directory.departments")},
             {"group": "Directory", "key": "employees", "label": "Employees", "href": url_for("directory.employees")},
+            {"group": "Directory", "key": "staffing", "label": "Staffing", "href": url_for("company.staffing")},
             {"group": "Directory", "key": "receptionists", "label": "Receptionists", "href": url_for("company.receptionists")},
             {"group": "Setup", "key": "password", "label": "Password", "href": url_for("company.change_password")},
         ]
@@ -409,6 +452,7 @@ def _when(moment) -> str:
 @staff_required(StaffRole.COMPANY_ADMIN.value)
 def admin_home():
     cid = g.company.id
+    directory.ensure_onboarding_staffing(g.company)
     dept_total = db.session.execute(
         select(func.count(Department.id)).where(Department.company_id == cid)
     ).scalar_one()
@@ -433,13 +477,9 @@ def admin_home():
             StaffUser.status == AccountStatus.ACTIVE.value,
         )
     ).scalar_one()
-    rec_pending = db.session.execute(
-        select(func.count(StaffUser.id)).where(
-            StaffUser.company_id == cid,
-            StaffUser.role == StaffRole.RECEPTIONIST.value,
-            StaffUser.status == AccountStatus.PENDING.value,
-        )
-    ).scalar_one()
+    staffing_rows = directory.list_staffing_rows(g.company)
+    if len(staffing_rows) == 1 and not staffing_rows[0]["department"]:
+        staffing_rows = []
     return render_template(
         "company/home.html",
         page_title=f"{g.company.display_name} overview",
@@ -453,8 +493,9 @@ def admin_home():
             "emp_active": emp_active,
             "rec_total": rec_total,
             "rec_active": rec_active,
-            "rec_pending": rec_pending,
+            "rec_pending": 0,
         },
+        staffing_rows=staffing_rows,
         when=_when,
         **workspace_context("overview"),
     )
@@ -470,16 +511,76 @@ def reception_home():
         application=None,
         is_admin=False,
         counts=None,
+        staffing_rows=[],
         when=_when,
         **workspace_context("today"),
     )
 
 
+@bp.get("/app/branding/<kind>")
+@staff_required()
+def branding_asset(kind: str):
+    """Serve company logo or cover inside private uploads strictly to signed-in staff of that company."""
+    if kind == "logo":
+        stored_name = g.company.logo_stored_name
+        content_type = g.company.logo_content_type
+    elif kind == "cover":
+        stored_name = g.company.cover_stored_name
+        content_type = g.company.cover_content_type
+    else:
+        abort(404)
+    if not stored_name or not content_type:
+        abort(404)
+    path = onboarding.resolve_stored_file(stored_name)
+    if path is None:
+        abort(404)
+    response = make_response(
+        send_file(path, mimetype=content_type, as_attachment=False, conditional=True)
+    )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Cache-Control"] = "private, max-age=300"
+    return response
+
+
+@bp.route("/app/staffing", methods=["GET", "POST"])
+@staff_required(StaffRole.COMPANY_ADMIN.value)
+def staffing():
+    """Company Admin management of additional employees needed per department."""
+    errors: dict[str, str] = {}
+    if request.method == "POST":
+        staff_action = request.form.get("staff_action", "").strip()
+        if staff_action:
+            rows = directory.apply_staffing_row_action(
+                directory.extract_raw_staffing_rows(request.form), staff_action
+            )
+            return render_template(
+                "company/staffing.html",
+                staffing_rows=rows,
+                departments_list=directory.staffing_department_options(g.company),
+                errors={},
+                **workspace_context("staffing"),
+            )
+        rows, errors = directory.save_staffing_rows(g.staff_user, g.company, request.form)
+        if not errors:
+            flash("Department staffing requirements saved.", "success")
+            return redirect(url_for("company.staffing"))
+    else:
+        rows = directory.list_staffing_rows(g.company)
+    return render_template(
+        "company/staffing.html",
+        staffing_rows=rows,
+        departments_list=directory.staffing_department_options(g.company),
+        errors=errors,
+        **workspace_context("staffing"),
+    ), (422 if errors else 200)
+
+
 def _render_receptionists(
     *,
-    one_time_link: tuple[str, str] | None = None,
     form: dict | None = None,
     errors: dict | None = None,
+    reset_target: StaffUser | None = None,
+    reset_errors: dict | None = None,
     code: int = 200,
 ):
     rows = db.session.execute(
@@ -490,17 +591,6 @@ def _render_receptionists(
         )
         .order_by(StaffUser.created_at.asc())
     ).scalars().all()
-    open_invites = db.session.execute(
-        select(StaffToken)
-        .where(
-            StaffToken.company_id == g.company.id,
-            StaffToken.purpose == TokenPurpose.INVITE.value,
-            StaffToken.used_at.is_(None),
-            StaffToken.revoked_at.is_(None),
-        )
-        .order_by(StaffToken.created_at.desc())
-    ).scalars().all()
-    invite_by_user = {tok.staff_user_id: tok for tok in open_invites}
     admin_notices = db.session.execute(
         select(AuditLog)
         .where(
@@ -510,23 +600,17 @@ def _render_receptionists(
         .order_by(AuditLog.created_at.desc())
         .limit(10)
     ).scalars().all()
-    response = make_response(
-        render_template(
-            "company/receptionists.html",
-            rows=rows,
-            invite_by_user=invite_by_user,
-            admin_notices=admin_notices,
-            one_time_link=one_time_link,
-            form=form or {},
-            errors=errors or {},
-            when=_when,
-            **workspace_context("receptionists"),
-        ),
-        code,
-    )
-    if one_time_link is not None:
-        staff_accounts.no_store(response)
-    return response
+    return render_template(
+        "company/receptionists.html",
+        rows=rows,
+        admin_notices=admin_notices,
+        form=form or {},
+        errors=errors or {},
+        reset_target=reset_target,
+        reset_errors=reset_errors or {},
+        when=_when,
+        **workspace_context("receptionists"),
+    ), code
 
 
 @bp.get("/app/receptionists")
@@ -535,49 +619,31 @@ def receptionists():
     return _render_receptionists()
 
 
-@bp.post("/app/receptionists/invite")
+@bp.post("/app/receptionists/create")
 @staff_required(StaffRole.COMPANY_ADMIN.value)
-def receptionist_invite():
-    user, raw_token, errors = staff_accounts.invite_staff_member(
+def receptionist_create():
+    user, errors = staff_accounts.create_receptionist(
         g.company,
-        role=StaffRole.RECEPTIONIST,
         full_name=request.form.get("full_name"),
-        email=request.form.get("email"),
-        actor_audience="staff",
+        login_id=request.form.get("login_id"),
+        password=request.form.get("password", ""),
+        confirm_password=request.form.get("confirm_password", ""),
         actor_id=g.staff_user.id,
     )
     if errors or user is None:
         return _render_receptionists(
-            form={"full_name": request.form.get("full_name", ""), "email": request.form.get("email", "")},
+            form={
+                "full_name": request.form.get("full_name", ""),
+                "login_id": request.form.get("login_id", ""),
+            },
             errors=errors,
             code=422,
         )
-    invite_url = url_for("company.accept_invite", slug=g.company.slug, token=raw_token, _external=True)
-    flash(f"Invitation link created for {user.full_name}.", "success")
-    return _render_receptionists(
-        one_time_link=("Receptionist invitation link (72 hours, shown once)", invite_url)
+    flash(
+        f"Receptionist account '{user.login_id}' created for {user.full_name}. "
+        "They must change their password at first sign-in.",
+        "success",
     )
-
-
-@bp.post("/app/receptionists/invitations/<uuid:token_id>/revoke")
-@staff_required(StaffRole.COMPANY_ADMIN.value)
-def receptionist_invite_revoke(token_id):
-    tok = db.session.execute(
-        select(StaffToken, StaffUser)
-        .join(StaffUser, StaffToken.staff_user_id == StaffUser.id)
-        .where(
-            StaffToken.company_id == g.company.id,
-            StaffToken.id == token_id,
-            StaffUser.company_id == g.company.id,
-            StaffUser.role == StaffRole.RECEPTIONIST.value,
-        )
-    ).first()
-    if tok is None:
-        abort(404)
-    err = staff_accounts.revoke_staff_token(
-        g.company, token_id, actor_audience="staff", actor_id=g.staff_user.id
-    )
-    flash(err or "Invitation revoked.", "error" if err else "success")
     return redirect(url_for("company.receptionists"))
 
 
@@ -605,21 +671,38 @@ def receptionist_disable(user_id):
     return redirect(url_for("company.receptionists"))
 
 
-@bp.post("/app/receptionists/<uuid:user_id>/reset")
+@bp.post("/app/receptionists/<uuid:user_id>/enable")
+@staff_required(StaffRole.COMPANY_ADMIN.value)
+def receptionist_enable(user_id):
+    user = _receptionist_or_404(user_id)
+    err = staff_accounts.enable_staff_account(
+        g.company, user, actor_audience="staff", actor_id=g.staff_user.id
+    )
+    flash(err or "Receptionist enabled.", "error" if err else "success")
+    return redirect(url_for("company.receptionists"))
+
+
+@bp.route("/app/receptionists/<uuid:user_id>/reset", methods=["GET", "POST"])
 @staff_required(StaffRole.COMPANY_ADMIN.value)
 def receptionist_reset(user_id):
     user = _receptionist_or_404(user_id)
-    raw_token, err = staff_accounts.issue_staff_reset(
-        g.company, user, actor_audience="staff", actor_id=g.staff_user.id
+    if request.method == "GET":
+        return _render_receptionists(reset_target=user)
+    errors = staff_accounts.reset_receptionist_password(
+        g.company,
+        user,
+        request.form.get("password", ""),
+        request.form.get("confirm_password", ""),
+        actor_id=g.staff_user.id,
     )
-    if err:
-        flash(err, "error")
-        return redirect(url_for("company.receptionists"))
-    reset_url = url_for("company.reset_password", slug=g.company.slug, token=raw_token, _external=True)
-    flash(f"One-hour password reset link created for {user.full_name}.", "success")
-    return _render_receptionists(
-        one_time_link=("Receptionist password reset link (1 hour, shown once)", reset_url)
+    if errors:
+        return _render_receptionists(reset_target=user, reset_errors=errors, code=422)
+    flash(
+        f"Temporary password updated for {user.full_name} ({user.login_id}). "
+        "Active sessions were signed out and a password change is required at next sign-in.",
+        "success",
     )
+    return redirect(url_for("company.receptionists"))
 
 
 @bp.route("/invite/<token>", methods=["GET", "POST"])
@@ -733,6 +816,7 @@ def reset_password(token: str):
 @staff_required()
 def change_password():
     errors = {}
+    was_forced = bool(getattr(g.staff_user, "must_change_password", False))
     if request.method == "POST":
         errors = staff_accounts.change_own_password(
             "staff",
@@ -745,9 +829,12 @@ def change_password():
         )
         if not errors:
             flash("Password updated. Other active sessions were signed out.", "success")
+            if was_forced:
+                return redirect(url_for(HOME[g.staff_user.role]))
             return redirect(url_for("company.change_password"))
     return render_template(
         "company/password.html",
         errors=errors,
+        must_change=was_forced,
         **workspace_context("password"),
     ), (422 if errors else 200)

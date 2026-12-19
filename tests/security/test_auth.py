@@ -106,16 +106,27 @@ def test_company_login_enforces_role_tabs_and_company_code(client, seed, app):
     assert "Company Admin Login" in login_html
     assert "Receptionist Login" in login_html
     assert "Company Admin Email Address" in login_html
-    assert "Receptionist Email Address" in login_html
+    assert "Receptionist Login ID" in login_html
+    assert 'name="login_id"' in login_html
     assert 'name="company_code"' in login_html
 
-    # Cross-role attempts are rejected without creating sessions
-    assert login_staff(
-        client, "acme", "admin@acme.test", login_role="receptionist", company_code="acme"
-    ).status_code == 401
-    assert login_staff(
+    # Cross-role attempts and unknown IDs are rejected with an identical generic error and no sessions
+    r_bad_admin = login_staff(
+        client, "acme", login_id="admin", login_role="receptionist", company_code="acme"
+    )
+    r_bad_rec = login_staff(
         client, "acme", "desk@acme.test", login_role="company_admin", company_code="acme"
-    ).status_code == 401
+    )
+    r_unknown_rec = login_staff(
+        client, "acme", login_id="unknown-id", login_role="receptionist", company_code="acme"
+    )
+    assert r_bad_admin.status_code == 401
+    assert r_bad_rec.status_code == 401
+    assert r_unknown_rec.status_code == 401
+    err_phrase = "The company code, credentials, or sign-in option is not correct"
+    assert err_phrase in r_bad_admin.get_data(as_text=True)
+    assert err_phrase in r_bad_rec.get_data(as_text=True)
+    assert err_phrase in r_unknown_rec.get_data(as_text=True)
     assert login_staff(
         client, "acme", "admin@acme.test", login_role="super_admin", company_code="acme"
     ).status_code == 401
@@ -132,17 +143,17 @@ def test_company_login_enforces_role_tabs_and_company_code(client, seed, app):
 
     rec_client = app.test_client()
     rec_resp = login_staff(
-        rec_client, "acme", "desk@acme.test", login_role="receptionist", company_code="acme"
+        rec_client, "acme", login_id="desk", login_role="receptionist", company_code="acme"
     )
     assert rec_resp.status_code == 302 and rec_resp.headers["Location"].endswith("/c/acme/app/today")
 
     # Inactive/rejected company blocks receptionist login tab on the server
     pending_co = seed.company("pending-co", status="inactive")
-    seed.staff(pending_co, "desk@pending.test", "receptionist")
+    seed.staff(pending_co, "desk@pending.test", "receptionist", login_id="desk")
     assert login_staff(
         app.test_client(),
         "pending-co",
-        "desk@pending.test",
+        login_id="desk",
         login_role="receptionist",
         company_code="pending-co",
     ).status_code == 403
@@ -152,8 +163,8 @@ def test_company_login_enforces_role_tabs_and_company_code(client, seed, app):
 def test_roles_are_enforced_on_the_server(client, seed, app):
     company = seed.company("acme")
     seed.staff(company, "admin@acme.test", "company_admin")
-    seed.staff(company, "desk@acme.test", "receptionist")
-    login_staff(client, "acme", "desk@acme.test")
+    seed.staff(company, "desk@acme.test", "receptionist", login_id="desk")
+    login_staff(client, "acme", login_id="desk", login_role="receptionist")
     assert client.get("/c/acme/app/overview").status_code == 403  # receptionist is not an admin
     other = app.test_client()
     login_staff(other, "acme", "admin@acme.test")
@@ -187,8 +198,8 @@ def test_company_that_is_not_active_cannot_sign_in(client, seed):
 
     inactive = seed.company("inactiveco", status="inactive")
     seed.staff(inactive, "admin@inactive.test", role="company_admin", status="active")
-    seed.staff(inactive, "desk@inactive.test", role="receptionist", status="active")
-    assert login_staff(client, "inactiveco", "desk@inactive.test").status_code == 403
+    seed.staff(inactive, "desk@inactive.test", role="receptionist", status="active", login_id="desk")
+    assert login_staff(client, "inactiveco", login_id="desk", login_role="receptionist").status_code == 403
     assert "staff.login_blocked" in _audit_actions(seed, inactive)
 
     admin_resp = login_staff(client, "inactiveco", "admin@inactive.test")

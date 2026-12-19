@@ -1,6 +1,7 @@
 """Company onboarding, document uploads, platform review, and one-time information responses."""
 import hashlib
 import hmac
+import json
 import re
 import secrets
 from datetime import timedelta
@@ -34,24 +35,16 @@ from app.security.auth import (
 )
 from app.security.tenancy import platform_context, tenant_context
 from app.services import audit
-from app.services.directory import CONTROL_CHARS, EMAIL_PATTERN, PHONE_PATTERN
+from app.services.directory import (
+    CONTROL_CHARS,
+    EMAIL_PATTERN,
+    PHONE_PATTERN,
+    PREDEFINED_DEPARTMENTS,
+    clean_staffing_rows,
+)
 from app.services.staff_accounts import issue_staff_token
 
 SLUG_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$")
-PREDEFINED_DEPARTMENTS = (
-    "Administration",
-    "Customer Support",
-    "Engineering",
-    "Facilities",
-    "Finance",
-    "Human Resources",
-    "IT & Security",
-    "Legal",
-    "Marketing",
-    "Operations",
-    "Procurement",
-    "Sales",
-)
 COMPANY_TYPE_OPTIONS = (
     ("", "Choose…"),
     ("Private limited", "Private limited"),
@@ -182,14 +175,18 @@ def remove_upload_file(stored_name: str | None) -> None:
         pass
 
 
-def resolve_document_file(doc: ApplicationDocument) -> Path | None:
-    if not doc.stored_name or "/" in doc.stored_name or "\\" in doc.stored_name:
+def resolve_stored_file(stored_name: str | None) -> Path | None:
+    if not stored_name or "/" in stored_name or "\\" in stored_name:
         return None
     root = upload_root()
-    candidate = (root / doc.stored_name).resolve()
+    candidate = (root / stored_name).resolve()
     if not candidate.is_relative_to(root) or not candidate.is_file():
         return None
     return candidate
+
+
+def resolve_document_file(doc: ApplicationDocument) -> Path | None:
+    return resolve_stored_file(doc.stored_name)
 
 
 def _latest_message(application: CompanyApplication, action: ReviewAction) -> str | None:
@@ -426,19 +423,36 @@ def submit_detailed_application(
     if rep_phone and not PHONE_PATTERN.match(rep_phone):
         errors["rep_phone"] = "Enter a valid phone number."
 
-    selected_depts = form.getlist("departments") if hasattr(form, "getlist") else []
-    allowed_set = set(PREDEFINED_DEPARTMENTS)
-    if not selected_depts:
-        errors["departments"] = "Select at least one planned department."
-    elif any(d not in allowed_set for d in selected_depts):
-        errors["departments"] = "Only predefined department options are allowed."
-    # Preserve canonical order and deduplicate
-    ordered_depts = [d for d in PREDEFINED_DEPARTMENTS if d in set(selected_depts)]
-    proposed_departments = ", ".join(ordered_depts)
-
-    staffing_needs = _clean_multi(
-        form, "staffing_needs", "Vacancies or staffing needs", 1000, errors, required=True
-    )
+    has_dynamic_staffing = bool(hasattr(form, "getlist") and form.getlist("staff_dept"))
+    department_staffing_json: str | None = None
+    if has_dynamic_staffing:
+        staff_rows, _, staff_errors = clean_staffing_rows(form, PREDEFINED_DEPARTMENTS)
+        if staff_errors:
+            errors.update(staff_errors)
+            proposed_departments = ""
+        else:
+            proposed_departments = ", ".join(r["department"] for r in staff_rows)
+            department_staffing_json = json.dumps(staff_rows)
+        staffing_needs = _clean_multi(form, "staffing_needs", "Vacancies or staffing needs", 1000, errors)
+        if not staffing_needs and not staff_errors:
+            staffing_needs = "; ".join(
+                f"{r['department']}: {r['employees_needed']} needed" for r in staff_rows
+            )[:1000]
+    else:
+        selected_depts = form.getlist("departments") if hasattr(form, "getlist") else []
+        allowed_set = set(PREDEFINED_DEPARTMENTS)
+        if not selected_depts:
+            errors["departments"] = "Select at least one planned department."
+        elif any(d not in allowed_set for d in selected_depts):
+            errors["departments"] = "Only predefined department options are allowed."
+        ordered_depts = [d for d in PREDEFINED_DEPARTMENTS if d in set(selected_depts)]
+        proposed_departments = ", ".join(ordered_depts)
+        department_staffing_json = json.dumps(
+            [{"department": d, "employees_needed": 0} for d in ordered_depts]
+        )
+        staffing_needs = _clean_multi(
+            form, "staffing_needs", "Vacancies or staffing needs", 1000, errors, required=True
+        )
 
     raw_count = (form.get("employee_count", "") or "").strip()
     employee_count = None
@@ -515,6 +529,7 @@ def submit_detailed_application(
             rep_phone=rep_phone,
             proposed_departments=proposed_departments,
             staffing_needs=staffing_needs,
+            department_staffing=department_staffing_json,
             employee_count=employee_count,
             submitted_at=now,
         )
@@ -834,8 +849,13 @@ def cancel_application(application: CompanyApplication, manager, reason: str | N
 def suspend_company(company: Company, manager, reason: str | None = None) -> str | None:
     if company.status != CompanyStatus.ACTIVE.value:
         return "Only active companies can be suspended."
+    raw_reason = (reason or "").strip()
+    clean_reason = " ".join(raw_reason.split())[:500] if raw_reason and not CONTROL_CHARS.search(raw_reason.replace("\t", " ").replace("\r", " ").replace("\n", " ")) else ""
     company.status = CompanyStatus.SUSPENDED.value
     revoked = revoke_company_staff_sessions(company.id)
+    detail = {"sessions_revoked": revoked, "has_reason": bool(clean_reason)}
+    if clean_reason:
+        detail["reason"] = clean_reason
     audit.record(
         "company.suspended",
         actor_audience="platform",
@@ -843,7 +863,7 @@ def suspend_company(company: Company, manager, reason: str | None = None) -> str
         company_id=company.id,
         target_type="company",
         target_id=company.id,
-        detail={"sessions_revoked": revoked, "has_reason": bool((reason or "").strip())},
+        detail=detail,
     )
     db.session.commit()
     return None

@@ -317,3 +317,28 @@ def test_lagoon_hero_monograms_and_strict_csp(client, seed):
     assert "company-monogram" in search_html and ">LA<" in search_html
     profile_html = client.get("/c/lagoon-co").get_data(as_text=True)
     assert "company-monogram" in profile_html and ">LA<" in profile_html and "spot-building.svg" in profile_html
+
+
+def test_company_suggest_endpoint_and_access_portal_combobox(client, seed):
+    for i in range(10):
+        seed.company(slug=f"alpha-{i:02d}", status="active", name=f"Alpha {i}")
+    seed.company(slug="alpha-hidden-inactive", status="inactive", name="Hidden Inactive")
+    seed.company(slug="alpha-hidden-susp", status="suspended", name="Hidden Suspended")
+
+    access_html = client.get("/access?tab=company").get_data(as_text=True)
+    assert 'role="combobox"' in access_html and 'id="company-suggestions"' in access_html
+    assert 'data-suggest-url="/api/companies/suggest"' in access_html
+
+    # Short / invalid prefixes safely return empty list
+    assert client.get("/api/companies/suggest?q=a").get_json() == {"companies": []}
+    assert client.get("/api/companies/suggest?q=invalid!chars").get_json() == {"companies": []}
+
+    # Active only, max 8 items, sorted by code
+    resp = client.get("/api/companies/suggest?q=al")
+    assert resp.status_code == 200
+    items = resp.get_json()["companies"]
+    assert len(items) == 8
+    assert all(set(item.keys()) == {"code", "name"} for item in items)
+    codes = [item["code"] for item in items]
+    assert "alpha-hidden-inactive" not in codes and "alpha-hidden-susp" not in codes
+    assert codes == [f"alpha-{i:02d}" for i in range(8)]

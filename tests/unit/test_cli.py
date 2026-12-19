@@ -76,6 +76,7 @@ def test_demo_company_has_one_admin_and_one_receptionist_with_hashed_passwords(a
         staff = {s.email: s for s in db.session.scalars(select(StaffUser))}
         assert staff["admin@demo-company.test"].role == "company_admin"
         assert staff["reception@demo-company.test"].role == "receptionist"
+        assert staff["reception@demo-company.test"].login_id == "reception"
         for email, account in staff.items():
             assert account.status == "active" and account.company_id == company.id
             assert account.password_hash.startswith("scrypt:")
@@ -90,7 +91,13 @@ def test_demo_accounts_can_sign_in_and_land_in_their_own_workspace(app, seed):
     assert admin.get("/c/demo-company/app/overview").status_code == 200
     assert admin.get("/c/demo-company/app/today").status_code == 403  # admin is not a receptionist
     desk = app.test_client()
-    response = login_staff(desk, "demo-company", "reception@demo-company.test", passwords["reception@demo-company.test"])
+    response = login_staff(
+        desk,
+        "demo-company",
+        login_id="reception",
+        password=passwords["reception@demo-company.test"],
+        login_role="receptionist",
+    )
     assert response.headers["Location"].endswith("/c/demo-company/app/today")
     assert desk.get("/c/demo-company/app/overview").status_code == 403  # receptionist is not an admin
 

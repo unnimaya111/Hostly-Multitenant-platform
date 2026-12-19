@@ -23,16 +23,21 @@
 
   <section class="panel stack" aria-label="Company status controls">
     <h2>Company status</h2>
-    <div class="row-actions">
+    <div class="stack">
       {% if company.status == 'active' %}
-      <form method="post" action="{{ url_for('platform.company_suspend', company_id=company.id) }}" data-confirm="Suspend this company and sign out all active staff sessions?">
+      <form class="form-panel stack" method="post" action="{{ url_for('platform.company_suspend', company_id=company.id) }}" data-confirm="Disable this company and sign out all active staff sessions?">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <button class="btn btn-danger" type="submit">Suspend company</button>
+        {{ field('Reason (optional)', 'reason', hint='Recorded in the platform audit log if provided.') }}
+        <div class="row-actions">
+          <button class="btn btn-no" type="submit">Disable</button>
+        </div>
       </form>
       {% elif company.status == 'suspended' %}
       <form method="post" action="{{ url_for('platform.company_reactivate', company_id=company.id) }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <button class="btn btn-primary" type="submit">Reactivate company</button>
+        <div class="row-actions">
+          <button class="btn btn-ok" type="submit">Re-enable</button>
+        </div>
       </form>
       {% else %}
       <p class="muted">Status changes are not available while the company is {{ company.status }}.</p>

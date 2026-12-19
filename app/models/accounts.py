@@ -4,6 +4,7 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKeyConstraint,
@@ -13,6 +14,7 @@ from sqlalchemy import (
     UniqueConstraint,
     Uuid,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -82,12 +84,16 @@ class StaffUser(UUIDMixin, TimestampMixin, TenantMixin, db.Model):
 
     __tablename__ = "staff_users"
 
-    email: Mapped[str] = mapped_column(String(254), nullable=False)
+    email: Mapped[str | None] = mapped_column(String(254), nullable=True)
+    login_id: Mapped[str | None] = mapped_column(String(32))
     full_name: Mapped[str] = mapped_column(String(120), nullable=False)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     role: Mapped[str] = mapped_column(String(20), nullable=False)
     status: Mapped[str] = mapped_column(
         String(20), nullable=False, default=AccountStatus.PENDING.value
+    )
+    must_change_password: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
     )
     failed_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -95,9 +101,28 @@ class StaffUser(UUIDMixin, TimestampMixin, TenantMixin, db.Model):
 
     __table_args__ = (
         Index("uq_staff_users_company_email", "company_id", func.lower(email), unique=True),
+        Index(
+            "uq_staff_users_company_login_id",
+            "company_id",
+            func.lower(login_id),
+            unique=True,
+            postgresql_where=text("login_id IS NOT NULL"),
+        ),
         UniqueConstraint("company_id", "id", name="uq_staff_users_company_id_id"),
         CheckConstraint(check_in("role", StaffRole), name="ck_staff_users_role"),
         CheckConstraint(check_in("status", AccountStatus), name="ck_staff_users_status"),
+        CheckConstraint(
+            "role <> 'company_admin' OR (email IS NOT NULL AND length(btrim(email)) > 0)",
+            name="ck_staff_users_admin_email",
+        ),
+        CheckConstraint(
+            "role <> 'receptionist' OR (login_id IS NOT NULL AND login_id ~ '^[a-z0-9._-]{3,32}$')",
+            name="ck_staff_users_receptionist_login_id",
+        ),
+        CheckConstraint(
+            "login_id IS NULL OR login_id ~ '^[a-z0-9._-]{3,32}$'",
+            name="ck_staff_users_login_id_format",
+        ),
     )
 
     @property

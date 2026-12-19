@@ -1,0 +1,23 @@
+{% extends "layouts/workspace.html" %}
+{% from "components/macros.html" import flash_messages, staffing_rows_editor %}
+{% block title %}Department staffing | {{ company_name }}{% endblock %}
+{% block content %}
+<div class="stack">
+  <div>
+    <h1>Department staffing requirements</h1>
+    <p class="muted">Set how many additional employees are needed per department (distinct from your current Employee directory headcount).</p>
+  </div>
+  {{ flash_messages() }}
+
+  <section class="panel stack" aria-label="Department staffing editor">
+    <form method="post" action="{{ url_for('company.staffing') }}" class="stack" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      {{ staffing_rows_editor(staffing_rows, departments_list, error=errors.get('departments', '')) }}
+      <div class="row-actions">
+        <button class="btn btn-primary" type="submit">Save staffing requirements</button>
+        <a class="btn btn-secondary" href="{{ url_for('company.admin_home') }}">Back to overview</a>
+      </div>
+    </form>
+  </section>
+</div>
+{% endblock %}

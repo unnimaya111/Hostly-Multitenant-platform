@@ -152,6 +152,12 @@ def staff_required(*roles: str):
                 db.session.commit()
                 abort(403)
             g.staff_user = user
+            if (
+                getattr(user, "must_change_password", False)
+                and request.endpoint not in ("company.change_password", "company.logout")
+            ):
+                flash("Please set a new password before continuing.", "info")
+                return redirect(url_for("company.change_password"))
             return view(*args, **kwargs)
 
         return wrapped

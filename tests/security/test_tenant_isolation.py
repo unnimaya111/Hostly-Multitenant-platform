@@ -1,9 +1,22 @@
+from datetime import UTC, date, datetime, time, timedelta
+
 import pytest
 from sqlalchemy import exc, select
 
 from app.extensions import db
-from app.models import AuditLog, CompanyApplication, Department, Employee, StaffUser
-from app.security.tenancy import platform_context, tenant_context
+from app.models import (
+    Appointment,
+    AppointmentHistory,
+    AuditLog,
+    CompanyApplication,
+    CompanyHoliday,
+    CompanyHour,
+    Department,
+    Employee,
+    StaffUser,
+    VisitorNotification,
+)
+from app.security.tenancy import platform_context, tenant_context, visitor_context
 from tests.conftest import login_platform, login_staff
 
 
@@ -155,3 +168,143 @@ def test_audit_entries_are_readable_only_within_their_company(app, two_companies
         with platform_context():
             assert [r.action for r in db.session.scalars(select(AuditLog))] == ["x.invite_a", "x.platform"]
         assert db.session.scalars(select(AuditLog)).all() == []  # nothing without a context
+
+
+def test_company_hours_and_holidays_enforce_tenant_and_d2_rls(app, two_companies):
+    a, b = two_companies
+    with app.app_context():
+        with tenant_context(a):
+            db.session.add(CompanyHour(company_id=a, day_of_week=0, is_open=True, open_time=time(9, 0), close_time=time(17, 0)))
+            db.session.add(CompanyHoliday(company_id=a, holiday_date=date(2026, 8, 15), name="Independence Day"))
+            db.session.commit()
+        with tenant_context(b):
+            db.session.add(CompanyHour(company_id=b, day_of_week=0, is_open=True, open_time=time(10, 0), close_time=time(18, 0)))
+            db.session.add(CompanyHoliday(company_id=b, holiday_date=date(2026, 12, 25), name="Company Break"))
+            db.session.commit()
+
+        with tenant_context(a):
+            assert len(db.session.scalars(select(CompanyHour)).all()) == 1
+            assert [h.name for h in db.session.scalars(select(CompanyHoliday))] == ["Independence Day"]
+            db.session.add(CompanyHoliday(company_id=b, holiday_date=date(2026, 1, 1), name="Intrusion"))
+            with pytest.raises(exc.DBAPIError, match="row-level security"):
+                db.session.flush()
+            db.session.rollback()
+
+        with platform_context():
+            # D2: Platform Manager never reads or writes company scheduling rows.
+            assert db.session.scalars(select(CompanyHour)).all() == []
+            assert db.session.scalars(select(CompanyHoliday)).all() == []
+            db.session.add(CompanyHour(company_id=a, day_of_week=1, is_open=True, open_time=time(9, 0), close_time=time(17, 0)))
+            with pytest.raises(exc.DBAPIError, match="row-level security"):
+                db.session.flush()
+            db.session.rollback()
+
+        assert db.session.scalars(select(CompanyHour)).all() == []
+        assert db.session.scalars(select(CompanyHoliday)).all() == []
+
+
+def test_appointments_history_and_notifications_enforce_rls_d2_and_append_only(app, two_companies, seed):
+    a, b = two_companies
+    dept_a = seed.department(a, "Sales")
+    dept_b = seed.department(b, "Support")
+    va = seed.visitor("va@hostly.test", full_name="Visitor A")
+    vb = seed.visitor("vb@hostly.test", full_name="Visitor B")
+
+    day = date.today() + timedelta(days=2)
+    starts = datetime.combine(day, time(10, 0), tzinfo=UTC)
+    ends = datetime.combine(day, time(10, 30), tzinfo=UTC)
+
+    with app.app_context():
+        with tenant_context(a), visitor_context(va):
+            appt_a = Appointment(
+                company_id=a,
+                visitor_id=va,
+                department_id=dept_a,
+                reference="APT-AAAA1111",
+                purpose="Visit A",
+                scheduled_date=day,
+                start_time=time(10, 0),
+                end_time=time(10, 30),
+                starts_at=starts,
+                ends_at=ends,
+            )
+            db.session.add(appt_a)
+            db.session.flush()
+            db.session.add(
+                AppointmentHistory(
+                    company_id=a,
+                    appointment_id=appt_a.id,
+                    visitor_id=va,
+                    to_status="Pending",
+                    actor_audience="visitor",
+                    actor_id=va,
+                    scheduled_date=day,
+                    start_time=time(10, 0),
+                )
+            )
+            db.session.add(
+                VisitorNotification(
+                    visitor_id=va,
+                    company_id=a,
+                    appointment_id=appt_a.id,
+                    title="Notif A",
+                    message="Hello A",
+                )
+            )
+            db.session.commit()
+
+        with tenant_context(b), visitor_context(vb):
+            appt_b = Appointment(
+                company_id=b,
+                visitor_id=vb,
+                department_id=dept_b,
+                reference="APT-BBBB2222",
+                purpose="Visit B",
+                scheduled_date=day,
+                start_time=time(11, 0),
+                end_time=time(11, 30),
+                starts_at=starts + timedelta(hours=1),
+                ends_at=ends + timedelta(hours=1),
+            )
+            db.session.add(appt_b)
+            db.session.flush()
+            db.session.add(
+                VisitorNotification(
+                    visitor_id=vb,
+                    company_id=b,
+                    appointment_id=appt_b.id,
+                    title="Notif B",
+                    message="Hello B",
+                )
+            )
+            db.session.commit()
+
+        # Tenant isolation + append-only trigger
+        with tenant_context(a):
+            assert [x.reference for x in db.session.scalars(select(Appointment))] == ["APT-AAAA1111"]
+            assert db.session.scalars(select(VisitorNotification)).all() == []
+            hist = db.session.scalar(select(AppointmentHistory))
+            hist.note = "tampered"
+            with pytest.raises(exc.DBAPIError, match="append-only"):
+                db.session.flush()
+            db.session.rollback()
+
+        # Visitor isolation
+        with visitor_context(va):
+            assert [x.reference for x in db.session.scalars(select(Appointment))] == ["APT-AAAA1111"]
+            assert [n.title for n in db.session.scalars(select(VisitorNotification))] == ["Notif A"]
+
+        # D2 platform context sees zero rows and cannot write appointments/notifications
+        with platform_context():
+            assert db.session.scalars(select(Appointment)).all() == []
+            assert db.session.scalars(select(AppointmentHistory)).all() == []
+            assert db.session.scalars(select(VisitorNotification)).all() == []
+            db.session.add(
+                VisitorNotification(visitor_id=va, company_id=a, title="Leak", message="Platform write")
+            )
+            with pytest.raises(exc.DBAPIError, match="row-level security"):
+                db.session.flush()
+            db.session.rollback()
+
+        assert db.session.scalars(select(Appointment)).all() == []
+        assert db.session.scalars(select(VisitorNotification)).all() == []

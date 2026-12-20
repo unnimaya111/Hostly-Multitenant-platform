@@ -1,0 +1,90 @@
+{% extends "layouts/workspace.html" %}
+{% from "components/macros.html" import textarea_field, flash_messages, status_chip %}
+{% block title %}{{ appt.reference }} | {{ company_name }}{% endblock %}
+{% block content %}
+<div class="stack">
+  <div class="section-head">
+    <div>
+      <h1>Appointment {{ appt.reference }}</h1>
+      <p class="muted">{{ appt.department.name }} · {{ appt.scheduled_date.isoformat() }}, {{ appt.start_time.strftime('%H:%M') }} – {{ appt.end_time.strftime('%H:%M') }} ({{ company.timezone }})</p>
+    </div>
+    {{ status_chip(appt.display_status) }}
+  </div>
+  {{ flash_messages() }}
+
+  <div class="g g-2">
+    <section class="panel stack" aria-labelledby="company-appt-info">
+      <h2 id="company-appt-info">Appointment details</h2>
+      <dl class="detail-list">
+        <dt>Visitor</dt><dd>{{ appt.visitor.full_name if appt.visitor else '—' }}</dd>
+        {% if appt.visitor %}
+        <dt>Visitor email</dt><dd>{{ appt.visitor.email }}</dd>
+        <dt>Visitor phone</dt><dd>{{ appt.visitor.phone or 'Not provided' }}</dd>
+        {% endif %}
+        <dt>Department</dt><dd>{{ appt.department.name }}</dd>
+        <dt>Date &amp; time</dt><dd class="num">{{ appt.scheduled_date.isoformat() }} {{ appt.start_time.strftime('%H:%M') }} – {{ appt.end_time.strftime('%H:%M') }} ({{ company.timezone }})</dd>
+        <dt>Purpose</dt><dd>{{ appt.purpose }}</dd>
+        {% if appt.status == 'Pending' and appt.expires_at %}
+        <dt>Pending expires</dt><dd class="num">{{ when(appt.expires_at) }}</dd>
+        {% endif %}
+        {% if appt.decision_reason %}
+        <dt>Decision note</dt><dd>{{ appt.decision_reason }}</dd>
+        {% endif %}
+      </dl>
+
+      {% if is_receptionist %}
+        <div class="stack">
+          {% if appt.status == 'Pending' or appt.status == 'Approved' or appt.status == 'Reschedule Requested' %}
+          <div class="row-actions">
+            {% if appt.status == 'Pending' %}
+            <form method="post" action="{{ url_for('company.appointment_approve', appt_id=appt.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button class="btn btn-ok" type="submit">Approve request</button>
+            </form>
+            {% endif %}
+            {% if appt.status in ('Pending', 'Reschedule Requested') %}
+            <a class="btn btn-no" href="{{ url_for('company.appointment_reject', appt_id=appt.id) }}">Reject request</a>
+            {% endif %}
+            {% if appt.status == 'Approved' %}
+            <form method="post" action="{{ url_for('company.appointment_not_attended', appt_id=appt.id) }}" data-confirm="Mark {{ appt.reference }} as Not Attended?">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button class="btn btn-secondary" type="submit">Mark Not Attended</button>
+            </form>
+            {% endif %}
+          </div>
+          {% endif %}
+
+          {% if appt.status in ('Pending', 'Approved') %}
+          <form method="post" action="{{ url_for('company.appointment_reschedule', appt_id=appt.id) }}" class="stack" novalidate>
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            {{ textarea_field('Request reschedule from visitor', 'reason', rows=2, hint='Explain why another slot is needed or suggest preferred times.', error=reschedule_error or '', required=True) }}
+            <div><button class="btn btn-secondary" type="submit">Send reschedule request</button></div>
+          </form>
+          {% endif %}
+        </div>
+      {% else %}
+        <div class="alert alert-info">Company Admin oversight is read-only. Receptionists manage approvals, reschedule requests, and rejections.</div>
+      {% endif %}
+
+      <div><a class="btn btn-secondary btn-sm" href="{{ url_for('company.appointments_list') }}">Back to appointments</a></div>
+    </section>
+
+    <section class="panel stack" aria-labelledby="company-appt-history">
+      <h2 id="company-appt-history">Status history</h2>
+      <div class="table-wrap"><table class="table">
+        <thead><tr><th>When</th><th>Actor</th><th>Status</th><th>Note</th></tr></thead>
+        <tbody>
+        {% for h in appt.history %}
+          <tr>
+            <td class="num">{{ when(h.created_at) }}</td>
+            <td>{{ h.actor_audience }}</td>
+            <td>{{ status_chip(h.to_status) }}</td>
+            <td>{{ h.note or '—' }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table></div>
+    </section>
+  </div>
+</div>
+{% endblock %}

@@ -6,19 +6,23 @@ Two separate statuses are kept on purpose:
 """
 import enum
 import uuid
-from datetime import datetime
+from datetime import date, datetime, time
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
     Integer,
     String,
     Text,
+    Time,
     UniqueConstraint,
     Uuid,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -68,6 +72,15 @@ class Company(UUIDMixin, TimestampMixin, db.Model):
     logo_content_type: Mapped[str | None] = mapped_column(String(100))
     cover_stored_name: Mapped[str | None] = mapped_column(String(80))
     cover_content_type: Mapped[str | None] = mapped_column(String(100))
+    timezone: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="UTC", server_default=text("'UTC'")
+    )
+    pending_expiry_hours: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=48, server_default=text("48")
+    )
+    slot_duration_minutes: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=30, server_default=text("30")
+    )
 
     application: Mapped["CompanyApplication | None"] = relationship(
         back_populates="company", uselist=False
@@ -87,6 +100,18 @@ class Company(UUIDMixin, TimestampMixin, db.Model):
         CheckConstraint(
             "(cover_stored_name IS NULL) = (cover_content_type IS NULL)",
             name="ck_companies_cover_pair",
+        ),
+        CheckConstraint(
+            "length(btrim(timezone)) > 0",
+            name="ck_companies_timezone_not_blank",
+        ),
+        CheckConstraint(
+            "pending_expiry_hours >= 1 AND pending_expiry_hours <= 336",
+            name="ck_companies_pending_expiry_hours",
+        ),
+        CheckConstraint(
+            "slot_duration_minutes IN (15, 20, 30, 45, 60)",
+            name="ck_companies_slot_duration_minutes",
         ),
     )
 
@@ -244,4 +269,38 @@ class ApplicationResponseToken(UUIDMixin, TenantMixin, db.Model):
             name="fk_application_response_tokens_application",
             ondelete="CASCADE",
         ),
+    )
+
+
+class CompanyHour(UUIDMixin, TimestampMixin, TenantMixin, db.Model):
+    """Weekly operating hours (0=Monday..6=Sunday) evaluated in Company.timezone."""
+
+    __tablename__ = "company_hours"
+
+    day_of_week: Mapped[int] = mapped_column(Integer, nullable=False)
+    is_open: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    open_time: Mapped[time | None] = mapped_column(Time)
+    close_time: Mapped[time | None] = mapped_column(Time)
+
+    __table_args__ = (
+        UniqueConstraint("company_id", "day_of_week", name="uq_company_hours_company_day"),
+        CheckConstraint("day_of_week >= 0 AND day_of_week <= 6", name="ck_company_hours_day"),
+        CheckConstraint(
+            "NOT is_open OR (open_time IS NOT NULL AND close_time IS NOT NULL AND close_time > open_time)",
+            name="ck_company_hours_open_window",
+        ),
+    )
+
+
+class CompanyHoliday(UUIDMixin, TimestampMixin, TenantMixin, db.Model):
+    """Company-specific holiday dates (evaluated in Company.timezone)."""
+
+    __tablename__ = "company_holidays"
+
+    holiday_date: Mapped[date] = mapped_column(Date, nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("company_id", "holiday_date", name="uq_company_holidays_company_date"),
+        CheckConstraint("length(btrim(name)) > 0", name="ck_company_holidays_name_not_blank"),
     )

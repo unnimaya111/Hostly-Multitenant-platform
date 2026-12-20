@@ -25,7 +25,7 @@ SESSION_LIMITS = {"platform": (30, 480), "staff": (60, 720), "visitor": (120, 72
 COOKIES = {
     "platform": ("hostly_platform", "/platform"),
     "staff": ("hostly_staff", "/c"),
-    "visitor": ("hostly_visitor", "/c"),
+    "visitor": ("hostly_visitor", "/"),
 }
 
 _dummy_hash: str | None = None

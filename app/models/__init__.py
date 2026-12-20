@@ -7,6 +7,13 @@ from app.models.accounts import (  # noqa: F401
     StaffToken,
     StaffUser,
     TokenPurpose,
+    Visitor,
+)
+from app.models.appointments import (  # noqa: F401
+    Appointment,
+    AppointmentHistory,
+    AppointmentStatus,
+    VisitorNotification,
 )
 from app.models.base import TenantMixin, TimestampMixin, UUIDMixin  # noqa: F401
 from app.models.company import (  # noqa: F401
@@ -16,6 +23,8 @@ from app.models.company import (  # noqa: F401
     ApplicationStatus,
     Company,
     CompanyApplication,
+    CompanyHoliday,
+    CompanyHour,
     CompanyStatus,
     ReviewAction,
 )

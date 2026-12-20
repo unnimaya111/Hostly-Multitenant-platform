@@ -257,6 +257,13 @@
 .platform .sidebar .btn-secondary { background: transparent; color: #e9f1f3; border-color: #3c6573; }
 .platform .sidebar .btn-secondary:hover { background: #1c4452; }
 
+.visitor .sidebar { background: linear-gradient(180deg, #8b4a36, #6a3626); border-color: #6a3626; }
+.visitor .sidebar nav a, .visitor .sidebar .brand, .visitor .sidebar-user { color: #faf4f1; }
+.visitor .sidebar-role, .visitor .sidebar-group { color: #f4d3c7; }
+.visitor .sidebar nav a[aria-current="page"] { background: rgba(255, 255, 255, 0.16); color: #ffffff; box-shadow: inset 3px 0 0 var(--gold); }
+.visitor .sidebar .btn-secondary { background: transparent; color: #faf4f1; border-color: rgba(255, 255, 255, 0.35); }
+.visitor .sidebar .btn-secondary:hover { background: rgba(255, 255, 255, 0.14); }
+
 .gallery > section { margin-bottom: var(--space-6); }
 
 /* Tablet layout (821px to 1024px): explicit two-column grids */

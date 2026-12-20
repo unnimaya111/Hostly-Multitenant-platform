@@ -65,8 +65,8 @@
       <p class="portal-panel-desc">For the {{ config.PRODUCT_NAME }} platform team: company applications, company status oversight and platform audit logs.</p>
       <form class="form" method="post" action="{{ url_for('platform.login') }}" novalidate>
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        {{ field('Email', 'email', type='email', autocomplete='username', required=True) }}
-        {{ field('Password', 'password', type='password', autocomplete='current-password', required=True, password_toggle=True) }}
+        {{ field('Email', 'email', type='email', autocomplete='username', required=True, input_id='platform-email') }}
+        {{ field('Password', 'password', type='password', autocomplete='current-password', required=True, password_toggle=True, input_id='platform-password') }}
         <button class="btn btn-primary btn-lg" type="submit">Sign in</button>
       </form>
       <p class="portal-note">There is no public registration for this role.</p>
@@ -129,15 +129,20 @@
   >
       <div class="portal-panel-head">
         <h2>Visitor Sign In</h2>
-        <span class="pill pill-visitor">Planned (Stage 4)</span>
+        <span class="pill pill-visitor">Visitor Portal</span>
       </div>
-      <p class="portal-panel-desc">Visiting a company? Register, request an appointment, check its status, get your pass and leave feedback.</p>
-      <div class="alert alert-info">Visitor accounts and online booking open in the next release (Stage 4). No visitor sign-in is active yet.</div>
-      <div class="stack form">
-        <button class="btn btn-secondary btn-lg" type="button" disabled>Visitor sign in</button>
-        <a class="btn btn-primary btn-lg" href="{{ url_for('public.companies') }}">Find a company</a>
+      <p class="portal-panel-desc">Visiting a company? Sign in with your global visitor account or create one once to use across approved companies.</p>
+      <form class="form" method="post" action="{{ url_for('visitor.login') }}" novalidate>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {{ field('Email', 'email', type='email', autocomplete='username', required=True, input_id='visitor-email') }}
+        {{ field('Password', 'password', type='password', autocomplete='current-password', required=True, password_toggle=True, input_id='visitor-password') }}
+        <button class="btn btn-primary btn-lg" type="submit">Sign in</button>
+      </form>
+      <div class="portal-subactions" aria-label="Visitor account options">
+        <a class="btn btn-secondary" href="{{ url_for('visitor.register') }}">Create visitor account</a>
+        <a class="btn btn-secondary" href="{{ url_for('public.companies') }}">Find a company</a>
       </div>
-      <p class="portal-note">Opens in the next release. Each active company also has its own public page.</p>
+      <p class="portal-note">A visitor account stays separate from company staff and platform accounts.</p>
     </section>
 
     <p class="muted portal-note">Employees are records kept by their company, not accounts. They do not sign in.</p>

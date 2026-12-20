@@ -1,0 +1,162 @@
+{% extends "layouts/workspace.html" %}
+{% from "components/macros.html" import select_field, flash_messages, status_chip, empty_state %}
+{% block title %}Appointments | {{ company_name }}{% endblock %}
+{% block content %}
+<div class="stack">
+  <div class="section-head">
+    <div>
+      <h1>Appointments</h1>
+      <p class="muted">
+        {% if is_receptionist %}
+          Review visitor requests, manage approvals, request reschedules, and view the schedule ({{ company.timezone }}).
+        {% else %}
+          Read-only oversight of all {{ company_name }} appointments and statuses ({{ company.timezone }}). Receptionists manage approvals and rejections.
+        {% endif %}
+      </p>
+    </div>
+    <div class="login-tabs" role="navigation" aria-label="Appointments view">
+      <a class="login-tab{% if view_mode == 'list' %} is-active{% endif %}" href="{{ url_for('company.appointments_list', view='list', status=status or None, department=department or None, q=q or None) }}"{% if view_mode == 'list' %} aria-current="page"{% endif %}>List</a>
+      <a class="login-tab{% if view_mode == 'week' %} is-active{% endif %}" href="{{ url_for('company.appointments_list', view='week', status=status or None, department=department or None, q=q or None) }}"{% if view_mode == 'week' %} aria-current="page"{% endif %}>Week</a>
+    </div>
+  </div>
+  {{ flash_messages() }}
+
+  {% if view_mode == 'week' %}
+  <section class="panel stack" aria-label="Weekly schedule">
+    <div class="section-head">
+      <div>
+        <h2>Week of {{ schedule.monday.isoformat() }} to {{ schedule.sunday.isoformat() }}</h2>
+        <p class="muted">All times shown in {{ company.timezone }}.</p>
+      </div>
+      <div class="row-actions">
+        <a class="btn btn-secondary btn-sm" href="{{ url_for('company.appointments_list', view='week', week=schedule.prev_week) }}">Previous week</a>
+        <a class="btn btn-secondary btn-sm" href="{{ url_for('company.appointments_list', view='week') }}">Current week</a>
+        <a class="btn btn-secondary btn-sm" href="{{ url_for('company.appointments_list', view='week', week=schedule.next_week) }}">Next week</a>
+      </div>
+    </div>
+
+    <div class="week-grid">
+      {% for day in schedule.days %}
+      <div class="week-day{% if day.is_today %} is-today{% endif %}">
+        <div class="week-day-head">
+          <span>{{ day.label }}</span>
+          <span class="num">{{ day.date.strftime('%d %b') }}</span>
+        </div>
+        {% if day.appointments %}
+          {% for a in day.appointments %}
+          <a class="week-appt-link" href="{{ url_for('company.appointment_detail', appt_id=a.id) }}">
+            <span class="num"><strong>{{ a.start_time.strftime('%H:%M') }}</strong> · {{ a.department.name }}</span>
+            <span>{{ a.visitor.full_name if a.visitor else a.reference }}</span>
+            <span>{{ status_chip(a.display_status) }}</span>
+          </a>
+          {% endfor %}
+        {% else %}
+          <span class="muted">No visits</span>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+  {% else %}
+  <form class="filter-bar" method="get" action="{{ url_for('company.appointments_list') }}" role="search">
+    <input type="hidden" name="view" value="list">
+    <div class="field field-grow">
+      <label for="q">Search appointments</label>
+      <input class="input" id="q" name="q" type="search" value="{{ q }}" placeholder="Reference, visitor name, or purpose" maxlength="100">
+    </div>
+    {{ select_field('Department', 'department', department_options, department) }}
+    {{ select_field('Status', 'status', status_options, status) }}
+    <button class="btn btn-secondary" type="submit">Filter</button>
+    {% if filtered %}<a class="btn btn-quiet" href="{{ url_for('company.appointments_list', view='list') }}">Clear</a>{% endif %}
+  </form>
+
+  {% if rows %}
+  <div class="split-detail">
+    <div class="table-wrap"><table class="table">
+      <thead><tr><th>Date &amp; Time</th><th>Reference</th><th>Visitor</th><th>Department</th><th>Status</th><th>Action</th></tr></thead>
+      <tbody>
+      {% for a in rows %}
+        <tr{% if selected_appt and selected_appt.id == a.id %} class="tr-selected"{% endif %}>
+          <td class="num">{{ a.scheduled_date.isoformat() }} {{ a.start_time.strftime('%H:%M') }}</td>
+          <td class="num"><strong>{{ a.reference }}</strong></td>
+          <td>{{ a.visitor.full_name if a.visitor else '—' }}</td>
+          <td>{{ a.department.name }}</td>
+          <td>{{ status_chip(a.display_status) }}</td>
+          <td>
+            <div class="row-actions">
+              <a class="btn btn-secondary btn-sm" href="{{ url_for('company.appointments_list', view='list', status=status or None, department=department or None, q=q or None, page=page if page > 1 else None, selected=a.id) }}">Select</a>
+              <a class="btn btn-quiet btn-sm" href="{{ url_for('company.appointment_detail', appt_id=a.id) }}">Details</a>
+            </div>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+
+    {% if selected_appt %}
+    <aside class="panel stack" aria-label="Selected appointment">
+      <div class="feature-card-head">
+        <strong class="num">{{ selected_appt.reference }}</strong>
+        {{ status_chip(selected_appt.display_status) }}
+      </div>
+      <h2>{{ selected_appt.visitor.full_name if selected_appt.visitor else 'Visitor' }}</h2>
+      <p class="muted">{{ selected_appt.department.name }} · {{ selected_appt.scheduled_date.isoformat() }} at {{ selected_appt.start_time.strftime('%H:%M') }} ({{ company.timezone }})</p>
+      <p>{{ selected_appt.purpose }}</p>
+      {% if selected_appt.decision_reason %}
+      <div class="alert alert-info">{{ selected_appt.decision_reason }}</div>
+      {% endif %}
+
+      {% if is_receptionist %}
+        <div class="stack">
+          <div class="row-actions">
+            {% if selected_appt.status == 'Pending' %}
+            <form method="post" action="{{ url_for('company.appointment_approve', appt_id=selected_appt.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button class="btn btn-ok btn-sm" type="submit">Approve</button>
+            </form>
+            {% endif %}
+            {% if selected_appt.status in ('Pending', 'Reschedule Requested') %}
+            <a class="btn btn-no btn-sm" href="{{ url_for('company.appointment_reject', appt_id=selected_appt.id) }}">Reject</a>
+            {% endif %}
+            {% if selected_appt.status == 'Approved' %}
+            <form method="post" action="{{ url_for('company.appointment_not_attended', appt_id=selected_appt.id) }}" data-confirm="Mark {{ selected_appt.reference }} as Not Attended?">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button class="btn btn-secondary btn-sm" type="submit">Mark Not Attended</button>
+            </form>
+            {% endif %}
+            <a class="btn btn-secondary btn-sm" href="{{ url_for('company.appointment_detail', appt_id=selected_appt.id) }}">Full review</a>
+          </div>
+          {% if selected_appt.status in ('Pending', 'Approved') %}
+          <form method="post" action="{{ url_for('company.appointment_reschedule', appt_id=selected_appt.id) }}" class="stack" novalidate>
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div class="field">
+              <label for="aside-reschedule-reason">Request reschedule note</label>
+              <input class="input" id="aside-reschedule-reason" name="reason" placeholder="Reason or suggested times" required>
+            </div>
+            <div><button class="btn btn-secondary btn-sm" type="submit">Reschedule</button></div>
+          </form>
+          {% endif %}
+        </div>
+      {% else %}
+        <p class="muted">Read-only oversight view. Receptionists approve, reschedule, or reject requests.</p>
+        <div><a class="btn btn-secondary btn-sm" href="{{ url_for('company.appointment_detail', appt_id=selected_appt.id) }}">View history &amp; details</a></div>
+      {% endif %}
+    </aside>
+    {% endif %}
+  </div>
+
+  {% if pages > 1 %}
+  <nav class="row-actions" aria-label="Pages">
+    <span class="muted">page {{ page }} of {{ pages }} ({{ total }} total)</span>
+    {% if page > 1 %}<a class="btn btn-secondary btn-sm" href="{{ url_for('company.appointments_list', view='list', q=q or None, department=department or None, status=status or None, page=page - 1) }}">Previous</a>{% endif %}
+    {% if page < pages %}<a class="btn btn-secondary btn-sm" href="{{ url_for('company.appointments_list', view='list', q=q or None, department=department or None, status=status or None, page=page + 1) }}">Next</a>{% endif %}
+  </nav>
+  {% endif %}
+  {% elif filtered %}
+  <div class="panel">{{ empty_state('No appointments match', 'Try clearing or changing your search filters.') }}</div>
+  {% else %}
+  <div class="panel">{{ empty_state('No appointments yet', 'Visitor appointment requests will appear here once submitted.') }}</div>
+  {% endif %}
+  {% endif %}
+</div>
+{% endblock %}

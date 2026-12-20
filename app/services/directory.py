@@ -647,3 +647,75 @@ def save_staffing_rows(user, company, form) -> tuple[list[dict], dict[str, str]]
     )
     db.session.commit()
     return rows, {}
+
+
+def active_employee_count(company_id) -> int:
+    """Actual number of active employee directory records for this company."""
+    return (
+        db.session.scalar(
+            select(func.count(Employee.id)).where(
+                Employee.company_id == company_id,
+                Employee.is_active.is_(True),
+            )
+        )
+        or 0
+    )
+
+
+def list_department_staffing(company) -> list:
+    """Return active (or already-staffed) departments with actual active employee counts."""
+    ensure_onboarding_staffing(company)
+    rows = list_departments(company.id)
+    return [
+        row
+        for row in rows
+        if row.Department.is_active or row.Department.employees_needed is not None
+    ]
+
+
+def update_department_staffing(user, company, form) -> tuple[dict[str, str], dict[str, str], int]:
+    """Validate and update Department.employees_needed (0..10000) for company-owned departments."""
+    depts = all_departments(company.id)
+    submitted_values: dict[str, str] = {}
+    parsed_updates: list[tuple[Department, int]] = []
+    errors: dict[str, str] = {}
+
+    for dept in depts:
+        field_name = f"needed_{dept.id}"
+        if field_name not in form:
+            continue
+        raw = (form.get(field_name) or "").strip()
+        submitted_values[str(dept.id)] = raw
+        if not raw:
+            errors[str(dept.id)] = f"Enter a whole number between 0 and {STAFFING_MAX:,} for {dept.name}."
+            continue
+        try:
+            val = int(raw)
+        except ValueError:
+            errors[str(dept.id)] = f"Enter a whole number between 0 and {STAFFING_MAX:,} for {dept.name}."
+            continue
+        if val < 0 or val > STAFFING_MAX:
+            errors[str(dept.id)] = f"Value for {dept.name} must be between 0 and {STAFFING_MAX:,}."
+            continue
+        parsed_updates.append((dept, val))
+
+    if errors:
+        return submitted_values, errors, 0
+
+    changed_names: list[str] = []
+    for dept, val in parsed_updates:
+        if dept.employees_needed != val:
+            dept.employees_needed = val
+            changed_names.append(dept.name)
+
+    if changed_names:
+        db.session.flush()
+        audit.record(
+            "company.staffing_updated",
+            actor_audience="staff",
+            actor_id=user.id,
+            company_id=company.id,
+            detail={"departments": changed_names, "count": len(changed_names)},
+        )
+        db.session.commit()
+    return submitted_values, {}, len(changed_names)

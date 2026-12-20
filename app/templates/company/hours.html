@@ -1,0 +1,112 @@
+{% extends "layouts/workspace.html" %}
+{% from "components/macros.html" import field, select_field, flash_messages, empty_state %}
+{% block title %}Hours &amp; holidays | {{ company_name }}{% endblock %}
+{% block content %}
+<div class="stack">
+  <div>
+    <h1>Hours, capacity &amp; holidays</h1>
+    <p class="muted">Configure weekly operating hours, appointment slot settings, department slot capacity (D5), and holidays evaluated in your company's timezone.</p>
+  </div>
+  {{ flash_messages() }}
+
+  <section class="panel stack" aria-labelledby="hours-form-title">
+    <h2 id="hours-form-title">Operating hours &amp; slot capacity</h2>
+    <form method="post" action="{{ url_for('company.hours') }}" class="stack" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+      <div class="g g-3">
+        {{ select_field('Company timezone', 'timezone', timezone_options, form.get('timezone', company.timezone), error=errors.get('timezone', ''), required=True) }}
+        {{ select_field('Slot duration', 'slot_duration_minutes', duration_options, form.get('slot_duration_minutes', company.slot_duration_minutes|string), error=errors.get('slot_duration_minutes', ''), required=True) }}
+        {{ field('Pending request expiry (hours)', 'pending_expiry_hours', type='number', value=form.get('pending_expiry_hours', company.pending_expiry_hours|string), error=errors.get('pending_expiry_hours', ''), hint='Default 48 hours (1 to 336).', required=True) }}
+      </div>
+
+      <div class="table-wrap"><table class="table">
+        <thead><tr><th>Day</th><th>Open</th><th>Opening time</th><th>Closing time</th></tr></thead>
+        <tbody>
+        {% for day in hours_grid %}
+          {% set d_err = errors.get('day_' ~ day.day_of_week, '') %}
+          <tr>
+            <td><strong>{{ day.label }}</strong></td>
+            <td>
+              <label class="row">
+                <input type="checkbox" name="day_{{ day.day_of_week }}_open"{% if day.is_open %} checked{% endif %}>
+                <span>Open</span>
+              </label>
+            </td>
+            <td>
+              <input class="input" type="time" name="day_{{ day.day_of_week }}_start" value="{{ day.open_time }}" aria-label="{{ day.label }} opening time">
+            </td>
+            <td>
+              <input class="input" type="time" name="day_{{ day.day_of_week }}_end" value="{{ day.close_time }}" aria-label="{{ day.label }} closing time">
+              {% if d_err %}<span class="error">{{ d_err }}</span>{% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table></div>
+
+      {% if departments %}
+      <div class="stack">
+        <h3>Department slot capacity (D5)</h3>
+        <p class="muted">Maximum concurrent approved appointments per time slot for each active department.</p>
+        <div class="table-wrap"><table class="table">
+          <thead><tr><th>Department</th><th>Concurrent appointments per slot (1 to 500)</th></tr></thead>
+          <tbody>
+          {% for dept in departments %}
+            {% set ckey = 'cap_' ~ dept.id %}
+            <tr>
+              <td><label for="cap-{{ dept.id }}"><strong>{{ dept.name }}</strong></label></td>
+              <td>
+                <input class="input staffing-count num" id="cap-{{ dept.id }}" name="{{ ckey }}" type="number" min="1" max="500" value="{{ cap_values.get(dept.id|string, dept.slot_capacity) }}">
+                {% if errors.get(ckey) %}<span class="error">{{ errors.get(ckey) }}</span>{% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table></div>
+      </div>
+      {% endif %}
+
+      <div class="row-actions">
+        <button class="btn btn-primary" type="submit">Save hours &amp; capacity</button>
+      </div>
+    </form>
+  </section>
+
+  <section class="panel stack" aria-labelledby="holidays-title">
+    <h2 id="holidays-title">Company holidays</h2>
+    <form method="post" action="{{ url_for('company.holiday_add') }}" class="filter-bar" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      {{ field('Holiday date', 'holiday_date', type='date', value=holiday_form.get('holiday_date', ''), error=holiday_errors.get('holiday_date', ''), required=True) }}
+      <div class="field field-grow">
+        <label for="holiday_name">Holiday name</label>
+        <input class="input" id="holiday_name" name="holiday_name" value="{{ holiday_form.get('holiday_name', '') }}" required{% if holiday_errors.get('holiday_name') %} aria-invalid="true" aria-describedby="holiday_name-error"{% endif %}>
+        {% if holiday_errors.get('holiday_name') %}<span class="error" id="holiday_name-error">{{ holiday_errors.get('holiday_name') }}</span>{% endif %}
+      </div>
+      <button class="btn btn-secondary" type="submit">Add holiday</button>
+    </form>
+
+    {% if holidays %}
+    <div class="table-wrap"><table class="table">
+      <thead><tr><th>Date</th><th>Holiday</th><th>Actions</th></tr></thead>
+      <tbody>
+      {% for h in holidays %}
+        <tr>
+          <td class="num">{{ h.holiday_date.isoformat() }}</td>
+          <td>{{ h.name }}</td>
+          <td>
+            <form method="post" action="{{ url_for('company.holiday_delete', holiday_id=h.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button class="btn btn-secondary btn-sm" type="submit">Remove</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    {% else %}
+    {{ empty_state('No holidays scheduled', 'Add dates above when your company is closed.') }}
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

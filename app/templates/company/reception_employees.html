@@ -1,0 +1,58 @@
+{% extends "layouts/workspace.html" %}
+{% from "components/macros.html" import select_field, active_chip, empty_state %}
+{% block title %}Employees | {{ company_name }}{% endblock %}
+{% block content %}
+<div class="stack">
+  <div>
+    <h1>Employees directory</h1>
+    <p class="muted">Read-only directory of {{ company_name }} employees for visitor desk reference. Active employees: <strong class="num">{{ active_employees_count }}</strong>.</p>
+  </div>
+
+  <form class="filter-stack" method="get" action="{{ url_for('company.reception_employees') }}" role="search">
+    <div class="filter-bar">
+      <div class="field field-grow">
+        <label for="q">Search employees</label>
+        <input class="input" id="q" name="q" type="search" value="{{ q }}" maxlength="100" aria-describedby="reception-employee-search-hint">
+      </div>
+      {{ select_field('Department', 'department', department_options, department) }}
+      {{ select_field('Status', 'status', [('active', 'Active'), ('all', 'All'), ('inactive', 'Inactive')], status) }}
+      <button class="btn btn-secondary" type="submit">Search</button>
+      {% if filtered %}<a class="btn btn-quiet" href="{{ url_for('company.reception_employees') }}">Clear</a>{% endif %}
+    </div>
+    <p class="filter-hint" id="reception-employee-search-hint">Name, Employee ID, job title or work email</p>
+  </form>
+
+  {% if rows %}
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th>Name</th><th>Employee ID</th><th>Job title</th><th>Department</th><th>Work contact</th><th>Status</th></tr></thead>
+    <tbody>
+    {% for e in rows %}
+      <tr>
+        <td><strong>{{ e.full_name }}</strong></td>
+        <td>{{ e.employee_code or '—' }}</td>
+        <td>{{ e.job_title or '—' }}</td>
+        <td>{{ e.department.name }}{% if not e.department.is_active %} <span class="muted">(inactive)</span>{% endif %}</td>
+        <td>
+          {% if e.work_email or e.work_phone %}
+            {% if e.work_email %}{{ e.work_email }}{% endif %}{% if e.work_email and e.work_phone %}<br>{% endif %}{% if e.work_phone %}{{ e.work_phone }}{% endif %}
+          {% else %}—{% endif %}
+        </td>
+        <td>{{ active_chip(e.is_active) }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% if pages > 1 %}
+  <nav class="row-actions" aria-label="Pages">
+    <span class="muted">page {{ page }} of {{ pages }}</span>
+    {% if page > 1 %}<a class="btn btn-secondary btn-sm" href="{{ url_for('company.reception_employees', q=q or None, department=department or None, status=status if status != 'active' else None, page=page - 1) }}">Previous</a>{% endif %}
+    {% if page < pages %}<a class="btn btn-secondary btn-sm" href="{{ url_for('company.reception_employees', q=q or None, department=department or None, status=status if status != 'active' else None, page=page + 1) }}">Next</a>{% endif %}
+  </nav>
+  {% endif %}
+  {% elif filtered %}
+  <div class="panel">{{ empty_state('No employees match', 'Try a different search or clear the filters.') }}</div>
+  {% else %}
+  <div class="panel">{{ empty_state('No employees yet', 'Company Admin has not added employee directory records yet.') }}</div>
+  {% endif %}
+</div>
+{% endblock %}

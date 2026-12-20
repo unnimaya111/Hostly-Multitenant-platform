@@ -17,6 +17,7 @@ from sqlalchemy import func, or_, select
 
 from app.extensions import db, limiter
 from app.models.company import ApplicationStatus, Company, CompanyApplication, CompanyStatus
+from app.security.permissions import get_visitor
 from app.security.tenancy import resolve_company, tenant_context
 from app.services import onboarding
 from app.services.directory import like_pattern
@@ -163,6 +164,7 @@ def company_page(slug):
         "public/company.html",
         company=company,
         logo_url=_public_logo_url(company),
+        visitor=get_visitor(),
     )
 
 

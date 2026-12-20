@@ -4,26 +4,84 @@
 {% block content %}
 <div class="stack">
   <div class="section-head">
-    <h1>Employees</h1>
+    <div>
+      <h1>Employees</h1>
+      <p class="muted">Active employees: <strong class="num">{{ active_employees_count }}</strong></p>
+    </div>
     <a class="btn btn-primary" href="{{ url_for('directory.employee_new') }}">Add employee</a>
   </div>
   <p class="muted">The directory of people visitors can come to see. Employees are records, not sign-in accounts.</p>
   {{ flash_messages() }}
 
-  <form class="filter-bar" method="get" action="{{ url_for('directory.employees') }}" role="search">
-    <div class="field field-grow">
-      <label for="q">Search employees</label>
-      <input class="input" id="q" name="q" type="search" value="{{ q }}" maxlength="100">
-      <span class="hint">Name, Employee ID, job title or work email</span>
+  <section class="panel stack" aria-labelledby="dept-staffing-title">
+    <div>
+      <h2 id="dept-staffing-title">Department staffing requirements</h2>
+      <p class="muted">Compare active employee records per department with the required employees needed (0 to 10,000).</p>
     </div>
-    {{ select_field('Department', 'department', department_options, department) }}
-    {{ select_field('Status', 'status', [('all', 'All'), ('active', 'Active'), ('inactive', 'Inactive')], status) }}
-    <button class="btn btn-secondary" type="submit">Search</button>
-    {% if filtered %}<a class="btn btn-quiet" href="{{ url_for('directory.employees') }}">Clear</a>{% endif %}
+    {% if staffing_errors %}
+    <div class="alert alert-error" role="alert">Please enter whole numbers between 0 and 10,000 for each department.</div>
+    {% endif %}
+    {% if dept_staffing %}
+    <form method="post" action="{{ url_for('directory.employees_staffing') }}" class="stack" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      {% if q %}<input type="hidden" name="q" value="{{ q }}">{% endif %}
+      {% if department %}<input type="hidden" name="department" value="{{ department }}">{% endif %}
+      {% if status != 'all' %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
+      <div class="table-wrap"><table class="table">
+        <thead><tr><th>Department</th><th class="num">Active employees</th><th>Employees needed</th></tr></thead>
+        <tbody>
+        {% for row in dept_staffing %}
+          {% set d = row.Department %}
+          {% set did = d.id|string %}
+          {% set field_val = staffing_values.get(did) if did in staffing_values else (d.employees_needed if d.employees_needed is not none else 0) %}
+          {% set field_err = staffing_errors.get(did, '') %}
+          <tr>
+            <td>
+              <label for="needed-{{ did }}"><strong>{{ d.name }}</strong></label>
+              {% if not d.is_active %} <span class="muted">(inactive)</span>{% endif %}
+            </td>
+            <td class="num">{{ row.active_count }}</td>
+            <td>
+              <input
+                class="input staffing-count num"
+                id="needed-{{ did }}"
+                name="needed_{{ did }}"
+                type="number"
+                min="0"
+                max="10000"
+                value="{{ field_val }}"
+                {% if field_err %} aria-invalid="true" aria-describedby="needed-error-{{ did }}"{% endif %}
+              >
+              {% if field_err %}<span class="error" id="needed-error-{{ did }}">{{ field_err }}</span>{% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table></div>
+      <div class="row-actions">
+        <button class="btn btn-primary" type="submit">Save staffing</button>
+      </div>
+    </form>
+    {% else %}
+    <p class="muted">No departments yet. <a href="{{ url_for('directory.departments') }}">Add a department</a> to configure employees needed.</p>
+    {% endif %}
+  </section>
+
+  <form class="filter-stack" method="get" action="{{ url_for('directory.employees') }}" role="search">
+    <div class="filter-bar">
+      <div class="field field-grow">
+        <label for="q">Search employees</label>
+        <input class="input" id="q" name="q" type="search" value="{{ q }}" maxlength="100" aria-describedby="employee-search-hint">
+      </div>
+      {{ select_field('Department', 'department', department_options, department) }}
+      {{ select_field('Status', 'status', [('all', 'All'), ('active', 'Active'), ('inactive', 'Inactive')], status) }}
+      <button class="btn btn-secondary" type="submit">Search</button>
+      {% if filtered %}<a class="btn btn-quiet" href="{{ url_for('directory.employees') }}">Clear</a>{% endif %}
+    </div>
+    <p class="filter-hint" id="employee-search-hint">Name, Employee ID, job title or work email</p>
   </form>
 
   {% if rows %}
-  <p class="muted" aria-live="polite">{{ total }} employee{{ '' if total == 1 else 's' }}{% if pages > 1 %}, page {{ page }} of {{ pages }}{% endif %}</p>
   <div class="table-wrap"><table class="table">
     <thead><tr><th>Name</th><th>Employee ID</th><th>Job title</th><th>Department</th><th>Status</th><th>Actions</th></tr></thead>
     <tbody>
@@ -51,6 +109,7 @@
   </table></div>
   {% if pages > 1 %}
   <nav class="row-actions" aria-label="Pages">
+    <span class="muted">page {{ page }} of {{ pages }}</span>
     {% if page > 1 %}<a class="btn btn-secondary btn-sm" href="{{ url_for('directory.employees', q=q or None, department=department or None, status=status if status != 'all' else None, page=page - 1) }}">Previous</a>{% endif %}
     {% if page < pages %}<a class="btn btn-secondary btn-sm" href="{{ url_for('directory.employees', q=q or None, department=department or None, status=status if status != 'all' else None, page=page + 1) }}">Next</a>{% endif %}
   </nav>

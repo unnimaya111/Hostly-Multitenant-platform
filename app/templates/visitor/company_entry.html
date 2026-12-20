@@ -1,0 +1,124 @@
+{% extends "layouts/workspace.html" %}
+{% from "components/macros.html" import field, select_field, textarea_field, flash_messages, empty_state %}
+{% block title %}Book a visit to {{ company.display_name }} | {{ config.PRODUCT_NAME }}{% endblock %}
+{% block content %}
+<div class="stack">
+  <section class="panel panel-glass company-cover">
+    <div class="company-cover-meta">
+      {% if details.logo_url %}
+        <img class="company-logo-thumb" src="{{ details.logo_url }}" width="44" height="44" alt="{{ company.display_name }} logo">
+      {% else %}
+        <span class="company-monogram" aria-hidden="true">{{ details.initials }}</span>
+      {% endif %}
+      <div class="company-cover-title">
+        <h1>Request a visit to {{ company.display_name }}</h1>
+        {% if company.legal_name != company.display_name %}
+          <p class="muted">{{ company.legal_name }}</p>
+        {% endif %}
+        <p class="muted">
+          {% if details.location %}{{ details.location }}{% endif %}
+          {% if details.location and details.industry %} · {% endif %}
+          {% if details.industry %}{{ details.industry }}{% endif %}
+        </p>
+        <span class="chip chip-approved">Active company</span>
+      </div>
+      <a class="btn btn-secondary" href="{{ url_for('public.company_page', slug=company.slug) }}">Public company page</a>
+    </div>
+  </section>
+  {{ flash_messages() }}
+
+  <div class="g g-2">
+    <section class="panel stack" aria-labelledby="visit-book-title">
+      <div>
+        <h2 id="visit-book-title">Request an appointment</h2>
+        <p class="muted">All times are shown in <strong>{{ company.timezone }}</strong>. Pending requests remain open for reception review for {{ company.pending_expiry_hours }} hours.</p>
+      </div>
+
+      {% if errors.get('_form') %}<div class="alert alert-error" role="alert">{{ errors.get('_form') }}</div>{% endif %}
+
+      {% if dept_options %}
+      <form
+        method="post"
+        action="{{ url_for('visitor.company_entry', slug=company.slug) }}"
+        class="stack"
+        data-booking-form
+        data-booking-wizard
+        data-has-errors="{{ 'true' if errors else 'false' }}"
+        data-slots-url="{{ url_for('visitor.company_slots', slug=company.slug) }}"
+        novalidate
+      >
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+        <div class="booking-steps-bar" aria-hidden="true">
+          <div class="booking-step-pill is-active" data-step-bar>1. Company &amp; Department</div>
+          <div class="booking-step-pill" data-step-bar>2. Time Slot &amp; Purpose</div>
+          <div class="booking-step-pill" data-step-bar>3. Review &amp; Send</div>
+        </div>
+
+        <div class="step-panel stack" data-step-panel="0">
+          <dl class="detail-list">
+            <dt>Company</dt><dd><strong>{{ company.display_name }}</strong></dd>
+          </dl>
+          {{ select_field('Department', 'department_id', dept_options, selected_dept, error=errors.get('department_id', ''), required=True) }}
+        </div>
+
+        <div class="step-panel stack" data-step-panel="1">
+          <div class="field">
+            <label for="scheduled_date">Visit date</label>
+            <input class="input" id="scheduled_date" name="scheduled_date" type="date" min="{{ min_date }}" value="{{ selected_date }}" required{% if errors.get('scheduled_date') %} aria-invalid="true" aria-describedby="scheduled_date-error"{% endif %}>
+            {% if errors.get('scheduled_date') %}<span class="error" id="scheduled_date-error">{{ errors.get('scheduled_date') }}</span>{% endif %}
+          </div>
+
+          <div class="row-actions">
+            <button class="btn btn-secondary btn-sm" type="submit" name="intent" value="check_slots">Check available slots</button>
+            <span class="muted" data-slot-status>{% if slot_msg %}{{ slot_msg }}{% else %}{{ slots|length }} time slot(s) available.{% endif %}</span>
+          </div>
+
+          {{ select_field('Available time slot', 'slot_time', slot_options, selected_slot, error=errors.get('slot_time', ''), required=True) }}
+          {{ textarea_field('Purpose of visit', 'purpose', rows=3, value=purpose, hint='Briefly explain who or which team you are visiting and why (3 to 300 characters).', error=errors.get('purpose', ''), required=True) }}
+        </div>
+
+        <div class="step-panel stack" data-step-panel="2">
+          <h3>Check and send</h3>
+          <dl class="detail-list">
+            <dt>Company</dt><dd>{{ company.display_name }}</dd>
+            <dt>Department</dt><dd data-review-dept>{{ dept_options[0][1] if dept_options else '—' }}</dd>
+            <dt>Date</dt><dd class="num" data-review-date>{{ selected_date }}</dd>
+            <dt>Slot ({{ company.timezone }})</dt><dd class="num" data-review-slot>{{ selected_slot or 'Select a slot' }}</dd>
+            <dt>Purpose</dt><dd data-review-purpose>{{ purpose or '—' }}</dd>
+          </dl>
+        </div>
+
+        <div class="row-actions">
+          <button class="btn btn-secondary" type="button" data-step-prev hidden>Back</button>
+          <button class="btn btn-primary" type="button" data-step-next hidden>Next</button>
+          <button class="btn btn-primary" type="submit" name="intent" value="submit" data-step-submit>Send appointment request</button>
+          <a class="btn btn-secondary" href="{{ url_for('visitor.dashboard') }}">Dashboard</a>
+        </div>
+      </form>
+      {% else %}
+      {{ empty_state('No departments open for booking', 'This company has no active departments configured yet.') }}
+      {% endif %}
+    </section>
+
+    <section class="panel stack" aria-labelledby="visit-hours-title">
+      <h2 id="visit-hours-title">Operating hours ({{ company.timezone }})</h2>
+      <div class="table-wrap"><table class="table">
+        <thead><tr><th>Day</th><th>Hours</th></tr></thead>
+        <tbody>
+        {% for day in details.hours_grid %}
+          <tr>
+            <td><strong>{{ day.label }}</strong></td>
+            <td class="num">{% if day.is_open %}{{ day.open_time }} – {{ day.close_time }}{% else %}Closed{% endif %}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table></div>
+      <div class="row-actions">
+        <a class="btn btn-secondary btn-sm" href="{{ url_for('visitor.book_visit') }}">Choose another company</a>
+        <a class="btn btn-quiet btn-sm" href="{{ url_for('public.companies') }}">Full directory</a>
+      </div>
+    </section>
+  </div>
+</div>
+{% endblock %}

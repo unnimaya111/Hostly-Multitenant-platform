@@ -35,12 +35,13 @@ def create_app(config_name: str | None = None) -> Flask:
 
     from app import cli, models  # noqa: F401  (models register tables with SQLAlchemy)
     from app.security import tenancy  # noqa: F401  (registers the tenant context hook)
-    from app.web import company_portal, directory, errors, platform, public
+    from app.web import company_portal, directory, errors, platform, public, visitor
 
     app.register_blueprint(public.bp)
     app.register_blueprint(platform.bp)
     app.register_blueprint(company_portal.bp)
     app.register_blueprint(directory.bp)
+    app.register_blueprint(visitor.bp)
     errors.register(app)
     cli.register(app)
 

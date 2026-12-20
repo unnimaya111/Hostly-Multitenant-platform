@@ -1,0 +1,24 @@
+{% extends "layouts/workspace.html" %}
+{% from "components/macros.html" import textarea_field %}
+{% block title %}Reject {{ appt.reference }} | {{ company_name }}{% endblock %}
+{% block content %}
+<div class="stack">
+  <div>
+    <h1>Reject appointment {{ appt.reference }}</h1>
+    <p class="muted">{{ appt.visitor.full_name if appt.visitor else 'Visitor' }} · {{ appt.department.name }} · {{ appt.scheduled_date.isoformat() }} at {{ appt.start_time.strftime('%H:%M') }} ({{ company.timezone }})</p>
+  </div>
+
+  <section class="panel form-panel stack">
+    {% if error %}<div class="alert alert-error" role="alert">{{ error }}</div>{% endif %}
+    <p>Please state clearly why this appointment request cannot be confirmed. The visitor will see this reason in their in-app notification and appointment history.</p>
+    <form method="post" action="{{ url_for('company.appointment_reject', appt_id=appt.id) }}" class="stack" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      {{ textarea_field('Rejection reason (required)', 'reason', rows=3, value=reason, error=error or '', required=True) }}
+      <div class="row-actions">
+        <button class="btn btn-no" type="submit">Confirm rejection</button>
+        <a class="btn btn-secondary" href="{{ url_for('company.appointment_detail', appt_id=appt.id) }}">Cancel</a>
+      </div>
+    </form>
+  </section>
+</div>
+{% endblock %}

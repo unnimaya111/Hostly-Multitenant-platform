@@ -196,7 +196,18 @@ def create_demo_company(reset_passwords: bool) -> None:
     click.echo(f"Sign in at /c/{DEMO_SLUG}/login")
 
 
+@click.command("expire-appointments")
+@with_appcontext
+def expire_appointments() -> None:
+    """Idempotently cancel overdue Pending appointments past each company's expiry window."""
+    from app.services import appointments
+
+    count = appointments.expire_pending_appointments()
+    click.echo(f"Expired {count} overdue pending appointment(s).")
+
+
 def register(app: Flask) -> None:
     app.cli.add_command(create_platform_manager)
     app.cli.add_command(recover_platform_manager)
     app.cli.add_command(create_demo_company)
+    app.cli.add_command(expire_appointments)

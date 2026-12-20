@@ -88,8 +88,9 @@ def test_access_portal_enables_only_the_entry_points_that_work(client):
     assert 'name="email"' in html and 'name="password"' in html
     assert 'action="/access/company"' in html
     assert 'href="/register"' in html
-    assert html.count("disabled") == 1  # visitor sign-in comes in Stage 4
-    assert "opens in the next release" in html.lower()
+    assert 'action="/visitor/login"' in html
+    assert 'href="/visitor/register"' in html
+    assert "disabled" not in html
 
 
 def test_access_portal_tab_query_selects_only_one_visible_panel(client):
@@ -257,7 +258,8 @@ def test_company_public_page_only_opens_for_active_companies(client, seed):
     assert active.status_code == 200
     assert "Acme Holdings" in html
     assert 'href="/c/acme/login"' in html
-    assert "Visitor booking is not open yet" in html
+    assert 'href="/visitor/login?next=/visitor/companies/acme"' in html
+    assert 'href="/visitor/register?next=/visitor/companies/acme"' in html
     assert "Request appointment" not in html
 
     assert client.get("/c/pending-co").status_code == 404

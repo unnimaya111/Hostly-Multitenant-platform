@@ -1,0 +1,39 @@
+{% extends "layouts/workspace.html" %}
+{% from "components/macros.html" import active_chip, empty_state %}
+{% block title %}Departments | {{ company_name }}{% endblock %}
+{% block content %}
+<div class="stack">
+  <div>
+    <h1>Departments</h1>
+    <p class="muted">Read-only view of {{ company_name }} departments, current active employees, and staffing requirements configured by Company Admin.</p>
+  </div>
+
+  {% if rows %}
+  <div class="table-wrap"><table class="table">
+    <thead>
+      <tr>
+        <th>Department</th>
+        <th>Status</th>
+        <th class="num">Active employees</th>
+        <th class="num">Employees needed</th>
+        <th class="num">Slot capacity</th>
+      </tr>
+    </thead>
+    <tbody>
+    {% for row in rows %}
+      {% set d = row.Department %}
+      <tr>
+        <td><strong>{{ d.name }}</strong>{% if d.description %}<br><span class="muted">{{ d.description }}</span>{% endif %}</td>
+        <td>{{ active_chip(d.is_active) }}</td>
+        <td class="num">{{ row.active_count }}</td>
+        <td class="num">{{ d.employees_needed if d.employees_needed is not none else '—' }}</td>
+        <td class="num">{{ d.slot_capacity }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}
+  <div class="panel">{{ empty_state('No departments yet', 'Company Admin has not added any departments yet.') }}</div>
+  {% endif %}
+</div>
+{% endblock %}

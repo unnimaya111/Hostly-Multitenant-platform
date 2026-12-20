@@ -1,0 +1,60 @@
+{% extends "layouts/workspace.html" %}
+{% from "components/macros.html" import flash_messages, status_chip %}
+{% block title %}{{ appt.reference }} | {{ config.PRODUCT_NAME }}{% endblock %}
+{% block content %}
+<div class="stack">
+  <div class="section-head">
+    <div>
+      <h1>Appointment {{ appt.reference }}</h1>
+      <p class="muted">{{ appt.company.display_name }} · {{ appt.department.name }}</p>
+    </div>
+    {{ status_chip(appt.display_status) }}
+  </div>
+  {{ flash_messages() }}
+
+  <div class="g g-2">
+    <section class="panel stack" aria-labelledby="appt-summary-title">
+      <h2 id="appt-summary-title">Visit details</h2>
+      <dl class="detail-list">
+        <dt>Company</dt><dd>{{ appt.company.display_name }}</dd>
+        <dt>Department</dt><dd>{{ appt.department.name }}</dd>
+        <dt>Date &amp; time</dt><dd class="num">{{ appt.scheduled_date.isoformat() }}, {{ appt.start_time.strftime('%H:%M') }} – {{ appt.end_time.strftime('%H:%M') }} ({{ appt.company.timezone }})</dd>
+        <dt>Purpose</dt><dd>{{ appt.purpose }}</dd>
+        {% if appt.status == 'Pending' and appt.expires_at %}
+        <dt>Pending expires</dt><dd class="num">{{ when_local(appt.expires_at, appt.company.timezone) }} ({{ appt.company.timezone }})</dd>
+        {% endif %}
+        {% if appt.decision_reason %}
+        <dt>Note / reason</dt><dd>{{ appt.decision_reason }}</dd>
+        {% endif %}
+      </dl>
+
+      {% if can_modify %}
+      <div class="row-actions">
+        <a class="btn btn-primary" href="{{ url_for('visitor.appointment_reschedule', appt_id=appt.id) }}">Reschedule</a>
+        <form method="post" action="{{ url_for('visitor.appointment_cancel', appt_id=appt.id) }}" data-confirm="Cancel appointment {{ appt.reference }}?">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="btn btn-no" type="submit">Cancel appointment</button>
+        </form>
+      </div>
+      {% endif %}
+      <div><a class="btn btn-secondary btn-sm" href="{{ url_for('visitor.dashboard', tab='appointments') }}">Back to dashboard</a></div>
+    </section>
+
+    <section class="panel stack" aria-labelledby="appt-history-title">
+      <h2 id="appt-history-title">Status history</h2>
+      <div class="table-wrap"><table class="table">
+        <thead><tr><th>When</th><th>Status</th><th>Note</th></tr></thead>
+        <tbody>
+        {% for h in appt.history %}
+          <tr>
+            <td class="num">{{ when_local(h.created_at, appt.company.timezone) }}</td>
+            <td>{{ status_chip(h.to_status) }}</td>
+            <td>{{ h.note or '—' }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table></div>
+    </section>
+  </div>
+</div>
+{% endblock %}

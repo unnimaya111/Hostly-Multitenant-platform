@@ -2,6 +2,42 @@
 
 All notable changes to Hostly are recorded by stage.
 
+## Stage 5 — Department Appointments, Receptionist Decisions, Weekly Schedule & Visitor Notifications
+
+- Added additive Alembic migration `c2e7b4d91a10` (`stage5_appointments_and_visitor_notifications`, chained after `a1c4e8b92f03`; left unapplied on `hostly` until manual backup and review):
+  - Added `appointments` (department-based via composite `(company_id, department_id)` FK, `Pending`/`Approved`/`Rejected`/`Reschedule Requested`/`Cancelled`/`Not Attended`/`Completed` statuses, company-local date/times + UTC timestamps, `expires_at` pending window), append-only `appointment_history` (enforced by `forbid_change()` trigger), and `visitor_notifications` (in-app visitor notification inbox).
+  - Enforced PostgreSQL forced RLS policies isolating company appointments to `app.company_id` or owning `app.visitor_id` (`app.security.tenancy.visitor_context`), restricting notification reads/updates strictly to `app.visitor_id`, and preserving D2 exclusion of `platform_context()`.
+- **Appointment Scheduling, Capacity & Expiry (`app/services/appointments.py`, `app/cli.py`):**
+  - Implemented `Company.timezone`-aware available slot calculation respecting `CompanyHour` open windows, `CompanyHoliday` exclusions, past times, and row-locked `Department.slot_capacity` (`with_for_update()`, D5).
+  - Implemented `create_appointment`, `reschedule_by_visitor`, `cancel_by_visitor`, Receptionist `approve_appointment`, `reject_appointment` (mandatory reason), `request_reschedule` (mandatory reason), `mark_not_attended` (`Not Attended` separate from `Cancelled`), and idempotent `expire_pending_appointments()` + `flask expire-appointments` CLI command (`Cancelled (expired)`).
+- **Visitor & Company Portal Appointment UIs (`app/web/visitor.py`, `app/web/company_portal.py`, `app/templates/visitor/*`, `app/templates/company/*`, `app/static/js/app.js`, `app/static/css/components.css`):**
+  - Upgraded `/visitor/` dashboard with `.area-v` terracotta sidebar accent, single non-duplicated `Next visit` / `Your visitor account` / `Your visitor pass` Stage 6 readiness cards, featured upcoming appointment card (`Reschedule` / `Cancel`), accessible `Notifications` (unread count, mark read / mark all read), `Appointments`, and `Visit history` tabs, plus progressive-enhancement 3-step `#s-v-book` wizard & JSON slot fetching on `/visitor/companies/<slug>` and `/visitor/appointments/<id>/reschedule`.
+  - Added shared `/c/<slug>/app/appointments` (`List` with selected-row highlight & `Week` 7-day grid + master-detail Approve/Reject/Reschedule/Not Attended controls) and `/c/<slug>/app/appointments/<id>` for Receptionists, Receptionist `/app/today` attention/today panels, and strictly read-only Appointments overview card & oversight views (403 on all decision routes) for Company Admin.
+
+## Stage 4 — Global Visitor Accounts, Authentication & Dashboard
+
+- Added additive Alembic migration `a1c4e8b92f03` (`stage4_global_visitor_accounts`, chained after `f6ff5c26f188`; left unapplied on `hostly` until manual backup and review):
+  - Added global `visitors` table (Decision D1) with `email` (case-insensitive unique index `uq_visitors_email`), `full_name`, optional `phone`, `scrypt` `password_hash`, `status` (`active` / `disabled`), lockout counters (`failed_attempts`, `locked_until`), `last_login_at`, and named non-blank/status `CHECK` constraints.
+- **Global Visitor Service, Auth & Isolation (`app/models/accounts.py`, `app/security/auth.py`, `app/security/permissions.py`, `app/services/visitors.py`, `app/services/staff_accounts.py`):**
+  - Updated `COOKIES["visitor"]` to `("hostly_visitor", "/")` so global visitor cookies work across `/visitor/*` and `/c/<slug>` while staying isolated from `hostly_staff` (`/c`) and `hostly_platform` (`/platform`), with strict `AuthSession.audience == 'visitor'` enforcement.
+  - Added `get_visitor()`, `@visitor_required`, and open-redirect-safe `safe_next_url()`, plus self-registration, constant-time login/lockout, own-profile update, `change_own_password()` reuse (revoking other active visitor sessions), and active-company safe metadata lookup (`active_company_entry_context()`).
+- **Visitor Blueprint, Templates & Access Portal Activation (`app/web/visitor.py`, `app/__init__.py`, `app/web/public.py`, `app/templates/visitor/*`, `app/templates/public/access.html`, `app/templates/public/company.html`, `app/templates/company/login.html`, `app/static/css/layouts.css`, `app/static/css/components.css`):**
+  - Registered `/visitor` blueprint (`visitor.login`, `visitor.register`, `visitor.logout`, `visitor.dashboard`, `visitor.book_visit` at `/visitor/book`, `visitor.account` / `/visitor/account/password`, `visitor.company_entry` at `/visitor/companies/<slug>`).
+  - Activated Visitor Sign In on `/access?tab=visitor`, added `Book a visit` Stage 4 active-company selector navigation, added visitor entry links on `/c/<slug>`, fixed browser credential autofill across all four login portals (`autocomplete="username"` on Receptionist `login_id` and distinct `platform-*` / `visitor-*` input IDs on `/access`), and kept Stage 5+ modules honestly excluded.
+
+## Stage 3 — Company Operating Hours, Holidays, Capacity, Receptionist Directory & Employees Filter Alignment
+
+- Added additive Alembic migration `f6ff5c26f188` (`stage3_operating_hours_holidays_and_capacity`, chained after `dc105ec57318`; left unapplied on `hostly` until manual backup and review):
+  - Extended `companies` with `timezone` (`VARCHAR(64)`, default `'UTC'`, non-blank check), `pending_expiry_hours` (`Integer`, default `48`, check `1..336`), and `slot_duration_minutes` (`Integer`, default `30`, check `IN (15, 20, 30, 45, 60)`).
+  - Extended `departments` with `slot_capacity` (`Integer`, default `1`, check `1..500`) for D5 per-department concurrent slot capacity.
+  - Added `company_hours` (unique `(company_id, day_of_week)`, `0..6`, open-window check) and `company_holidays` (unique `(company_id, holiday_date)`, non-blank name check) with forced PostgreSQL row-level security and D2 tenant isolation policies blocking platform context reads/writes.
+- **Company Operating Hours, Capacity & Holidays (`app/services/scheduling.py`, `app/web/company_portal.py`, `app/templates/company/hours.html`):**
+  - Added Company Admin `/c/<slug>/app/hours`, `/c/<slug>/app/hours/holidays`, and `/c/<slug>/app/hours/holidays/<id>/delete` for `tzdata`-backed timezone configuration, slot duration, configurable pending request expiry (default 48h), 7-day open/close hours, D5 department slot capacities, and holiday management with full audit logging (`company.hours_updated`, `company.holiday_added`, `company.holiday_removed`).
+- **Read-only Receptionist Workspace & Company Identity (`app/templates/company/home.html`, `reception_departments.html`, `reception_employees.html`):**
+  - Updated Receptionist `/c/<slug>/app/today` while preserving shared company cover/logo branding, and added read-only `/c/<slug>/app/reception/departments` (`employees_needed`, `slot_capacity`, active counts) and `/c/<slug>/app/reception/employees` (search, department & status filter, work contact, no credentials/staffing edits).
+- **Employees Filter Alignment (`app/static/css/components.css`, `app/templates/company/employees.html`):**
+  - Added `.filter-stack` / `.filter-hint` and moved `#q` helper text cleanly beneath `.filter-bar` so `Search employees`, `Department`, `Status`, `Search`, and `Clear` share one aligned baseline on desktop/tablet and wrap cleanly below `640px`, while preserving `Active employees`, `employees_needed`, and excluding `Total employees`.
+
 ## Stage 2 Workflow Corrections (A–I) — Direct Receptionist Accounts, Login Flow, Branding, Platform Links & Staffing
 
 - Added additive Alembic migration `dc105ec57318` (`stage2_workflow_corrections_staff_and_staffing`, chained after `4eed65dfcf34`; left unapplied on `hostly` until manual backup and review):

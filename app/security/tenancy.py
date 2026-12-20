@@ -15,15 +15,19 @@ from app.extensions import db
 from app.models.company import Company
 
 _SET_CONTEXT = text(
-    "SELECT set_config('app.company_id', :company, true), set_config('app.is_platform', :platform, true)"
+    "SELECT set_config('app.company_id', :company, true), "
+    "set_config('app.is_platform', :platform, true), "
+    "set_config('app.visitor_id', :visitor, true)"
 )
 
 
 def _params() -> dict:
     company_id = getattr(g, "tenant_id", None)
+    visitor_id = getattr(g, "visitor_id", None)
     return {
         "company": str(company_id) if company_id else "",
         "platform": "on" if getattr(g, "platform_access", False) else "off",
+        "visitor": str(visitor_id) if visitor_id else "",
     }
 
 
@@ -52,6 +56,32 @@ def grant_platform_access() -> None:
     """Only called after a Platform Manager session has been verified."""
     g.platform_access = True
     _apply_now()
+
+
+def set_visitor(visitor_id) -> None:
+    """Set the signed-in global visitor id for PostgreSQL RLS."""
+    g.visitor_id = visitor_id
+    _apply_now()
+
+
+@contextmanager
+def visitor_context(visitor_id):
+    """Run a block as one signed-in visitor (preserving existing tenant/platform state cleanly)."""
+    previous = (
+        getattr(g, "tenant_id", None),
+        getattr(g, "platform_access", False),
+        getattr(g, "visitor_id", None),
+    )
+    g.visitor_id = visitor_id
+    _apply_now()
+    try:
+        yield
+    except BaseException:
+        db.session.rollback()
+        raise
+    finally:
+        g.tenant_id, g.platform_access, g.visitor_id = previous
+        _apply_now()
 
 
 def resolve_company(slug: str) -> Company:

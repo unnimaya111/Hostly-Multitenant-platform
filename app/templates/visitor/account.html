@@ -1,0 +1,45 @@
+{% extends "layouts/workspace.html" %}
+{% from "components/macros.html" import field, flash_messages %}
+{% block title %}Profile &amp; security | {{ config.PRODUCT_NAME }}{% endblock %}
+{% block content %}
+<div class="stack">
+  <div>
+    <h1>Profile &amp; password security</h1>
+    <p class="muted">Manage your personal details and password for your global visitor account.</p>
+  </div>
+  {{ flash_messages() }}
+
+  <div class="g g-2">
+    <section class="panel stack" aria-labelledby="visitor-profile-title">
+      <h2 id="visitor-profile-title">Visitor details</h2>
+      <dl class="detail-list">
+        <dt>Email address</dt><dd>{{ visitor.email }}</dd>
+      </dl>
+      <form method="post" action="{{ url_for('visitor.account') }}" class="stack" novalidate>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="action" value="profile">
+        {{ field('Full name', 'full_name', value=profile_form.get('full_name', ''), error=profile_errors.get('full_name', ''), autocomplete='name', required=True) }}
+        {{ field('Phone (optional)', 'phone', 'tel', value=profile_form.get('phone', ''), error=profile_errors.get('phone', ''), autocomplete='tel') }}
+        <div class="row-actions">
+          <button class="btn btn-secondary" type="submit">Save profile</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="panel stack" aria-labelledby="visitor-password-title">
+      <h2 id="visitor-password-title">Change password</h2>
+      <p class="muted">Changing your password signs out any other active visitor sessions immediately.</p>
+      <form method="post" action="{{ url_for('visitor.account') }}" class="stack" novalidate>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="action" value="password">
+        {{ field('Current password', 'current_password', 'password', error=pw_errors.get('current_password', ''), autocomplete='current-password', required=True, password_toggle=True) }}
+        {{ field('New password', 'new_password', 'password', error=pw_errors.get('new_password', ''), hint='At least 12 characters.', autocomplete='new-password', required=True, password_toggle=True) }}
+        {{ field('Confirm new password', 'confirm_password', 'password', error=pw_errors.get('confirm_password', ''), autocomplete='new-password', required=True, password_toggle=True) }}
+        <div class="row-actions">
+          <button class="btn btn-primary" type="submit">Update password</button>
+        </div>
+      </form>
+    </section>
+  </div>
+</div>
+{% endblock %}

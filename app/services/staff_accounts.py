@@ -556,12 +556,16 @@ def change_own_password(
     if hasattr(user, "must_change_password"):
         user.must_change_password = False
     revoke_subject_sessions(audience, user.id, except_session_id=current_session_id)
+    target_type = {
+        "staff": "staff_user",
+        "visitor": "visitor",
+    }.get(audience, "platform_manager")
     audit.record(
         f"{audience}.password_changed",
         actor_audience=audience,
         actor_id=user.id,
         company_id=company_id,
-        target_type="staff_user" if audience == "staff" else "platform_manager",
+        target_type=target_type,
         target_id=user.id,
     )
     db.session.commit()

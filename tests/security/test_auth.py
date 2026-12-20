@@ -309,6 +309,7 @@ def test_a_visitor_session_cannot_open_staff_or_platform_pages(client, seed):
 
     def make_visitor_session():
         import uuid
+
         from app.security.auth import start_session
         token = start_session("visitor", uuid.uuid4(), company)
         db.session.commit()
@@ -345,3 +346,48 @@ def test_forms_without_a_csrf_token_are_rejected(client, app, seed):
     assert client.post("/c/acme/login", data={"email": "a@b.test", "password": "x"}).status_code == 400
     page = client.get("/c/acme/login").get_data(as_text=True)
     assert 'name="csrf_token"' in page
+
+
+def test_receptionist_authentication_lockout_and_isolation(client, seed, app):
+    acme = seed.company("acme", name="Acme Ltd")
+    beta = seed.company("beta", name="Beta Ltd")
+    seed.staff(acme, None, "receptionist", login_id="desk01", name="Rita Desk", must_change_password=False)
+    seed.staff(acme, None, "receptionist", login_id="off01", status="disabled", name="Disabled Desk")
+    seed.staff(beta, None, "receptionist", login_id="bdesk", name="Beta Desk", must_change_password=False)
+
+    # Incorrect password, company code, and role are rejected cleanly
+    assert login_staff(
+        app.test_client(), "acme", login_id="desk01", password="wrong password 123", login_role="receptionist", company_code="acme"
+    ).status_code == 401
+    assert login_staff(
+        app.test_client(), "acme", login_id="desk01", password=PASSWORD, login_role="receptionist", company_code="beta"
+    ).status_code == 401
+    assert login_staff(
+        app.test_client(), "acme", email="desk01", password=PASSWORD, login_role="company_admin", company_code="acme"
+    ).status_code == 401
+    # Disabled receptionist cannot authenticate
+    assert login_staff(
+        app.test_client(), "acme", login_id="off01", password=PASSWORD, login_role="receptionist", company_code="acme"
+    ).status_code == 401
+    # Receptionist from another company cannot sign in to acme
+    assert login_staff(
+        app.test_client(), "acme", login_id="bdesk", password=PASSWORD, login_role="receptionist", company_code="acme"
+    ).status_code == 401
+
+    # Valid receptionist signs into /c/acme/app/today and is blocked from /c/beta/app/today
+    ok_client = app.test_client()
+    ok = login_staff(
+        ok_client, "acme", login_id="DESK01", password=PASSWORD, login_role="receptionist", company_code="acme"
+    )
+    assert ok.status_code == 302 and ok.headers["Location"].endswith("/c/acme/app/today")
+    assert ok_client.get("/c/acme/app/today").status_code == 200
+    assert ok_client.get("/c/beta/app/today").status_code == 403
+
+    # Lockout protects active receptionist after 5 failed attempts (dummy/lockout even with right password)
+    for _ in range(5):
+        assert login_staff(
+            app.test_client(), "acme", login_id="desk01", password="bad-password-attempt", login_role="receptionist"
+        ).status_code == 401
+    assert login_staff(
+        app.test_client(), "acme", login_id="desk01", password=PASSWORD, login_role="receptionist"
+    ).status_code == 401

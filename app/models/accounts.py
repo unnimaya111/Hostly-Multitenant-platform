@@ -158,3 +158,34 @@ class StaffToken(UUIDMixin, TenantMixin, db.Model):
             name="ck_staff_tokens_issued_by_audience",
         ),
     )
+
+
+class Visitor(UUIDMixin, TimestampMixin, db.Model):
+    """Global self-registered visitor account shared across companies (D1)."""
+
+    __tablename__ = "visitors"
+
+    email: Mapped[str] = mapped_column(String(254), nullable=False)
+    full_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    phone: Mapped[str | None] = mapped_column(String(30))
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default=AccountStatus.ACTIVE.value
+    )
+    failed_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        Index("uq_visitors_email", func.lower(email), unique=True),
+        CheckConstraint("length(btrim(email)) > 0", name="ck_visitors_email_not_blank"),
+        CheckConstraint("length(btrim(full_name)) > 0", name="ck_visitors_full_name_not_blank"),
+        CheckConstraint(
+            check_in("status", [AccountStatus.ACTIVE, AccountStatus.DISABLED]),
+            name="ck_visitors_status",
+        ),
+    )
+
+    @property
+    def role_label(self) -> str:
+        return "Visitor"

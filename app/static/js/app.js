@@ -532,6 +532,136 @@ document.addEventListener("DOMContentLoaded", () => {
     group.addEventListener("change", updateSummary);
     updateSummary();
   });
+
+  document.querySelectorAll("[data-tabs-root]").forEach((tabsRoot) => {
+    const tabs = Array.from(tabsRoot.querySelectorAll("[data-vtab]"));
+    const panels = Array.from(tabsRoot.querySelectorAll("[data-vpanel]"));
+    if (!tabs.length || !panels.length) return;
+    const selectTab = (name) => {
+      tabs.forEach((btn) => {
+        const on = btn.getAttribute("data-vtab") === name;
+        btn.classList.toggle("is-active", on);
+        btn.setAttribute("aria-selected", String(on));
+        btn.setAttribute("tabindex", on ? "0" : "-1");
+      });
+      panels.forEach((panel) => {
+        panel.hidden = panel.getAttribute("data-vpanel") !== name;
+      });
+    };
+    tabsRoot.addEventListener("click", (event) => {
+      const btn = event.target.closest("[data-vtab]");
+      if (!btn) return;
+      selectTab(btn.getAttribute("data-vtab"));
+    });
+    tabsRoot.addEventListener("keydown", (event) => {
+      const btn = event.target.closest("[data-vtab]");
+      if (!btn) return;
+      const idx = tabs.indexOf(btn);
+      let next = -1;
+      if (event.key === "ArrowRight") next = (idx + 1) % tabs.length;
+      else if (event.key === "ArrowLeft") next = (idx - 1 + tabs.length) % tabs.length;
+      else if (event.key === "Home") next = 0;
+      else if (event.key === "End") next = tabs.length - 1;
+      if (next === -1) return;
+      event.preventDefault();
+      tabs[next].focus();
+      selectTab(tabs[next].getAttribute("data-vtab"));
+    });
+  });
+
+  document.querySelectorAll("[data-booking-form]").forEach((form) => {
+    const slotsUrl = form.getAttribute("data-slots-url");
+    const deptSelect = form.querySelector('select[name="department_id"]');
+    const dateInput = form.querySelector('input[name="scheduled_date"]');
+    const slotSelect = form.querySelector('select[name="slot_time"]');
+    const statusBox = form.querySelector("[data-slot-status]");
+    const excludeInput = form.querySelector('input[name="exclude_id"]');
+    if (!slotsUrl || !deptSelect || !dateInput || !slotSelect) return;
+
+    let controller = null;
+    const refreshSlots = async () => {
+      const deptId = (deptSelect.value || "").trim();
+      const dateVal = (dateInput.value || "").trim();
+      if (!deptId || !dateVal) return;
+      if (controller) controller.abort();
+      controller = new AbortController();
+      const params = new URLSearchParams({ department_id: deptId, date: dateVal });
+      if (excludeInput && excludeInput.value) params.set("exclude_id", excludeInput.value);
+      try {
+        const res = await fetch(`${slotsUrl}?${params.toString()}`, {
+          signal: controller.signal,
+          headers: { Accept: "application/json" },
+        });
+        const data = await res.json();
+        const items = Array.isArray(data.slots) ? data.slots : [];
+        slotSelect.innerHTML = "";
+        const placeholder = document.createElement("option");
+        placeholder.value = "";
+        placeholder.textContent = items.length ? "Choose a time slot…" : "No available slots";
+        slotSelect.appendChild(placeholder);
+        items.forEach((slot) => {
+          const opt = document.createElement("option");
+          opt.value = slot.value;
+          opt.textContent = slot.label;
+          slotSelect.appendChild(opt);
+        });
+        if (statusBox) {
+          statusBox.textContent = data.message || (items.length ? `${items.length} time slot(s) available.` : "");
+        }
+      } catch (err) {
+        // Leave server-rendered slots intact on abort or transient failure
+      }
+    };
+
+    deptSelect.addEventListener("change", refreshSlots);
+    dateInput.addEventListener("change", refreshSlots);
+
+    if (form.hasAttribute("data-booking-wizard") && form.getAttribute("data-has-errors") !== "true") {
+      const panels = Array.from(form.querySelectorAll("[data-step-panel]"));
+      const pills = Array.from(form.querySelectorAll("[data-step-bar]"));
+      const nextBtn = form.querySelector("[data-step-next]");
+      const prevBtn = form.querySelector("[data-step-prev]");
+      const submitBtn = form.querySelector("[data-step-submit]");
+      const rDept = form.querySelector("[data-review-dept]");
+      const rDate = form.querySelector("[data-review-date]");
+      const rSlot = form.querySelector("[data-review-slot]");
+      const rPurpose = form.querySelector("[data-review-purpose]");
+      const purposeInput = form.querySelector('textarea[name="purpose"]');
+      if (panels.length === 3 && nextBtn && prevBtn && submitBtn) {
+        let step = 0;
+        const syncReview = () => {
+          if (rDept) {
+            const opt = deptSelect.options[deptSelect.selectedIndex];
+            rDept.textContent = opt && opt.value ? opt.textContent : "Not selected";
+          }
+          if (rDate) rDate.textContent = dateInput.value || "Not selected";
+          if (rSlot) {
+            const sOpt = slotSelect.options[slotSelect.selectedIndex];
+            rSlot.textContent = sOpt && sOpt.value ? sOpt.textContent : "Not selected";
+          }
+          if (rPurpose && purposeInput) {
+            rPurpose.textContent = purposeInput.value.trim() || "Not entered";
+          }
+        };
+        const showStep = (idx) => {
+          step = Math.max(0, Math.min(2, idx));
+          panels.forEach((p, i) => {
+            p.hidden = i !== step;
+          });
+          pills.forEach((pill, i) => {
+            pill.classList.toggle("is-active", i <= step);
+          });
+          prevBtn.hidden = step === 0;
+          nextBtn.hidden = step === 2;
+          submitBtn.hidden = step !== 2;
+          if (step === 2) syncReview();
+        };
+        nextBtn.addEventListener("click", () => showStep(step + 1));
+        prevBtn.addEventListener("click", () => showStep(step - 1));
+        showStep(0);
+      }
+    }
+  });
 });
 
 document.addEventListener("submit", (event) => {

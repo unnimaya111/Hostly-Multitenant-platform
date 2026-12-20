@@ -17,16 +17,18 @@ from app.models import (
     Employee,
     PlatformManager,
     StaffUser,
+    Visitor,
 )
 from app.models.base import utcnow
 from app.security.auth import hash_password
-from app.security.tenancy import platform_context, tenant_context
+from app.security.tenancy import platform_context, tenant_context, visitor_context
 
 PASSWORD = "correct horse battery staple"
 ALL_TABLES = (
-    "audit_logs, application_response_tokens, application_reviews, application_documents, "
-    "company_applications, employees, departments, staff_tokens, staff_users, "
-    "auth_sessions, platform_managers, companies"
+    "audit_logs, visitor_notifications, appointment_history, appointments, "
+    "application_response_tokens, application_reviews, application_documents, "
+    "company_applications, company_holidays, company_hours, employees, departments, "
+    "staff_tokens, staff_users, visitors, auth_sessions, platform_managers, companies"
 )
 
 @pytest.fixture()
@@ -174,10 +176,29 @@ class Seed:
             PlatformManager(email=email, full_name="Pat Manager", password_hash=self.password_hash)
         )
 
-    def read(self, fn, company_id=None):
-        """Run a read in a specific tenant context, or platform context when company_id is None."""
-        ctx = tenant_context(company_id) if company_id is not None else platform_context()
+    def visitor(self, email="visitor@hostly.test", full_name="Vera Visitor", phone="+91-9000000000", status="active"):
+        return self._save(
+            Visitor(
+                email=email,
+                full_name=full_name,
+                phone=phone,
+                password_hash=self.password_hash,
+                status=status,
+            )
+        )
+
+    def read(self, fn, company_id=None, *, visitor_id=None):
+        """Run a read in a specific tenant/visitor context, or platform context when both are None."""
+        if company_id is not None:
+            ctx = tenant_context(company_id)
+        elif visitor_id is not None:
+            ctx = visitor_context(visitor_id)
+        else:
+            ctx = platform_context()
         with self.app.app_context(), ctx:
+            if company_id is not None and visitor_id is not None:
+                with visitor_context(visitor_id):
+                    return fn()
             return fn()
 
 def _wipe(app):
@@ -231,3 +252,7 @@ def login_staff(
     if company_code is not None:
         data["company_code"] = company_code
     return client.post(f"/c/{slug}/login", data=data)
+
+
+def login_visitor(client, email="visitor@hostly.test", password=PASSWORD):
+    return client.post("/visitor/login", data={"email": email, "password": password})

@@ -1,5 +1,4 @@
 {% extends "layouts/public.html" %}
-{% from "components/macros.html" import empty_state %}
 {% block title %}{{ company.display_name }} | {{ config.PRODUCT_NAME }}{% endblock %}
 {% block content %}
 <div class="stack">
@@ -22,13 +21,34 @@
         {% endif %}
         <span class="chip chip-approved">Active</span>
       </div>
-      <a class="btn btn-primary" href="{{ url_for('company.login', slug=company.slug) }}">Staff sign in</a>
+      <div class="row-actions">
+        {% if visitor %}
+          <a class="btn btn-primary" href="{{ url_for('visitor.company_entry', slug=company.slug) }}">Book a visit</a>
+        {% else %}
+          <a class="btn btn-primary" href="{{ url_for('visitor.login', next=url_for('visitor.company_entry', slug=company.slug)) }}">Sign in to book</a>
+        {% endif %}
+        <a class="btn btn-secondary" href="{{ url_for('company.login', slug=company.slug) }}">Staff sign in</a>
+      </div>
     </div>
   </section>
 
   <section class="section">
-    <div class="panel panel-glass">
-      {{ empty_state('Visitor booking is not open yet', 'Online appointment requests and public visit details open in a later stage. Staff can sign in using the button above.') }}
+    <div class="panel panel-glass stack">
+      {% if visitor %}
+        <h2>Welcome, {{ visitor.full_name }}</h2>
+        <p class="muted">You are signed in with your global Hostly visitor account. Choose a department, date, and available time slot to submit an appointment request to {{ company.display_name }}.</p>
+        <div class="row-actions">
+          <a class="btn btn-primary" href="{{ url_for('visitor.company_entry', slug=company.slug) }}">Book a visit</a>
+          <a class="btn btn-secondary" href="{{ url_for('visitor.dashboard') }}">Visitor dashboard</a>
+        </div>
+      {% else %}
+        <h2>Planning a visit to {{ company.display_name }}?</h2>
+        <p class="muted">Sign in with your global visitor account or create one to check available slots and submit an appointment request to {{ company.display_name }}.</p>
+        <div class="row-actions">
+          <a class="btn btn-primary" href="{{ url_for('visitor.login', next=url_for('visitor.company_entry', slug=company.slug)) }}">Visitor sign in</a>
+          <a class="btn btn-secondary" href="{{ url_for('visitor.register', next=url_for('visitor.company_entry', slug=company.slug)) }}">Create visitor account</a>
+        </div>
+      {% endif %}
     </div>
   </section>
 

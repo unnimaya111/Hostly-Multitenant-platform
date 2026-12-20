@@ -1,0 +1,225 @@
+{% extends "layouts/workspace.html" %}
+{% from "components/macros.html" import flash_messages, empty_state, status_chip %}
+{% block title %}Visitor dashboard | {{ config.PRODUCT_NAME }}{% endblock %}
+{% block content %}
+<div class="stack">
+  <div class="section-head">
+    <div>
+      <h1>Welcome, {{ visitor.full_name }}</h1>
+      <p class="muted">Global visitor account across approved {{ config.PRODUCT_NAME }} companies.</p>
+    </div>
+    <span class="pill pill-visitor">Visitor</span>
+  </div>
+  {{ flash_messages() }}
+
+  <div class="g g-2">
+    {% if featured %}
+    <section class="panel pastel-peach stack" aria-labelledby="featured-visit-title">
+      <div class="feature-card-head">
+        <span class="num"><strong>{{ featured.reference }}</strong></span>
+        {{ status_chip(featured.display_status) }}
+      </div>
+      <h2 id="featured-visit-title">{{ featured.company.display_name }}</h2>
+      <p class="muted">{{ featured.department.name }} · {{ featured.scheduled_date.isoformat() }}, {{ featured.start_time.strftime('%H:%M') }} ({{ featured.company.timezone }})</p>
+      <p>{{ featured.purpose }}</p>
+      {% if featured.decision_reason %}
+      <div class="alert alert-info">{{ featured.decision_reason }}</div>
+      {% endif %}
+      <div class="row-actions">
+        <a class="btn btn-primary btn-sm" href="{{ url_for('visitor.appointment_reschedule', appt_id=featured.id) }}">Reschedule</a>
+        <form method="post" action="{{ url_for('visitor.appointment_cancel', appt_id=featured.id) }}" data-confirm="Cancel this appointment request?">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="btn btn-no btn-sm" type="submit">Cancel</button>
+        </form>
+        <a class="btn btn-secondary btn-sm" href="{{ url_for('visitor.appointment_detail', appt_id=featured.id) }}">Details</a>
+      </div>
+    </section>
+
+    <section class="panel stack" aria-labelledby="visitor-pass-title">
+      <h2 id="visitor-pass-title" class="card-title">Your visitor pass</h2>
+      {% if featured.status == 'Approved' %}
+        <div class="empty">
+          <div class="arch" aria-hidden="true"></div>
+          <h3>QR passes open in Stage 6</h3>
+          <p>Your appointment with {{ featured.company.display_name }} is approved. Quote reference <strong>{{ featured.reference }}</strong> at reception until QR pass issuance activates in Stage 6.</p>
+        </div>
+      {% else %}
+        <div class="empty">
+          <div class="arch" aria-hidden="true"></div>
+          <h3>Pass unlocks after approval</h3>
+          <p>Once reception approves your request, your Stage 6 QR pass will appear here.</p>
+        </div>
+      {% endif %}
+    </section>
+    {% else %}
+    <section class="panel pastel-peach stack" aria-labelledby="featured-empty-title">
+      <h2 id="featured-empty-title" class="card-title">Next visit</h2>
+      {{ empty_state('No active appointments yet', 'Choose an approved company below to pick a department, date, and available slot.') }}
+      <div class="row-actions">
+        <a class="btn btn-primary btn-sm" href="{{ url_for('visitor.book_visit') }}">Book a visit</a>
+      </div>
+    </section>
+
+    <section class="panel stack" aria-labelledby="visitor-account-title">
+      <div class="feature-card-head">
+        <h2 id="visitor-account-title" class="card-title">Your visitor account</h2>
+        <span class="chip chip-approved">Active</span>
+      </div>
+      <dl class="detail-list">
+        <dt>Full name</dt><dd>{{ visitor.full_name }}</dd>
+        <dt>Email</dt><dd>{{ visitor.email }}</dd>
+        <dt>Phone</dt><dd>{{ visitor.phone or 'Not provided' }}</dd>
+      </dl>
+      <div class="row-actions">
+        <a class="btn btn-secondary btn-sm" href="{{ url_for('visitor.account') }}">Profile &amp; password security</a>
+      </div>
+    </section>
+    {% endif %}
+  </div>
+
+  <section class="panel stack" aria-label="Visitor activity">
+    <div data-tabs-root>
+      <div class="login-tabs" role="tablist" aria-label="Activity views">
+        <button id="vtab-notifications" class="login-tab{% if active_tab == 'notifications' %} is-active{% endif %}" type="button" role="tab" data-vtab="notifications" aria-controls="vpanel-notifications" aria-selected="{{ 'true' if active_tab == 'notifications' else 'false' }}" tabindex="{{ '0' if active_tab == 'notifications' else '-1' }}">
+          Notifications{% if unread_count %} ({{ unread_count }} unread){% endif %}
+        </button>
+        <button id="vtab-appointments" class="login-tab{% if active_tab == 'appointments' %} is-active{% endif %}" type="button" role="tab" data-vtab="appointments" aria-controls="vpanel-appointments" aria-selected="{{ 'true' if active_tab == 'appointments' else 'false' }}" tabindex="{{ '0' if active_tab == 'appointments' else '-1' }}">
+          Appointments ({{ active_appointments|length }})
+        </button>
+        <button id="vtab-history" class="login-tab{% if active_tab == 'history' %} is-active{% endif %}" type="button" role="tab" data-vtab="history" aria-controls="vpanel-history" aria-selected="{{ 'true' if active_tab == 'history' else 'false' }}" tabindex="{{ '0' if active_tab == 'history' else '-1' }}">
+          Visit history ({{ past_appointments|length }})
+        </button>
+      </div>
+
+      <div id="vpanel-notifications" class="stack" role="tabpanel" aria-labelledby="vtab-notifications" data-vpanel="notifications"{% if active_tab != 'notifications' %} hidden{% endif %}>
+        {% if unread_count %}
+        <div class="section-head">
+          <p class="muted">You have <strong class="num">{{ unread_count }}</strong> unread notification{{ '' if unread_count == 1 else 's' }}.</p>
+          <form method="post" action="{{ url_for('visitor.notifications_read_all') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="btn btn-secondary btn-sm" type="submit">Mark all read</button>
+          </form>
+        </div>
+        {% endif %}
+        {% if notifications %}
+        <div class="notif-list">
+          {% for n in notifications %}
+          <article class="notif-item{% if not n.is_read %} is-unread{% endif %}">
+            <div>
+              <strong>{{ n.title }}</strong>
+              <span class="muted"> · {{ when_local(n.created_at) }}</span>
+              <p>{{ n.message }}</p>
+            </div>
+            {% if not n.is_read %}
+            <form method="post" action="{{ url_for('visitor.notification_read', notif_id=n.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button class="btn btn-secondary btn-sm" type="submit">Mark read</button>
+            </form>
+            {% else %}
+            <span class="pill">Read</span>
+            {% endif %}
+          </article>
+          {% endfor %}
+        </div>
+        {% else %}
+        {{ empty_state('No notifications yet', 'Updates on your appointment requests appear here.') }}
+        {% endif %}
+      </div>
+
+      <div id="vpanel-appointments" class="stack" role="tabpanel" aria-labelledby="vtab-appointments" data-vpanel="appointments"{% if active_tab != 'appointments' %} hidden{% endif %}>
+        {% if active_appointments %}
+        <div class="table-wrap"><table class="table">
+          <thead><tr><th>Reference</th><th>Date &amp; Time</th><th>Company</th><th>Department</th><th>Status</th><th>Actions</th></tr></thead>
+          <tbody>
+          {% for a in active_appointments %}
+            <tr>
+              <td class="num"><strong>{{ a.reference }}</strong></td>
+              <td class="num">{{ a.scheduled_date.isoformat() }} {{ a.start_time.strftime('%H:%M') }} <span class="muted">({{ a.company.timezone }})</span></td>
+              <td>{{ a.company.display_name }}</td>
+              <td>{{ a.department.name }}</td>
+              <td>{{ status_chip(a.display_status) }}</td>
+              <td>
+                <div class="row-actions">
+                  <a class="btn btn-secondary btn-sm" href="{{ url_for('visitor.appointment_detail', appt_id=a.id) }}">Details</a>
+                  <a class="btn btn-secondary btn-sm" href="{{ url_for('visitor.appointment_reschedule', appt_id=a.id) }}">Reschedule</a>
+                  <form method="post" action="{{ url_for('visitor.appointment_cancel', appt_id=a.id) }}" data-confirm="Cancel appointment {{ a.reference }}?">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button class="btn btn-no btn-sm" type="submit">Cancel</button>
+                  </form>
+                </div>
+              </td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table></div>
+        {% else %}
+        {{ empty_state('No active appointments yet', 'Book a visit with an approved company to request an appointment slot.') }}
+        {% endif %}
+      </div>
+
+      <div id="vpanel-history" class="stack" role="tabpanel" aria-labelledby="vtab-history" data-vpanel="history"{% if active_tab != 'history' %} hidden{% endif %}>
+        {% if past_appointments %}
+        <div class="table-wrap"><table class="table">
+          <thead><tr><th>Reference</th><th>Date &amp; Time</th><th>Company</th><th>Department</th><th>Status</th><th>Details</th></tr></thead>
+          <tbody>
+          {% for a in past_appointments %}
+            <tr>
+              <td class="num">{{ a.reference }}</td>
+              <td class="num">{{ a.scheduled_date.isoformat() }} {{ a.start_time.strftime('%H:%M') }}</td>
+              <td>{{ a.company.display_name }}</td>
+              <td>{{ a.department.name }}</td>
+              <td>{{ status_chip(a.display_status) }}</td>
+              <td><a class="btn btn-secondary btn-sm" href="{{ url_for('visitor.appointment_detail', appt_id=a.id) }}">Details</a></td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table></div>
+        {% else %}
+        {{ empty_state('No past visits yet', 'Completed, cancelled, expired, or declined requests appear here.') }}
+        {% endif %}
+      </div>
+    </div>
+  </section>
+
+  <section class="panel stack" aria-labelledby="visitor-companies-title">
+    <div class="section-head">
+      <div>
+        <h2 id="visitor-companies-title">Active companies</h2>
+        <p class="muted">Select an approved company to choose a department and book a visit.</p>
+      </div>
+      <div class="row-actions">
+        <a class="btn btn-primary btn-sm" href="{{ url_for('visitor.book_visit') }}">Book a visit</a>
+        <a class="btn btn-secondary btn-sm" href="{{ url_for('public.companies') }}">Browse all companies</a>
+      </div>
+    </div>
+
+    {% if companies %}
+    <div class="g company-cards-grid">
+      {% for company in companies %}
+      {% set tint = ('pastel-mint', 'pastel-sand', 'pastel-peach', 'pastel-lavender')[loop.index0 % 4] %}
+      <a class="panel {{ tint }} company-card-link" href="{{ url_for('visitor.company_entry', slug=company.slug) }}">
+        <div class="company-card-head">
+          {% if company.logo_url %}
+          <img class="company-logo-thumb" src="{{ company.logo_url }}" width="44" height="44" alt="">
+          {% else %}
+          <span class="company-monogram" aria-hidden="true">{{ company.initials }}</span>
+          {% endif %}
+          <div class="company-card-head-text">
+            <h3 class="card-title">{{ company.name }}</h3>
+            {% if company.legal_name %}<p class="muted">{{ company.legal_name }}</p>{% endif %}
+          </div>
+          <span class="chip chip-approved">{{ company.status_label }}</span>
+        </div>
+        <div class="company-card-meta-row">
+          <span class="company-card-location">{{ company.location or 'Approved company' }}</span>
+          <span class="company-card-cta">Book a visit</span>
+        </div>
+      </a>
+      {% endfor %}
+    </div>
+    {% else %}
+    {{ empty_state('No active companies yet', 'Approved active companies will appear here once onboarded.') }}
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

@@ -1,5 +1,6 @@
 """Company Portal: staff sign-in, receptionist management, D3 activation/resets, and password change."""
-from datetime import UTC
+from datetime import UTC, datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from flask import (
     Blueprint,
@@ -14,9 +15,12 @@ from flask import (
     url_for,
 )
 from sqlalchemy import func, select
+from sqlalchemy.orm import joinedload
 
 from app.extensions import db, limiter
 from app.models.accounts import AccountStatus, StaffRole, StaffUser, TokenPurpose
+from app.models.appointments import Appointment, AppointmentStatus
+from app.models.base import utcnow
 from app.models.company import ApplicationReview, CompanyStatus, ReviewAction
 from app.models.directory import Department, Employee
 from app.models.system import AuditLog
@@ -30,7 +34,8 @@ from app.security.auth import (
 )
 from app.security.permissions import get_staff_user, onboarding_required, staff_required
 from app.security.tenancy import resolve_company
-from app.services import audit, directory, onboarding, staff_accounts
+from app.services import appointments, audit, directory, onboarding, scheduling, staff_accounts
+from app.services.directory import parse_uuid
 from app.services.onboarding import status_summary
 
 GENERIC_LOGIN_ERROR = (
@@ -226,7 +231,10 @@ def login():
                     actor_audience="staff",
                     actor_id=account.id if account else None,
                     company_id=company.id,
-                    detail={"known_account": account is not None},
+                    detail={
+                        "known_account": account is not None,
+                        "login_mode": "login_id" if use_login_id else "email",
+                    },
                 )
                 db.session.commit()
                 error = GENERIC_LOGIN_ERROR
@@ -423,15 +431,20 @@ def workspace_context(active: str) -> dict:
     if user.role == StaffRole.COMPANY_ADMIN.value:
         nav = [
             {"group": "Daily work", "key": "overview", "label": "Overview", "href": url_for("company.admin_home")},
+            {"group": "Daily work", "key": "appointments", "label": "Appointments", "href": url_for("company.appointments_list")},
             {"group": "Directory", "key": "departments", "label": "Departments", "href": url_for("directory.departments")},
             {"group": "Directory", "key": "employees", "label": "Employees", "href": url_for("directory.employees")},
             {"group": "Directory", "key": "staffing", "label": "Staffing", "href": url_for("company.staffing")},
             {"group": "Directory", "key": "receptionists", "label": "Receptionists", "href": url_for("company.receptionists")},
+            {"group": "Setup", "key": "hours", "label": "Hours & holidays", "href": url_for("company.hours")},
             {"group": "Setup", "key": "password", "label": "Password", "href": url_for("company.change_password")},
         ]
     else:
         nav = [
             {"group": "Daily work", "key": "today", "label": "Today", "href": url_for("company.reception_home")},
+            {"group": "Daily work", "key": "appointments", "label": "Appointments", "href": url_for("company.appointments_list")},
+            {"group": "Directory", "key": "reception_departments", "label": "Departments", "href": url_for("company.reception_departments")},
+            {"group": "Directory", "key": "reception_employees", "label": "Employees", "href": url_for("company.reception_employees")},
             {"group": "Setup", "key": "password", "label": "Password", "href": url_for("company.change_password")},
         ]
     return {
@@ -477,6 +490,19 @@ def admin_home():
             StaffUser.status == AccountStatus.ACTIVE.value,
         )
     ).scalar_one()
+    appt_total = (
+        db.session.scalar(select(func.count(Appointment.id)).where(Appointment.company_id == cid))
+        or 0
+    )
+    appt_pending = (
+        db.session.scalar(
+            select(func.count(Appointment.id)).where(
+                Appointment.company_id == cid,
+                Appointment.status == AppointmentStatus.PENDING.value,
+            )
+        )
+        or 0
+    )
     staffing_rows = directory.list_staffing_rows(g.company)
     if len(staffing_rows) == 1 and not staffing_rows[0]["department"]:
         staffing_rows = []
@@ -494,6 +520,8 @@ def admin_home():
             "rec_total": rec_total,
             "rec_active": rec_active,
             "rec_pending": 0,
+            "appt_total": int(appt_total),
+            "appt_pending": int(appt_pending),
         },
         staffing_rows=staffing_rows,
         when=_when,
@@ -504,17 +532,330 @@ def admin_home():
 @bp.get("/app/today")
 @staff_required(StaffRole.RECEPTIONIST.value)
 def reception_home():
+    cid = g.company.id
+    dept_active = db.session.execute(
+        select(func.count(Department.id)).where(
+            Department.company_id == cid, Department.is_active.is_(True)
+        )
+    ).scalar_one()
+    emp_active = directory.active_employee_count(cid)
+    hours_grid = scheduling.list_hours_grid(g.company)
+    open_days = sum(1 for row in hours_grid if row["is_open"])
+    holiday_count = len(scheduling.list_holidays(cid))
+    try:
+        today_local = utcnow().astimezone(ZoneInfo(g.company.timezone or "UTC")).date()
+    except ZoneInfoNotFoundError:
+        today_local = datetime.now(UTC).date()
+    pending_count = (
+        db.session.scalar(
+            select(func.count(Appointment.id)).where(
+                Appointment.company_id == cid,
+                Appointment.status == AppointmentStatus.PENDING.value,
+            )
+        )
+        or 0
+    )
+    pending_appointments = list(
+        db.session.scalars(
+            select(Appointment)
+            .options(joinedload(Appointment.department), joinedload(Appointment.visitor))
+            .where(
+                Appointment.company_id == cid,
+                Appointment.status == AppointmentStatus.PENDING.value,
+            )
+            .order_by(Appointment.starts_at.asc())
+            .limit(5)
+        ).all()
+    )
+    today_approved = list(
+        db.session.scalars(
+            select(Appointment)
+            .options(joinedload(Appointment.department), joinedload(Appointment.visitor))
+            .where(
+                Appointment.company_id == cid,
+                Appointment.scheduled_date == today_local,
+                Appointment.status == AppointmentStatus.APPROVED.value,
+            )
+            .order_by(Appointment.start_time.asc())
+            .limit(8)
+        ).all()
+    )
     return render_template(
         "company/home.html",
         page_title="Today",
         company=g.company,
         application=None,
         is_admin=False,
-        counts=None,
+        counts={
+            "dept_active": dept_active,
+            "emp_active": emp_active,
+            "open_days": open_days,
+            "holiday_count": holiday_count,
+            "pending_appts": int(pending_count),
+            "today_approved": len(today_approved),
+        },
+        pending_appointments=pending_appointments,
+        today_approved=today_approved,
         staffing_rows=[],
         when=_when,
         **workspace_context("today"),
     )
+
+
+@bp.get("/app/reception/departments")
+@staff_required(StaffRole.RECEPTIONIST.value)
+def reception_departments():
+    rows = directory.list_department_staffing(g.company)
+    return render_template(
+        "company/reception_departments.html",
+        rows=rows,
+        **workspace_context("reception_departments"),
+    )
+
+
+@bp.get("/app/reception/employees")
+@staff_required(StaffRole.RECEPTIONIST.value)
+def reception_employees():
+    q = directory.clean_filter(request.args.get("q"))
+    raw_status = request.args.get("status")
+    status = directory.clean_status(raw_status) if raw_status is not None else "active"
+    department_id = directory.parse_uuid(request.args.get("department"))
+    page = request.args.get("page", type=int) or 1
+    rows, _total, page, pages = directory.list_employees(
+        g.company.id, q, department_id, status, page
+    )
+    active_count = directory.active_employee_count(g.company.id)
+    return render_template(
+        "company/reception_employees.html",
+        rows=rows,
+        active_employees_count=active_count,
+        page=page,
+        pages=pages,
+        q=q,
+        status=status,
+        department=str(department_id) if department_id else "",
+        department_options=[("", "All departments")]
+        + [(str(d.id), d.name) for d in directory.all_departments(g.company.id)],
+        filtered=bool(q or department_id or status != "active"),
+        **workspace_context("reception_employees"),
+    )
+
+
+def _render_hours(
+    *,
+    form=None,
+    hours_grid=None,
+    cap_values=None,
+    errors=None,
+    holiday_form=None,
+    holiday_errors=None,
+    code=200,
+):
+    depts = [d for d in directory.all_departments(g.company.id) if d.is_active]
+    return (
+        render_template(
+            "company/hours.html",
+            company=g.company,
+            form=form or {},
+            hours_grid=hours_grid or scheduling.list_hours_grid(g.company),
+            departments=depts,
+            cap_values=cap_values or {},
+            errors=errors or {},
+            holidays=scheduling.list_holidays(g.company.id),
+            holiday_form=holiday_form or {},
+            holiday_errors=holiday_errors or {},
+            timezone_options=scheduling.timezone_options(g.company.timezone),
+            duration_options=[(str(m), f"{m} minutes") for m in scheduling.SLOT_DURATIONS],
+            **workspace_context("hours"),
+        ),
+        code,
+    )
+
+
+@bp.route("/app/hours", methods=["GET", "POST"])
+@staff_required(StaffRole.COMPANY_ADMIN.value)
+def hours():
+    if request.method == "POST":
+        form_vals, grid, caps, errors = scheduling.update_hours_and_capacity(
+            g.staff_user, g.company, request.form
+        )
+        if not errors:
+            flash("Operating hours, settings, and department slot capacity saved.", "success")
+            return redirect(url_for("company.hours"))
+        return _render_hours(
+            form=form_vals, hours_grid=grid, cap_values=caps, errors=errors, code=422
+        )
+    return _render_hours()
+
+
+@bp.post("/app/hours/holidays")
+@staff_required(StaffRole.COMPANY_ADMIN.value)
+def holiday_add():
+    holiday, errors = scheduling.add_holiday(g.staff_user, g.company, request.form)
+    if errors or holiday is None:
+        return _render_hours(
+            holiday_form={
+                "holiday_date": request.form.get("holiday_date", ""),
+                "holiday_name": request.form.get("holiday_name", ""),
+            },
+            holiday_errors=errors,
+            code=422,
+        )
+    flash(f"Added holiday {holiday.name} ({holiday.holiday_date.isoformat()}).", "success")
+    return redirect(url_for("company.hours"))
+
+
+@bp.post("/app/hours/holidays/<uuid:holiday_id>/delete")
+@staff_required(StaffRole.COMPANY_ADMIN.value)
+def holiday_delete(holiday_id):
+    if not scheduling.delete_holiday(g.staff_user, g.company, holiday_id):
+        abort(404)
+    flash("Holiday removed.", "success")
+    return redirect(url_for("company.hours"))
+
+
+def _company_appointment_or_404(appt_id) -> Appointment:
+    appt = db.session.scalar(
+        select(Appointment)
+        .options(
+            joinedload(Appointment.department),
+            joinedload(Appointment.visitor),
+            joinedload(Appointment.history),
+        )
+        .where(Appointment.company_id == g.company.id, Appointment.id == appt_id)
+    )
+    if appt is None:
+        abort(404)
+    return appt
+
+
+@bp.get("/app/appointments")
+@staff_required()
+def appointments_list():
+    view_mode = request.args.get("view", "list")
+    if view_mode not in ("list", "week"):
+        view_mode = "list"
+    status_filter = request.args.get("status", "")
+    dept_id = parse_uuid(request.args.get("department"))
+    q = directory.clean_filter(request.args.get("q"))
+    page = request.args.get("page", type=int) or 1
+    rows, total, page, pages = appointments.list_company_appointments(
+        g.company.id, status=status_filter, department_id=dept_id, q=q, page=page
+    )
+
+    selected_id = parse_uuid(request.args.get("selected"))
+    selected_appt = None
+    if selected_id:
+        selected_appt = next((r for r in rows if r.id == selected_id), None)
+        if selected_appt is None:
+            selected_appt = db.session.scalar(
+                select(Appointment)
+                .options(joinedload(Appointment.department), joinedload(Appointment.visitor))
+                .where(Appointment.company_id == g.company.id, Appointment.id == selected_id)
+            )
+    if selected_appt is None and rows:
+        selected_appt = rows[0]
+
+    schedule = appointments.week_schedule(g.company, request.args.get("week"))
+    return render_template(
+        "company/appointments.html",
+        company=g.company,
+        view_mode=view_mode,
+        rows=rows,
+        total=total,
+        page=page,
+        pages=pages,
+        selected_appt=selected_appt,
+        schedule=schedule,
+        q=q,
+        status=status_filter,
+        department=str(dept_id) if dept_id else "",
+        status_options=[("", "All statuses"), *[(s.value, s.value) for s in AppointmentStatus]],
+        department_options=[("", "All departments")]
+        + [(str(d.id), d.name) for d in directory.all_departments(g.company.id)],
+        filtered=bool(q or status_filter or dept_id),
+        is_receptionist=(g.staff_user.role == StaffRole.RECEPTIONIST.value),
+        when=_when,
+        **workspace_context("appointments"),
+    )
+
+
+@bp.get("/app/appointments/<uuid:appt_id>")
+@staff_required()
+def appointment_detail(appt_id):
+    appt = _company_appointment_or_404(appt_id)
+    return render_template(
+        "company/appointment_detail.html",
+        company=g.company,
+        appt=appt,
+        is_receptionist=(g.staff_user.role == StaffRole.RECEPTIONIST.value),
+        reschedule_error=None,
+        when=_when,
+        **workspace_context("appointments"),
+    )
+
+
+@bp.post("/app/appointments/<uuid:appt_id>/approve")
+@staff_required(StaffRole.RECEPTIONIST.value)
+def appointment_approve(appt_id):
+    appt = _company_appointment_or_404(appt_id)
+    err = appointments.approve_appointment(g.staff_user, g.company, appt)
+    flash(err or f"Approved appointment {appt.reference}.", "error" if err else "success")
+    return redirect(url_for("company.appointment_detail", appt_id=appt.id))
+
+
+@bp.route("/app/appointments/<uuid:appt_id>/reject", methods=["GET", "POST"])
+@staff_required(StaffRole.RECEPTIONIST.value)
+def appointment_reject(appt_id):
+    appt = _company_appointment_or_404(appt_id)
+    error = None
+    reason = ""
+    if request.method == "POST":
+        reason = request.form.get("reason", "")
+        error = appointments.reject_appointment(g.staff_user, g.company, appt, reason=reason)
+        if not error:
+            flash(f"Rejected appointment {appt.reference}.", "success")
+            return redirect(url_for("company.appointment_detail", appt_id=appt.id))
+    return render_template(
+        "company/appointment_reject.html",
+        company=g.company,
+        appt=appt,
+        reason=reason,
+        error=error,
+        when=_when,
+        **workspace_context("appointments"),
+    ), (422 if error else 200)
+
+
+@bp.post("/app/appointments/<uuid:appt_id>/reschedule")
+@staff_required(StaffRole.RECEPTIONIST.value)
+def appointment_reschedule(appt_id):
+    appt = _company_appointment_or_404(appt_id)
+    reason = request.form.get("reason", "")
+    err = appointments.request_reschedule(g.staff_user, g.company, appt, reason=reason)
+    if err:
+        return render_template(
+            "company/appointment_detail.html",
+            company=g.company,
+            appt=appt,
+            is_receptionist=True,
+            reschedule_error=err,
+            when=_when,
+            **workspace_context("appointments"),
+        ), 422
+    flash(f"Reschedule requested for {appt.reference}. Visitor notified.", "success")
+    return redirect(url_for("company.appointment_detail", appt_id=appt.id))
+
+
+@bp.post("/app/appointments/<uuid:appt_id>/not-attended")
+@staff_required(StaffRole.RECEPTIONIST.value)
+def appointment_not_attended(appt_id):
+    appt = _company_appointment_or_404(appt_id)
+    err = appointments.mark_not_attended(
+        g.staff_user, g.company, appt, reason=request.form.get("reason")
+    )
+    flash(err or f"Marked appointment {appt.reference} as Not Attended.", "error" if err else "success")
+    return redirect(url_for("company.appointment_detail", appt_id=appt.id))
 
 
 @bp.get("/app/branding/<kind>")

@@ -16,6 +16,7 @@ from sqlalchemy import (
     UniqueConstraint,
     Uuid,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -30,6 +31,10 @@ class Department(UUIDMixin, TimestampMixin, TenantMixin, db.Model):
     description: Mapped[str | None] = mapped_column(String(500))
     # Additional hires wanted per department (distinct from Employee directory headcount and any published team size).
     employees_needed: Mapped[int | None] = mapped_column(Integer)
+    # Maximum concurrent approved appointments allowed per time slot for this department (D5).
+    slot_capacity: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default=text("1")
+    )
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
     employees: Mapped[list["Employee"]] = relationship(back_populates="department")
@@ -43,6 +48,10 @@ class Department(UUIDMixin, TimestampMixin, TenantMixin, db.Model):
         CheckConstraint(
             "employees_needed IS NULL OR (employees_needed >= 0 AND employees_needed <= 10000)",
             name="ck_departments_employees_needed",
+        ),
+        CheckConstraint(
+            "slot_capacity >= 1 AND slot_capacity <= 500",
+            name="ck_departments_slot_capacity",
         ),
     )
 

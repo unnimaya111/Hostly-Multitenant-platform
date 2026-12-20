@@ -4,10 +4,10 @@ from functools import wraps
 from flask import abort, flash, g, redirect, request, url_for
 
 from app.extensions import db
-from app.models.accounts import AccountStatus, PlatformManager, StaffRole, StaffUser
+from app.models.accounts import AccountStatus, PlatformManager, StaffRole, StaffUser, Visitor
 from app.models.company import CompanyStatus
 from app.security.auth import COOKIES, end_session, load_session
-from app.security.tenancy import grant_platform_access
+from app.security.tenancy import grant_platform_access, set_visitor
 from app.services import audit
 
 
@@ -163,3 +163,46 @@ def staff_required(*roles: str):
         return wrapped
 
     return decorator
+
+
+def safe_next_url(raw: str | None) -> str | None:
+    """Allow only local relative redirect paths so open redirects are impossible."""
+    candidate = (raw or "").strip()
+    if (
+        not candidate
+        or not candidate.startswith("/")
+        or candidate.startswith("//")
+        or "\\" in candidate
+        or any(ord(ch) < 32 for ch in candidate)
+    ):
+        return None
+    return candidate
+
+
+def get_visitor() -> Visitor | None:
+    """The signed-in global visitor (D1), or None."""
+    session = _session("visitor")
+    visitor = db.session.get(Visitor, session.subject_id) if session else None
+    if visitor is None or visitor.status != AccountStatus.ACTIVE.value:
+        return None
+    g.auth_session = session
+    return visitor
+
+
+def visitor_required(view):
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        had_cookie = bool(request.cookies.get(COOKIES["visitor"][0]))
+        visitor = get_visitor()
+        if visitor is None:
+            if had_cookie:
+                end_session("visitor", request.cookies.get(COOKIES["visitor"][0]))
+                db.session.commit()
+                flash("Your session ended or expired. Please sign in again.", "error")
+            target = request.full_path.rstrip("?") if request.query_string else request.path
+            return redirect(url_for("visitor.login", next=safe_next_url(target)))
+        g.visitor = visitor
+        set_visitor(visitor.id)
+        return view(*args, **kwargs)
+
+    return wrapped

@@ -116,30 +116,70 @@ def department_deactivate(department_id):
 
 # ---------------------------------------------------------------- employees
 
-@bp.get("/employees")
-@admin_only
-def employees():
-    q = directory_service.clean_filter(request.args.get("q"))
-    status = directory_service.clean_status(request.args.get("status"))
-    department_id = directory_service.parse_uuid(request.args.get("department"))
-    page = request.args.get("page", type=int) or 1
+def _employees_page(*, staffing_values=None, staffing_errors=None, code=200):
+    q = directory_service.clean_filter(request.values.get("q"))
+    status = directory_service.clean_status(request.values.get("status"))
+    department_id = directory_service.parse_uuid(request.values.get("department"))
+    page = request.values.get("page", type=int) or 1
     rows, total, page, pages = directory_service.list_employees(
         g.company.id, q, department_id, status, page
     )
-    return render_template(
-        "company/employees.html",
-        page_title="Employees",
-        rows=rows,
-        total=total,
-        page=page,
-        pages=pages,
-        q=q,
-        status=status,
-        department=str(department_id) if department_id else "",
-        department_options=[("", "All departments")]
-        + [(str(d.id), d.name) for d in directory_service.all_departments(g.company.id)],
-        filtered=bool(q or department_id or status != "all"),
-        **workspace_context("employees"),
+    dept_staffing = directory_service.list_department_staffing(g.company)
+    active_count = directory_service.active_employee_count(g.company.id)
+    return (
+        render_template(
+            "company/employees.html",
+            page_title="Employees",
+            rows=rows,
+            total=total,
+            active_employees_count=active_count,
+            dept_staffing=dept_staffing,
+            staffing_values=staffing_values or {},
+            staffing_errors=staffing_errors or {},
+            page=page,
+            pages=pages,
+            q=q,
+            status=status,
+            department=str(department_id) if department_id else "",
+            department_options=[("", "All departments")]
+            + [(str(d.id), d.name) for d in directory_service.all_departments(g.company.id)],
+            filtered=bool(q or department_id or status != "all"),
+            **workspace_context("employees"),
+        ),
+        code,
+    )
+
+
+@bp.get("/employees")
+@admin_only
+def employees():
+    return _employees_page()
+
+
+@bp.post("/employees/staffing")
+@admin_only
+def employees_staffing():
+    submitted_values, errors, changed = directory_service.update_department_staffing(
+        g.staff_user, g.company, request.form
+    )
+    if errors:
+        return _employees_page(
+            staffing_values=submitted_values, staffing_errors=errors, code=422
+        )
+    flash(
+        "Department staffing requirements were saved." if changed else "No staffing changes to save.",
+        "success",
+    )
+    q = directory_service.clean_filter(request.form.get("q"))
+    status = directory_service.clean_status(request.form.get("status"))
+    department_id = directory_service.parse_uuid(request.form.get("department"))
+    return redirect(
+        url_for(
+            "directory.employees",
+            q=q or None,
+            department=str(department_id) if department_id else None,
+            status=status if status != "all" else None,
+        )
     )
 
 

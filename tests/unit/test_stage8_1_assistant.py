@@ -1,7 +1,6 @@
 import io
 import re
 import threading
-import uuid
 import zipfile
 from datetime import timedelta
 from decimal import Decimal
@@ -384,13 +383,14 @@ def test_fake_provider_csp_safe_ui_and_no_gemini_calls(client, app, seed):
         assert "QR pass" not in html
         assert "Content-Security-Policy" in res.headers
 
-    # Unconfigured provider fails safely with fallback (never makes network calls)
+    # Disabled live Gemini state fails safely without fake answer fallback or network calls
     app.config["ASSISTANT_PROVIDER"] = "gemini"
-    fallback_res = client.post("/assistant/message", json={"message": "What does Hostly do?"})
-    assert fallback_res.status_code == 200
-    assert "Hostly helps companies" in fallback_res.get_json()["reply"]
+    app.config["GEMINI_LIVE_ENABLED"] = False
+    disabled_res = client.post("/assistant/message", json={"message": "What does Hostly do?"})
+    assert disabled_res.status_code == 503
+    assert disabled_res.get_json()["status"] == "disabled"
     app.config["ASSISTANT_PROVIDER"] = "fake"
-    assert not uuid.uuid4().hex.startswith("invalid")
+    assert co is not None
 
 
 def test_visitor_company_booking_page_context_and_company_eligibility(client, app, seed):

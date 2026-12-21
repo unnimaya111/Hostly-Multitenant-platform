@@ -43,12 +43,19 @@ class Config:
     SESSION_COOKIE_SAMESITE = "Lax"
     RATELIMIT_STORAGE_URI = "memory://"
     ASSISTANT_PROVIDER = (os.environ.get("ASSISTANT_PROVIDER") or "fake").strip().lower()
+    GEMINI_LIVE_ENABLED = (
+        os.environ.get("GEMINI_LIVE_ENABLED") or "false"
+    ).strip().lower() in ("1", "true", "yes", "on")
     GEMINI_API_KEY = (os.environ.get("GEMINI_API_KEY") or "").strip() or None
-    GEMINI_MODEL = (os.environ.get("GEMINI_MODEL") or "gemini-2.5-flash-lite").strip()
+    GEMINI_MODEL = (os.environ.get("GEMINI_MODEL") or "gemini-3.5-flash-lite").strip()
+    GEMINI_TIMEOUT_SECONDS = float(os.environ.get("GEMINI_TIMEOUT_SECONDS") or 15.0)
     ASSISTANT_USER_HOURLY_LIMIT = 20
     ASSISTANT_USER_DAILY_LIMIT = 100
     ASSISTANT_COMPANY_DAILY_LIMIT = 1000
     ASSISTANT_MONTHLY_BUDGET_INR = 500.0
+    # Conservative rate above Dec 2026 spot (~92.29-93.00 INR/USD) + 25% safety buffer
+    ASSISTANT_USD_TO_INR = float(os.environ.get("ASSISTANT_USD_TO_INR") or 95.0)
+    ASSISTANT_COST_SAFETY_MARGIN = float(os.environ.get("ASSISTANT_COST_SAFETY_MARGIN") or 1.25)
     ASSISTANT_MAX_INPUT_TOKENS = 6000
     ASSISTANT_MAX_OUTPUT_TOKENS = 500
     ASSISTANT_MAX_HISTORY_TURNS = 6
@@ -89,6 +96,9 @@ class TestingConfig(Config):
     ) or "postgresql+psycopg://hostly_test:hostly_test@localhost:5432/hostly_test"
     WTF_CSRF_ENABLED = False
     RATELIMIT_ENABLED = False
+    ASSISTANT_PROVIDER = "fake"
+    GEMINI_LIVE_ENABLED = False
+    GEMINI_API_KEY = None
 
     @classmethod
     def validate(cls) -> None:

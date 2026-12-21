@@ -2,6 +2,19 @@
 
 All notable changes to Hostly are recorded by stage.
 
+## Stage 8.2 — Gemini AI Integration & Atomic ₹500 Monthly Ceiling
+
+- **Google Gemini Adapter (`app/ai/gemini_provider.py`, `app/ai/gateway.py`, `requirements.txt`):**
+  - Integrated the official `google-genai>=1.0,<2` SDK via `GeminiAIProvider`, preserving the unified `AIProvider` gateway and offline `FakeAIProvider`.
+  - Targeted verified model `gemini-3.5-flash-lite` (standard Gemini Developer API pricing: `$0.30` / 1M input tokens, `$2.50` / 1M output tokens including thinking tokens; source `https://ai.google.dev/gemini-api/docs/pricing`, verified 2026-12-21), with verified pricing entries also supporting `gemini-3.1-flash-lite` (`$0.25`/`$1.50`) and `gemini-2.5-flash-lite` (`$0.10`/`$0.40`). Rejects unknown models/pricing safely.
+  - Separated `system_instruction` strictly from untrusted retrieved knowledge data and conversation turns; added configurable request timeouts (`GEMINI_TIMEOUT_SECONDS`), response sanitization/bounds, API-key reflection blocking, and safe `disabled` / `unavailable` / `provider_error` states without silent fake-response fallback.
+- **Safe Configuration & Atomic ₹500 Hard Ceiling (`app/config.py`, `.env.example`, `app/ai/service.py`):**
+  - Kept live Gemini disabled by default (`ASSISTANT_PROVIDER=fake`, `GEMINI_LIVE_ENABLED=false`); `TestingConfig` pins fake-only execution. `GEMINI_API_KEY` is read privately from `.env`.
+  - Enforced conservative USD->INR conversion (`ASSISTANT_USD_TO_INR=95.0`) plus a 25% safety buffer (`ASSISTANT_COST_SAFETY_MARGIN=1.25`) using atomic pre-call `SELECT ... FOR UPDATE` reservations (`reserve_usage_and_budget`) and post-call reconciliation/release (`_reconcile_month_budget`) on `assistant_usage` without schema changes. Missing/invalid `usage_metadata` retains the full conservative reservation.
+  - Preserved all Stage 8.1 rate limits (`20`/hr/user, `100`/day/user, `1000`/day/company), forced RLS, visibility filtering, CV exclusion, and stateless public chats.
+- **Verification Scope (`tests/unit/test_stage8_2_gemini.py`):**
+  - Tested via `FakeAIProvider` and mocked `google-genai` SDK clients only; **real live Gemini API connection has not yet been live-tested**.
+
 ## Stage 8.1 — Unified AI Assistant Foundation (Gateway, Retrieval & Rate Limits)
 
 - Added additive Alembic migration `65a91b7e6ea6` (`stage8_1_assistant_foundation`, chained after `106e6d51009b`; left unapplied on `hostly` until manual backup and review):

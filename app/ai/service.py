@@ -10,7 +10,15 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import joinedload
 
 from app.ai.context import AssistantContext, sign_conversation_token, verify_conversation_token
-from app.ai.gateway import AssistantPrompt, AssistantTurn, ProviderUnavailableError, get_provider
+from app.ai.gateway import (
+    AssistantPrompt,
+    AssistantTurn,
+    ProviderDisabledError,
+    ProviderExecutionError,
+    ProviderUnavailableError,
+    estimate_max_cost_inr,
+    get_provider,
+)
 from app.ai.retrieval import evaluate_guardrail, retrieve_passages
 from app.extensions import db
 from app.models.accounts import StaffRole, StaffUser
@@ -61,12 +69,13 @@ def _cfg_int(name: str, default: int) -> int:
     return default if val is None else int(val)
 
 
-def enforce_and_record_usage(
+def reserve_usage_and_budget(
     ctx: AssistantContext,
     *,
     remote_addr: str | None,
-) -> tuple[bool, str | None]:
-    """Atomically enforce cross-worker PostgreSQL rate limits & monthly spending ceiling."""
+    reserve_inr: Decimal = Decimal("0.0000"),
+) -> tuple[bool, str | None, str | None]:
+    """Atomically enforce cross-worker rate limits & reserve worst-case monthly ₹500 budget."""
     now = utcnow()
     hour_key = now.strftime("%Y-%m-%dT%H")
     day_key = now.strftime("%Y-%m-%d")
@@ -120,23 +129,74 @@ def enforce_and_record_usage(
             )
             rows[btype] = row
 
-        if rows["platform_month"].cost_inr >= monthly_budget:
+        month_row = rows["platform_month"]
+        if monthly_budget <= 0 or month_row.cost_inr >= monthly_budget:
             db.session.rollback()
-            return False, "Assistant unavailable: the monthly spending limit has been reached."
+            return False, "Assistant unavailable: the monthly spending limit has been reached.", None
+        if reserve_inr > 0 and (month_row.cost_inr + reserve_inr) > monthly_budget:
+            db.session.rollback()
+            return False, "Assistant unavailable: the monthly spending limit has been reached.", None
         if rows["user_hour"].message_count >= hourly_limit:
             db.session.rollback()
-            return False, f"Hourly limit reached ({hourly_limit} messages per hour). Please try again later."
+            return False, f"Hourly limit reached ({hourly_limit} messages per hour). Please try again later.", None
         if rows["user_day"].message_count >= daily_limit:
             db.session.rollback()
-            return False, f"Daily user limit reached ({daily_limit} messages per day)."
+            return False, f"Daily user limit reached ({daily_limit} messages per day).", None
         if "company_day" in rows and rows["company_day"].message_count >= company_daily_limit:
             db.session.rollback()
-            return False, f"Daily company limit reached ({company_daily_limit} messages per day)."
+            return False, f"Daily company limit reached ({company_daily_limit} messages per day).", None
 
         for row in rows.values():
             row.message_count += 1
+        if reserve_inr > 0:
+            month_row.cost_inr = month_row.cost_inr + reserve_inr
         db.session.commit()
-    return True, None
+    return True, None, month_key
+
+
+def enforce_and_record_usage(
+    ctx: AssistantContext,
+    *,
+    remote_addr: str | None,
+) -> tuple[bool, str | None]:
+    """Backwards-compatible rate/budget check helper."""
+    allowed, err, _month_key = reserve_usage_and_budget(ctx, remote_addr=remote_addr)
+    return allowed, err
+
+
+def _reconcile_month_budget(
+    month_key: str | None,
+    *,
+    reserved_inr: Decimal,
+    actual_inr: Decimal | None = None,
+    input_tokens: int = 0,
+    output_tokens: int = 0,
+    keep_reserved: bool = False,
+) -> None:
+    """Reconcile pre-call reservation against actual usage, or safely release unused budget."""
+    if not month_key or reserved_inr <= 0:
+        return
+    with assistant_usage_context():
+        row = db.session.scalar(
+            select(AssistantUsage)
+            .where(
+                AssistantUsage.bucket_type == "platform_month",
+                AssistantUsage.bucket_key == "global",
+                AssistantUsage.period_key == month_key,
+            )
+            .with_for_update()
+        )
+        if row is None:
+            return
+        if not keep_reserved:
+            settled = actual_inr if actual_inr is not None else Decimal("0.0000")
+            new_cost = row.cost_inr - reserved_inr + settled
+            row.cost_inr = max(new_cost, Decimal("0.0000"))
+        if input_tokens > 0:
+            row.input_tokens += input_tokens
+        if output_tokens > 0:
+            row.output_tokens += output_tokens
+        db.session.commit()
 
 
 def _system_instructions(ctx: AssistantContext) -> str:
@@ -147,55 +207,43 @@ def _system_instructions(ctx: AssistantContext) -> str:
     )
 
 
-def _load_or_create_conversation(
+def _load_existing_conversation(
     ctx: AssistantContext,
     raw_token: str | None,
-) -> tuple[AssistantConversation | None, tuple[AssistantTurn, ...]]:
-    if not ctx.persist_history:
+) -> tuple[object | None, tuple[AssistantTurn, ...]]:
+    """Validate an existing conversation token and load history without creating an empty row."""
+    if not ctx.persist_history or not raw_token:
         return None, ()
 
     now = utcnow()
-    history_turns = int(current_app.config.get("ASSISTANT_MAX_HISTORY_TURNS") or 6)
-    cid_str = verify_conversation_token(ctx, raw_token) if raw_token else None
-    conv = None
-    if cid_str:
-        cid = parse_uuid(cid_str)
-        if cid is None:
-            raise ValueError("Invalid conversation identifier.")
-        conv = db.session.scalar(
-            select(AssistantConversation).where(
-                AssistantConversation.id == cid,
-                AssistantConversation.scope == ctx.scope,
-                AssistantConversation.expires_at > now,
-            )
+    history_turns = _cfg_int("ASSISTANT_MAX_HISTORY_TURNS", 6)
+    cid_str = verify_conversation_token(ctx, raw_token)
+    cid = parse_uuid(cid_str)
+    if cid is None:
+        raise ValueError("Invalid conversation identifier.")
+    conv = db.session.scalar(
+        select(AssistantConversation).where(
+            AssistantConversation.id == cid,
+            AssistantConversation.scope == ctx.scope,
+            AssistantConversation.expires_at > now,
         )
-        if conv is None:
-            raise ValueError("Conversation not found or expired.")
-        owner_ok = (
-            (ctx.scope == AssistantScope.VISITOR.value and conv.visitor_id == ctx.visitor_id)
-            or (
-                ctx.scope == AssistantScope.STAFF.value
-                and conv.company_id == ctx.company_id
-                and conv.staff_user_id == ctx.staff_user_id
-            )
-            or (
-                ctx.scope == AssistantScope.PLATFORM.value
-                and conv.platform_manager_id == ctx.platform_manager_id
-            )
+    )
+    if conv is None:
+        raise ValueError("Conversation not found or expired.")
+    owner_ok = (
+        (ctx.scope == AssistantScope.VISITOR.value and conv.visitor_id == ctx.visitor_id)
+        or (
+            ctx.scope == AssistantScope.STAFF.value
+            and conv.company_id == ctx.company_id
+            and conv.staff_user_id == ctx.staff_user_id
         )
-        if not owner_ok:
-            raise ValueError("Conversation does not belong to current user.")
-    else:
-        conv = AssistantConversation(
-            scope=ctx.scope,
-            company_id=ctx.company_id,
-            visitor_id=ctx.visitor_id,
-            staff_user_id=ctx.staff_user_id,
-            platform_manager_id=ctx.platform_manager_id,
-            expires_at=now + timedelta(days=ctx.retention_days),
+        or (
+            ctx.scope == AssistantScope.PLATFORM.value
+            and conv.platform_manager_id == ctx.platform_manager_id
         )
-        db.session.add(conv)
-        db.session.flush()
+    )
+    if not owner_ok:
+        raise ValueError("Conversation does not belong to current user.")
 
     recent = db.session.scalars(
         select(AssistantMessage)
@@ -204,7 +252,7 @@ def _load_or_create_conversation(
         .limit(history_turns)
     ).all()
     turns = tuple(AssistantTurn(role=m.role, content=m.content) for m in reversed(recent))
-    return conv, turns
+    return conv.id, turns
 
 
 def process_message(
@@ -214,7 +262,7 @@ def process_message(
     *,
     remote_addr: str | None = None,
 ) -> tuple[dict, int]:
-    """Process one assistant turn using server-resolved context only."""
+    """Process one assistant turn using server-resolved context, atomic limits, and ₹500 ceiling."""
     message = _clean_text(raw_message, MAX_MESSAGE_CHARS)
     if not message:
         return {"error": "Enter a message before sending."}, 422
@@ -233,25 +281,27 @@ def process_message(
             db.session.commit()
             return {"error": "Invalid conversation session. Refresh and start a new chat."}, 403
 
-    allowed, limit_err = enforce_and_record_usage(ctx, remote_addr=remote_addr)
-    if not allowed:
-        audit.record(
-            "assistant.rate_limited",
-            actor_audience=ctx.audience_key,
-            actor_id=ctx.visitor_id or ctx.staff_user_id or ctx.platform_manager_id,
-            company_id=ctx.company_id,
-            detail={"scope": ctx.scope},
-        )
-        db.session.commit()
-        return {"error": limit_err or "Rate limit reached."}, 429
-
     try:
-        conv, history = _load_or_create_conversation(ctx, raw_conversation_token)
+        conv_id, history = _load_existing_conversation(ctx, raw_conversation_token)
     except ValueError as err:
         return {"error": str(err)}, 403
 
     refusal_text = evaluate_guardrail(ctx, message)
+    reserve_inr = Decimal("0.0000")
+    cost_inr = Decimal("0.0000")
+
     if refusal_text is not None:
+        allowed, limit_err, _month_key = reserve_usage_and_budget(ctx, remote_addr=remote_addr)
+        if not allowed:
+            audit.record(
+                "assistant.rate_limited",
+                actor_audience=ctx.audience_key,
+                actor_id=ctx.visitor_id or ctx.staff_user_id or ctx.platform_manager_id,
+                company_id=ctx.company_id,
+                detail={"scope": ctx.scope},
+            )
+            db.session.commit()
+            return {"error": limit_err or "Rate limit reached."}, 429
         outcome = "refusal"
         reply_text = refusal_text
         reply_role = AssistantMessageRole.REFUSAL.value
@@ -260,6 +310,29 @@ def process_message(
         out_tok = 0
         provider_name = "guardrail"
     else:
+        try:
+            provider = get_provider()
+        except ProviderDisabledError as err:
+            audit.record(
+                "assistant.provider_disabled",
+                actor_audience=ctx.audience_key,
+                actor_id=ctx.visitor_id or ctx.staff_user_id or ctx.platform_manager_id,
+                company_id=ctx.company_id,
+                detail={"scope": ctx.scope},
+            )
+            db.session.commit()
+            return {"error": str(err), "status": "disabled"}, 503
+        except ProviderUnavailableError as err:
+            audit.record(
+                "assistant.provider_unavailable",
+                actor_audience=ctx.audience_key,
+                actor_id=ctx.visitor_id or ctx.staff_user_id or ctx.platform_manager_id,
+                company_id=ctx.company_id,
+                detail={"scope": ctx.scope},
+            )
+            db.session.commit()
+            return {"error": str(err), "status": "unavailable"}, 503
+
         passages = retrieve_passages(ctx, message)
         prompt = AssistantPrompt(
             system_instructions=_system_instructions(ctx),
@@ -268,37 +341,116 @@ def process_message(
             user_message=message,
             history=history,
             retrieved_passages=tuple(passages),
-            max_input_tokens=int(current_app.config.get("ASSISTANT_MAX_INPUT_TOKENS") or 6000),
-            max_output_tokens=int(current_app.config.get("ASSISTANT_MAX_OUTPUT_TOKENS") or 500),
+            max_input_tokens=_cfg_int("ASSISTANT_MAX_INPUT_TOKENS", 6000),
+            max_output_tokens=_cfg_int("ASSISTANT_MAX_OUTPUT_TOKENS", 500),
         )
+        if passages and getattr(provider, "_pricing", None) is not None:
+            reserve_inr = estimate_max_cost_inr(
+                prompt,
+                provider._pricing,
+                usd_to_inr=provider._usd_to_inr,
+                safety_margin=provider._safety_margin,
+            )
+
+        allowed, limit_err, month_key = reserve_usage_and_budget(
+            ctx, remote_addr=remote_addr, reserve_inr=reserve_inr
+        )
+        if not allowed:
+            audit.record(
+                "assistant.rate_limited",
+                actor_audience=ctx.audience_key,
+                actor_id=ctx.visitor_id or ctx.staff_user_id or ctx.platform_manager_id,
+                company_id=ctx.company_id,
+                detail={"scope": ctx.scope},
+            )
+            db.session.commit()
+            return {"error": limit_err or "Rate limit reached."}, 429
+
+        settled = False
         try:
-            resp = get_provider().generate(prompt)
-            outcome = "answered" if resp.sources else "no_match"
-            reply_text = resp.text
-            sources = resp.sources
-            in_tok = resp.input_tokens
-            out_tok = resp.output_tokens
-            provider_name = resp.provider_name
-        except ProviderUnavailableError:
-            outcome = "fallback"
-            provider_name = "fallback"
-            in_tok = 0
-            out_tok = 0
-            if passages:
-                reply_text = passages[0].content
-                sources = [{"title": passages[0].title, "visibility": passages[0].visibility_label}]
-            else:
-                reply_text = (
-                    "The assistant provider is unavailable right now and no matching knowledge passage was found."
+            resp = provider.generate(prompt)
+            settled = True
+        except ProviderExecutionError as err:
+            _reconcile_month_budget(
+                month_key,
+                reserved_inr=reserve_inr,
+                actual_inr=err.actual_cost_inr,
+                input_tokens=err.actual_input_tokens,
+                output_tokens=err.actual_output_tokens,
+                keep_reserved=err.unknown_usage,
+            )
+            settled = True
+            billed = (
+                err.actual_cost_inr
+                if err.actual_cost_inr is not None
+                else (reserve_inr if err.unknown_usage else Decimal("0.0000"))
+            )
+            audit.record(
+                "assistant.provider_error",
+                actor_audience=ctx.audience_key,
+                actor_id=ctx.visitor_id or ctx.staff_user_id or ctx.platform_manager_id,
+                company_id=ctx.company_id,
+                detail={
+                    "scope": ctx.scope,
+                    "error_code": err.error_code,
+                    "input_tokens": err.actual_input_tokens,
+                    "output_tokens": err.actual_output_tokens,
+                    "cost_inr": str(billed),
+                },
+            )
+            db.session.commit()
+            return {
+                "error": str(err),
+                "status": "provider_error",
+                "error_code": err.error_code,
+            }, 503
+        finally:
+            if not settled and reserve_inr > 0:
+                _reconcile_month_budget(
+                    month_key,
+                    reserved_inr=reserve_inr,
+                    actual_inr=Decimal("0.0000"),
                 )
-                sources = []
+
+        if reserve_inr > 0 or resp.input_tokens > 0 or resp.output_tokens > 0 or resp.cost_inr > 0:
+            _reconcile_month_budget(
+                month_key,
+                reserved_inr=reserve_inr,
+                actual_inr=resp.cost_inr,
+                input_tokens=resp.input_tokens,
+                output_tokens=resp.output_tokens,
+            )
+
+        outcome = "answered" if resp.sources else "no_match"
+        reply_text = resp.text
+        sources = resp.sources
+        in_tok = resp.input_tokens
+        out_tok = resp.output_tokens
+        cost_inr = resp.cost_inr
+        provider_name = resp.provider_name
         reply_role = AssistantMessageRole.ASSISTANT.value
 
     conv_token_out = None
-    if conv is not None:
+    target_conv_id = None
+    if ctx.persist_history:
+        if conv_id is None:
+            conv = AssistantConversation(
+                scope=ctx.scope,
+                company_id=ctx.company_id,
+                visitor_id=ctx.visitor_id,
+                staff_user_id=ctx.staff_user_id,
+                platform_manager_id=ctx.platform_manager_id,
+                expires_at=utcnow() + timedelta(days=ctx.retention_days),
+            )
+            db.session.add(conv)
+            db.session.flush()
+            target_conv_id = conv.id
+        else:
+            target_conv_id = conv_id
+
         db.session.add(
             AssistantMessage(
-                conversation_id=conv.id,
+                conversation_id=target_conv_id,
                 scope=ctx.scope,
                 company_id=ctx.company_id,
                 visitor_id=ctx.visitor_id,
@@ -312,7 +464,7 @@ def process_message(
         )
         db.session.add(
             AssistantMessage(
-                conversation_id=conv.id,
+                conversation_id=target_conv_id,
                 scope=ctx.scope,
                 company_id=ctx.company_id,
                 visitor_id=ctx.visitor_id,
@@ -325,21 +477,22 @@ def process_message(
                 output_tokens=out_tok,
             )
         )
-        conv_token_out = sign_conversation_token(ctx, conv.id)
+        conv_token_out = sign_conversation_token(ctx, target_conv_id)
 
     audit.record(
         "assistant.message_processed",
         actor_audience=ctx.audience_key,
         actor_id=ctx.visitor_id or ctx.staff_user_id or ctx.platform_manager_id,
         company_id=ctx.company_id,
-        target_type="assistant_conversation" if conv is not None else None,
-        target_id=conv.id if conv is not None else None,
+        target_type="assistant_conversation" if target_conv_id is not None else None,
+        target_id=target_conv_id,
         detail={
             "scope": ctx.scope,
             "provider": provider_name,
             "outcome": outcome,
             "input_tokens": in_tok,
             "output_tokens": out_tok,
+            "cost_inr": str(cost_inr),
         },
     )
     db.session.commit()

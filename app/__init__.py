@@ -53,4 +53,60 @@ def create_app(config_name: str | None = None) -> Flask:
         response.headers.setdefault("X-Frame-Options", "DENY")
         return response
 
+    @app.context_processor
+    def inject_assistant_context():
+        from flask import g
+        from sqlalchemy.exc import SQLAlchemyError
+
+        from app.ai.context import resolve_assistant_context
+        from app.models.accounts import AccountStatus
+        from app.models.assistant import AssistantScope
+        from app.models.company import CompanyStatus
+        from app.security.permissions import get_visitor
+        from app.services.recruitment import is_company_publicly_eligible
+
+        ep = request.endpoint or ""
+        try:
+            if request.blueprint == "platform" and getattr(g, "platform_manager", None) is not None:
+                return {"assistant_ctx": resolve_assistant_context(AssistantScope.PLATFORM.value)}
+            if (
+                request.blueprint in ("company", "directory")
+                and getattr(g, "staff_user", None) is not None
+                and getattr(g, "company", None) is not None
+                and g.company.status == CompanyStatus.ACTIVE.value
+                and g.staff_user.status == AccountStatus.ACTIVE.value
+            ):
+                return {"assistant_ctx": resolve_assistant_context(AssistantScope.STAFF.value)}
+            if request.blueprint == "visitor" and getattr(g, "visitor", None) is not None:
+                comp = getattr(g, "company", None)
+                slug = (
+                    comp.slug
+                    if comp is not None and is_company_publicly_eligible(comp)
+                    else None
+                )
+                return {
+                    "assistant_ctx": resolve_assistant_context(
+                        AssistantScope.VISITOR.value, company_slug=slug
+                    )
+                }
+            if ep == "public.company_page":
+                comp = getattr(g, "company", None)
+                if comp is not None and is_company_publicly_eligible(comp):
+                    if get_visitor() is not None:
+                        return {
+                            "assistant_ctx": resolve_assistant_context(
+                                AssistantScope.VISITOR.value, company_slug=comp.slug
+                            )
+                        }
+                    return {
+                        "assistant_ctx": resolve_assistant_context(
+                            AssistantScope.PUBLIC_COMPANY.value, company_slug=comp.slug
+                        )
+                    }
+            if request.blueprint == "public":
+                return {"assistant_ctx": resolve_assistant_context(AssistantScope.PUBLIC_SITE.value)}
+        except (SQLAlchemyError, RuntimeError, ValueError):
+            return {"assistant_ctx": None}
+        return {"assistant_ctx": None}
+
     return app

@@ -26,7 +26,10 @@
   'Not selected':'rejected',
   'Published':'approved',
   'Draft':'cancelled',
-  'Closed':'cancelled'
+  'Closed':'cancelled',
+  'Public':'approved',
+  'Visitor':'reschedule',
+  'Staff only':'cancelled'
 } %}
 <span class="chip chip-{{ css.get(status, 'cancelled') }}">{{ status }}</span>
 {% endmacro %}

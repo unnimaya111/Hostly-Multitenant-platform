@@ -17,9 +17,20 @@ from flask import (
 from sqlalchemy import func, select
 from sqlalchemy.orm import joinedload
 
+from app.ai.context import resolve_assistant_context
+from app.ai.service import (
+    VISIBILITY_OPTIONS,
+    create_knowledge_item,
+    get_company_knowledge_item,
+    handle_assistant_request,
+    list_company_knowledge,
+    toggle_knowledge_item,
+    update_knowledge_item,
+)
 from app.extensions import db, limiter
 from app.models.accounts import AccountStatus, StaffRole, StaffUser, TokenPurpose
 from app.models.appointments import Appointment, AppointmentStatus
+from app.models.assistant import AssistantScope, KnowledgeVisibility
 from app.models.base import utcnow
 from app.models.company import ApplicationReview, CompanyStatus, ReviewAction
 from app.models.directory import Department, Employee
@@ -455,6 +466,7 @@ def workspace_context(active: str) -> dict:
             {"group": "Directory", "key": "staffing", "label": "Staffing", "href": url_for("company.staffing")},
             {"group": "Directory", "key": "receptionists", "label": "Receptionists", "href": url_for("company.receptionists")},
             {"group": "Setup", "key": "hours", "label": "Hours & holidays", "href": url_for("company.hours")},
+            {"group": "Setup", "key": "knowledge", "label": "Knowledge", "href": url_for("company.knowledge_list")},
             {"group": "Setup", "key": "password", "label": "Password", "href": url_for("company.change_password")},
         ]
     else:
@@ -1471,6 +1483,102 @@ def recruitment_general_cv_setting():
         "success",
     )
     return redirect(url_for("company.recruitment_home", tab="vacancies"))
+
+
+@bp.post("/app/assistant/message")
+@staff_required()
+def assistant_message():
+    """Company staff assistant endpoint (staff_users of this active company only)."""
+    ctx = resolve_assistant_context(AssistantScope.STAFF.value)
+    return handle_assistant_request(ctx)
+
+
+@bp.route("/app/knowledge", methods=["GET", "POST"])
+@staff_required(StaffRole.COMPANY_ADMIN.value)
+def knowledge_list():
+    """Company Admin management of Public, Visitor, and Staff-only knowledge items."""
+    form = {
+        "title": "",
+        "visibility": KnowledgeVisibility.PUBLIC.value,
+        "content": "",
+        "is_active": True,
+    }
+    errors: dict[str, str] = {}
+    if request.method == "POST":
+        form = {
+            "title": request.form.get("title", ""),
+            "visibility": request.form.get("visibility", KnowledgeVisibility.PUBLIC.value),
+            "content": request.form.get("content", ""),
+            "is_active": request.form.get("is_active") == "on",
+        }
+        item, errors = create_knowledge_item(g.company, g.staff_user, request.form)
+        if item is not None and not errors:
+            flash(f"Knowledge item '{item.title}' added ({item.visibility_label}).", "success")
+            return redirect(url_for("company.knowledge_list"))
+
+    items = list_company_knowledge(g.company, g.staff_user)
+    return render_template(
+        "company/knowledge.html",
+        items=items,
+        form=form,
+        errors=errors,
+        editing=None,
+        visibility_options=VISIBILITY_OPTIONS,
+        when=_when,
+        **workspace_context("knowledge"),
+    ), (422 if errors else 200)
+
+
+@bp.route("/app/knowledge/<uuid:item_id>/edit", methods=["GET", "POST"])
+@staff_required(StaffRole.COMPANY_ADMIN.value)
+def knowledge_edit(item_id):
+    item = get_company_knowledge_item(g.company, g.staff_user, item_id)
+    if item is None:
+        abort(404)
+    form = {
+        "title": item.title,
+        "visibility": item.visibility,
+        "content": item.content,
+        "is_active": item.is_active,
+    }
+    errors: dict[str, str] = {}
+    if request.method == "POST":
+        form = {
+            "title": request.form.get("title", ""),
+            "visibility": request.form.get("visibility", item.visibility),
+            "content": request.form.get("content", ""),
+            "is_active": request.form.get("is_active") == "on",
+        }
+        errors = update_knowledge_item(g.company, g.staff_user, item, request.form)
+        if not errors:
+            flash(f"Knowledge item '{item.title}' updated.", "success")
+            return redirect(url_for("company.knowledge_list"))
+
+    items = list_company_knowledge(g.company, g.staff_user)
+    return render_template(
+        "company/knowledge.html",
+        items=items,
+        form=form,
+        errors=errors,
+        editing=item,
+        visibility_options=VISIBILITY_OPTIONS,
+        when=_when,
+        **workspace_context("knowledge"),
+    ), (422 if errors else 200)
+
+
+@bp.post("/app/knowledge/<uuid:item_id>/toggle")
+@staff_required(StaffRole.COMPANY_ADMIN.value)
+def knowledge_toggle(item_id):
+    item = get_company_knowledge_item(g.company, g.staff_user, item_id)
+    if item is None:
+        abort(404)
+    is_active = toggle_knowledge_item(g.company, g.staff_user, item)
+    flash(
+        f"Knowledge item '{item.title}' {'activated' if is_active else 'deactivated'}.",
+        "success",
+    )
+    return redirect(url_for("company.knowledge_list"))
 
 
 @bp.route("/app/receptionists/<uuid:user_id>/reset", methods=["GET", "POST"])

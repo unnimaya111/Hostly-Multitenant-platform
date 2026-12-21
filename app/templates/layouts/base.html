@@ -10,9 +10,11 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/components.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/layouts.css') }}">
   <script defer src="{{ url_for('static', filename='js/app.js') }}"></script>
+  <script defer src="{{ url_for('static', filename='js/assistant.js') }}"></script>
 </head>
 <body class="{% block body_class %}{% endblock %}">
   <a class="skip-link" href="#main">Skip to content</a>
-  {% block body %}{% endblock %}
+  <div class="ha-page-wrap">{% block body %}{% endblock %}</div>
+  {% if assistant_ctx %}{% include "components/_assistant_panel.html" %}{% endif %}
 </body>
 </html>

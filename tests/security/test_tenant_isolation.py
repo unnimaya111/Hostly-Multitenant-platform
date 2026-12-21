@@ -7,10 +7,14 @@ from app.extensions import db
 from app.models import (
     Appointment,
     AppointmentHistory,
+    AssistantConversation,
+    AssistantMessage,
+    AssistantUsage,
     AuditLog,
     CompanyApplication,
     CompanyHoliday,
     CompanyHour,
+    CompanyKnowledgeItem,
     Department,
     Employee,
     JobApplication,
@@ -20,7 +24,14 @@ from app.models import (
     StaffUser,
     VisitorNotification,
 )
-from app.security.tenancy import platform_context, tenant_context, visitor_context
+from app.models.base import utcnow
+from app.security.tenancy import (
+    assistant_usage_context,
+    platform_context,
+    staff_context,
+    tenant_context,
+    visitor_context,
+)
 from tests.conftest import login_platform, login_staff
 
 
@@ -455,3 +466,248 @@ def test_recruitment_rls_composite_fks_and_d2_isolation(app, two_companies, seed
         assert db.session.scalars(select(JobVacancy)).all() == []
         assert db.session.scalars(select(JobApplication)).all() == []
         assert db.session.scalars(select(JobApplicationFile)).all() == []
+
+
+def test_stage8_1_assistant_rls_isolation(app, two_companies, seed):
+    a, b = two_companies
+    va = seed.visitor("ai_va@example.test", "AI Visitor A")
+    vb = seed.visitor("ai_vb@example.test", "AI Visitor B")
+    pm = seed.manager("ai_pm@hostly.test")
+    pm2 = seed.manager("ai_pm2@hostly.test")
+
+    with app.app_context():
+        with tenant_context(a):
+            staff_a1 = db.session.scalar(
+                select(StaffUser.id).where(StaffUser.company_id == a, StaffUser.email == "admin@a.test")
+            )
+            staff_a2 = db.session.scalar(
+                select(StaffUser.id).where(StaffUser.company_id == a, StaffUser.email == "desk@a.test")
+            )
+            db.session.add(
+                CompanyKnowledgeItem(
+                    company_id=a,
+                    title="Alpha Public",
+                    content="Public guide for A",
+                    visibility="public",
+                    created_by_staff_id=staff_a1,
+                )
+            )
+            db.session.commit()
+
+        with tenant_context(b):
+            db.session.add(
+                CompanyKnowledgeItem(
+                    company_id=b,
+                    title="Beta Public",
+                    content="Public guide for B",
+                    visibility="public",
+                )
+            )
+            db.session.commit()
+
+        expires_v = utcnow()
+        with visitor_context(va):
+            cv_a = AssistantConversation(scope="visitor", visitor_id=va, company_id=a, expires_at=expires_v)
+            db.session.add(cv_a)
+            db.session.flush()
+            cv_a_id = cv_a.id
+            db.session.add(
+                AssistantMessage(
+                    conversation_id=cv_a_id,
+                    scope="visitor",
+                    visitor_id=va,
+                    company_id=a,
+                    role="user",
+                    content="Visitor A secret question",
+                )
+            )
+            db.session.commit()
+
+        with staff_context(a, staff_a1):
+            cs_a = AssistantConversation(scope="staff", company_id=a, staff_user_id=staff_a1, expires_at=expires_v)
+            db.session.add(cs_a)
+            db.session.flush()
+            cs_a_id = cs_a.id
+            db.session.add(
+                AssistantMessage(
+                    conversation_id=cs_a_id,
+                    scope="staff",
+                    company_id=a,
+                    staff_user_id=staff_a1,
+                    role="user",
+                    content="Staff A1 question",
+                )
+            )
+            db.session.commit()
+
+        with platform_context(pm):
+            cp = AssistantConversation(scope="platform", platform_manager_id=pm, expires_at=expires_v)
+            db.session.add(cp)
+            db.session.flush()
+            cp_id = cp.id
+            db.session.add(
+                AssistantMessage(
+                    conversation_id=cp_id,
+                    scope="platform",
+                    platform_manager_id=pm,
+                    role="user",
+                    content="Platform note",
+                )
+            )
+            db.session.commit()
+
+        # Knowledge isolated by company + direct SQL negative write across companies
+        with tenant_context(a):
+            assert [k.title for k in db.session.scalars(select(CompanyKnowledgeItem))] == ["Alpha Public"]
+        with tenant_context(b):
+            assert [k.title for k in db.session.scalars(select(CompanyKnowledgeItem))] == ["Beta Public"]
+            db.session.add(
+                CompanyKnowledgeItem(
+                    company_id=a,
+                    title="Cross Write Fail",
+                    content="Blocked by RLS",
+                    visibility="public",
+                )
+            )
+            with pytest.raises(exc.DBAPIError, match="row-level security"):
+                db.session.flush()
+            db.session.rollback()
+
+        # Staff chat & messages isolated per-staff-user even within same company
+        with staff_context(a, staff_a1):
+            assert len(db.session.scalars(select(AssistantConversation)).all()) == 1
+            assert len(db.session.scalars(select(AssistantMessage)).all()) == 1
+        with staff_context(a, staff_a2):
+            assert db.session.scalars(select(AssistantConversation)).all() == []
+            assert db.session.scalars(select(AssistantMessage)).all() == []
+            db.session.add(
+                AssistantMessage(
+                    conversation_id=cs_a_id,
+                    scope="staff",
+                    company_id=a,
+                    staff_user_id=staff_a1,
+                    role="user",
+                    content="Forged staff message",
+                )
+            )
+            with pytest.raises(exc.DBAPIError, match="row-level security"):
+                db.session.flush()
+            db.session.rollback()
+
+        # Visitor B sees zero conversations/messages of Visitor A and cannot insert under Visitor A
+        with visitor_context(va):
+            assert len(db.session.scalars(select(AssistantConversation)).all()) == 1
+            assert len(db.session.scalars(select(AssistantMessage)).all()) == 1
+        with visitor_context(vb):
+            assert db.session.scalars(select(AssistantConversation)).all() == []
+            assert db.session.scalars(select(AssistantMessage)).all() == []
+            db.session.add(
+                AssistantMessage(
+                    conversation_id=cv_a_id,
+                    scope="visitor",
+                    visitor_id=va,
+                    company_id=a,
+                    role="user",
+                    content="Forged visitor message",
+                )
+            )
+            with pytest.raises(exc.DBAPIError, match="row-level security"):
+                db.session.flush()
+            db.session.rollback()
+
+        # Platform context WITHOUT manager_id cannot read/write any platform chats (tightened OWNER_MATCH)
+        with platform_context():
+            assert db.session.scalars(select(CompanyKnowledgeItem)).all() == []
+            assert db.session.scalars(select(AssistantConversation)).all() == []
+            assert db.session.scalars(select(AssistantMessage)).all() == []
+            db.session.add(
+                AssistantConversation(scope="platform", platform_manager_id=pm, expires_at=expires_v)
+            )
+            with pytest.raises(exc.DBAPIError, match="row-level security"):
+                db.session.flush()
+            db.session.rollback()
+
+        # Platform Manager 2 sees zero chats/messages of Platform Manager 1 and cannot write for pm1
+        with platform_context(pm2):
+            assert db.session.scalars(select(AssistantConversation)).all() == []
+            assert db.session.scalars(select(AssistantMessage)).all() == []
+            db.session.add(
+                AssistantMessage(
+                    conversation_id=cp_id,
+                    scope="platform",
+                    platform_manager_id=pm,
+                    role="user",
+                    content="Cross PM message",
+                )
+            )
+            with pytest.raises(exc.DBAPIError, match="row-level security"):
+                db.session.flush()
+            db.session.rollback()
+
+        # D2 Platform context with verified manager sees only own platform chats, zero tenant/visitor/staff data
+        with platform_context(pm):
+            assert db.session.scalars(select(CompanyKnowledgeItem)).all() == []
+            convs = db.session.scalars(select(AssistantConversation)).all()
+            assert len(convs) == 1 and convs[0].scope == "platform"
+            db.session.add(
+                CompanyKnowledgeItem(
+                    company_id=a,
+                    title="Platform Write Fail",
+                    content="Blocked by RLS",
+                    visibility="public",
+                )
+            )
+            with pytest.raises(exc.DBAPIError, match="row-level security"):
+                db.session.flush()
+            db.session.rollback()
+
+        # Usage counters: global user/platform buckets hidden from tenants; company_day isolated by company_id
+        with assistant_usage_context():
+            db.session.add_all([
+                AssistantUsage(
+                    bucket_type="company_day",
+                    bucket_key=str(a),
+                    period_key="2026-12-21",
+                    company_id=a,
+                    message_count=3,
+                ),
+                AssistantUsage(
+                    bucket_type="user_hour",
+                    bucket_key=f"visitor:{va}",
+                    period_key="2026-12-21T10",
+                    company_id=None,
+                    message_count=2,
+                ),
+                AssistantUsage(
+                    bucket_type="platform_month",
+                    bucket_key="global",
+                    period_key="2026-12",
+                    company_id=None,
+                    message_count=5,
+                ),
+            ])
+            db.session.commit()
+
+        with tenant_context(a):
+            rows_a = db.session.scalars(select(AssistantUsage)).all()
+            assert [r.bucket_type for r in rows_a] == ["company_day"]
+        with tenant_context(b):
+            assert db.session.scalars(select(AssistantUsage)).all() == []
+            db.session.add(
+                AssistantUsage(
+                    bucket_type="platform_month",
+                    bucket_key="global",
+                    period_key="2026-13",
+                    company_id=None,
+                    message_count=1,
+                )
+            )
+            with pytest.raises(exc.DBAPIError, match="row-level security"):
+                db.session.flush()
+            db.session.rollback()
+
+        # Unscoped context sees zero rows across all Stage 8.1 tables
+        assert db.session.scalars(select(AssistantUsage)).all() == []
+        assert db.session.scalars(select(CompanyKnowledgeItem)).all() == []
+        assert db.session.scalars(select(AssistantConversation)).all() == []
+        assert db.session.scalars(select(AssistantMessage)).all() == []

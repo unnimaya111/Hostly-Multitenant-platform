@@ -15,7 +15,10 @@ from flask import (
 )
 from sqlalchemy import func, or_, select
 
+from app.ai.context import resolve_assistant_context
+from app.ai.service import handle_assistant_request
 from app.extensions import db, limiter
+from app.models.assistant import AssistantScope
 from app.models.company import ApplicationStatus, Company, CompanyApplication, CompanyStatus
 from app.security.permissions import get_visitor
 from app.security.tenancy import resolve_company, tenant_context
@@ -384,3 +387,17 @@ def design_preview():
     if not (current_app.debug or current_app.testing):
         abort(404)
     return render_template("dev/design.html")
+
+
+@bp.post("/assistant/message")
+def assistant_message():
+    """Stateless public-site assistant endpoint (no stored conversation)."""
+    ctx = resolve_assistant_context(AssistantScope.PUBLIC_SITE.value)
+    return handle_assistant_request(ctx)
+
+
+@bp.post("/c/<slug>/public/assistant/message")
+def company_assistant_message(slug: str):
+    """Stateless public company page assistant endpoint (Public items only)."""
+    ctx = resolve_assistant_context(AssistantScope.PUBLIC_COMPANY.value, company_slug=slug)
+    return handle_assistant_request(ctx)

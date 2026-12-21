@@ -1,0 +1,70 @@
+{% extends "layouts/workspace.html" %}
+{% from "components/macros.html" import field, select_field, textarea_field, flash_messages, status_chip, active_chip, empty_state %}
+{% block title %}Knowledge | {{ company_name }}{% endblock %}
+{% block content %}
+<div class="stack">
+  <div>
+    <h1>Company knowledge</h1>
+    <p class="muted">Create and manage approved FAQ and guidance items for {{ company_name }}. The server strictly filters items by Public, Visitor, or Staff only visibility before retrieval.</p>
+  </div>
+  {{ flash_messages() }}
+
+  <section class="panel form-panel stack" aria-labelledby="knowledge-form-title">
+    <div class="section-head">
+      <div>
+        <h2 id="knowledge-form-title">{{ 'Edit knowledge item' if editing else 'Add knowledge item' }}</h2>
+        <p class="muted">Do not paste CVs, passwords, or private applicant records into knowledge items.</p>
+      </div>
+      {% if editing %}
+        <a class="btn btn-secondary btn-sm" href="{{ url_for('company.knowledge_list') }}">Cancel edit</a>
+      {% endif %}
+    </div>
+
+    <form class="form" method="post" action="{{ url_for('company.knowledge_edit', item_id=editing.id) if editing else url_for('company.knowledge_list') }}" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      {{ field('Title', 'title', value=form.get('title', ''), error=errors.get('title', ''), hint='Short topic heading, e.g. Opening hours or Visitor parking.', required=True) }}
+      {{ select_field('Visibility', 'visibility', visibility_options, selected=form.get('visibility', 'public'), error=errors.get('visibility', ''), required=True, hint='Controls which audiences may retrieve this item.') }}
+      {{ textarea_field('Answer content', 'content', rows=4, value=form.get('content', ''), error=errors.get('content', ''), hint='Plain factual guidance shown to authorised audiences.', required=True) }}
+      <div class="field">
+        <label class="dept-option">
+          <input type="checkbox" name="is_active" value="on"{% if form.get('is_active') %} checked{% endif %}>
+          <span>Active (searchable by the assistant)</span>
+        </label>
+      </div>
+      <div class="row-actions">
+        <button class="btn btn-primary" type="submit">{{ 'Save changes' if editing else 'Add knowledge item' }}</button>
+      </div>
+    </form>
+  </section>
+
+  {% if items %}
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th>Topic</th><th>Visibility</th><th>Status</th><th>Updated</th><th>Actions</th></tr></thead>
+    <tbody>
+    {% for item in items %}
+      <tr>
+        <td>
+          <strong>{{ item.title }}</strong>
+          <br><span class="hint">{{ item.content[:140] }}{% if item.content|length > 140 %}…{% endif %}</span>
+        </td>
+        <td>{{ status_chip(item.visibility_label) }}</td>
+        <td>{{ active_chip(item.is_active) }}</td>
+        <td class="num">{{ when(item.updated_at) }}</td>
+        <td>
+          <div class="row-actions">
+            <a class="btn btn-secondary btn-sm" href="{{ url_for('company.knowledge_edit', item_id=item.id) }}">Edit</a>
+            <form method="post" action="{{ url_for('company.knowledge_toggle', item_id=item.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button class="btn btn-secondary btn-sm" type="submit">{{ 'Deactivate' if item.is_active else 'Activate' }}</button>
+            </form>
+          </div>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}
+  <div class="panel">{{ empty_state('No company knowledge items yet', 'Add Public, Visitor, or Staff only knowledge items above for PostgreSQL full-text retrieval.') }}</div>
+  {% endif %}
+</div>
+{% endblock %}

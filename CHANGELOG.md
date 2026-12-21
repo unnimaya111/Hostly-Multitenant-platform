@@ -2,6 +2,20 @@
 
 All notable changes to Hostly are recorded by stage.
 
+## Stage 8.1 — Unified AI Assistant Foundation (Gateway, Retrieval & Rate Limits)
+
+- Added additive Alembic migration `65a91b7e6ea6` (`stage8_1_assistant_foundation`, chained after `106e6d51009b`; left unapplied on `hostly` until manual backup and review):
+  - Added `company_knowledge_items` (`public`, `visitor`, `staff_only` visibilities, active toggle, generated PostgreSQL `TSVECTOR` + GIN index `ix_company_knowledge_search`, composite FK to `staff_users`, and forced RLS isolating knowledge rows strictly to `app.company_id`).
+  - Added `assistant_conversations` (`visitor` 30-day / `staff` 90-day / `platform` 90-day retention windows; public website & public company scopes strictly rejected at DB CHECK level) and `assistant_messages` with owner-scoped forced RLS (`app.visitor_id`, `app.staff_user_id` + `app.company_id`, `app.is_platform`).
+  - Added `assistant_usage` for cross-worker atomic PostgreSQL rate limiting (`20/hr/user`, `100/day/user`, `1000/day/company`) and `₹500` monthly budget tracking (`assistant_usage_context()`).
+- **Gateway, Context Resolver, Guardrails & Retrieval (`app/ai/*`, `app/config.py`, `app/security/tenancy.py`, `app/security/permissions.py`):**
+  - Implemented provider-independent `AIProvider` gateway (`app/ai/gateway.py`) and deterministic offline `FakeAIProvider` (`app/ai/fake_provider.py`) with safe fallback when live Gemini (`Stage 8.2`) is not configured.
+  - Added verified session + URL context resolver (`app/ai/context.py`) with signed `conversation_token` binding and static versioned Hostly guides (`app/ai/docs.py`).
+  - Implemented pre-retrieval prompt-injection, CV-exclusion, cross-tenant, and role refusal checks plus visibility-filtered PostgreSQL full-text search (`app/ai/retrieval.py`), atomic PostgreSQL `SELECT ... FOR UPDATE` usage/budget limits (`app/ai/service.py`), and metadata-only audit logging.
+- **Scope-Matched Endpoints, Knowledge CRUD & CSP-Safe UI (`app/web/*`, `app/__init__.py`, `app/templates/*`, `app/static/js/assistant.js`, `app/static/css/components.css`):**
+  - Preserved strict cookie paths (`/platform`, `/c`, `/`) by wiring thin scope-matched assistant endpoints (`public.assistant_message`, `public.company_assistant_message`, `visitor.assistant_message`, `visitor.company_assistant_message`, `company.assistant_message`, `platform.assistant_message`) plus Company Admin `/c/<slug>/app/knowledge` management.
+  - Added CSP-compliant Lagoon/plum floating Ask Hostly launcher & accessible drawer UI (`_assistant_panel.html`, external `assistant.js` with safe `textContent` rendering, and light/dark mode styles).
+
 ## Stage 6 — Reception Desk, Appointment Check-In, Walk-Ins & Visit Management
 
 - Preserved applied migration `e4f8a2b91c30` (`stage6_qr_passes_and_visits`) and added reversible cleanup migration `f8a1c3d72b90` (`stage6b_drop_visitor_passes`, chained after `e4f8a2b91c30`; left unapplied on `hostly` until manual backup and review) to drop unused `visitor_passes` while retaining `visits`:

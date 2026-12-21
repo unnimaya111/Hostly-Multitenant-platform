@@ -15,6 +15,8 @@ from flask import (
 )
 from sqlalchemy import func, select
 
+from app.ai.context import resolve_assistant_context
+from app.ai.service import handle_assistant_request
 from app.extensions import db, limiter
 from app.models.accounts import (
     PlatformManager,
@@ -23,6 +25,7 @@ from app.models.accounts import (
     StaffUser,
     TokenPurpose,
 )
+from app.models.assistant import AssistantScope
 from app.models.company import (
     ApplicationDocument,
     ApplicationStatus,
@@ -702,3 +705,11 @@ def change_password():
         errors=errors,
         **_platform_context("password"),
     ), (422 if errors else 200)
+
+
+@bp.post("/assistant/message")
+@platform_required
+def assistant_message():
+    """Platform Manager assistant endpoint."""
+    ctx = resolve_assistant_context(AssistantScope.PLATFORM.value)
+    return handle_assistant_request(ctx)

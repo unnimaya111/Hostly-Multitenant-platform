@@ -1,0 +1,47 @@
+<button class="ha-fab" id="ha-fab" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="ha-panel">
+  <span class="ha-fab-mark" aria-hidden="true">AI</span>
+  <span class="ha-fab-lbl">Ask Hostly</span>
+</button>
+<aside
+  class="ha-panel"
+  id="ha-panel"
+  role="dialog"
+  aria-label="Hostly AI Assistant"
+  data-endpoint="{{ assistant_ctx.endpoint }}"
+  data-csrf="{{ csrf_token() }}"
+  data-persisted="{{ 'true' if assistant_ctx.persist_history else 'false' }}"
+  hidden
+>
+  <div class="ha-h">
+    <span class="ha-h-badge" aria-hidden="true">AI</span>
+    <strong>Hostly AI Assistant</strong>
+    <span class="ha-sp"></span>
+    <button id="ha-close" type="button" aria-label="Close assistant">×</button>
+  </div>
+  <div class="ha-ctx">
+    <span>{{ assistant_ctx.context_tag }}</span>
+    <button id="ha-acc-btn" type="button" aria-expanded="false" aria-controls="ha-acc">What can I access?</button>
+  </div>
+  <div class="ha-acc" id="ha-acc" hidden>
+    <strong>I can use</strong>
+    <ul>{% for item in assistant_ctx.can_access %}<li>{{ item }}</li>{% endfor %}</ul>
+    <strong>I cannot access</strong>
+    <ul>{% for item in assistant_ctx.cannot_access %}<li>{{ item }}</li>{% endfor %}</ul>
+    <p class="hint">The server resolves permissions before anything reaches the assistant.</p>
+  </div>
+  <div class="ha-log" id="ha-log" role="log" aria-live="polite">
+    <div class="ha-m a">{{ assistant_ctx.greeting }}</div>
+  </div>
+  <div class="ha-chips" id="ha-chips">
+    {% for prompt in assistant_ctx.quick_prompts %}
+      <button type="button" data-ha-prompt="{{ prompt }}">{{ prompt }}</button>
+    {% endfor %}
+  </div>
+  <div class="ha-comp" id="ha-form" role="group" aria-label="Message assistant">
+    <input id="ha-input" type="text" placeholder="Type a message" aria-label="Message" maxlength="1000" autocomplete="off">
+    <button id="ha-send" type="button" aria-label="Send">➤</button>
+  </div>
+  <div class="ha-foot">
+    <span>{% if assistant_ctx.persist_history %}Stored up to {{ assistant_ctx.retention_days }} days for your account.{% else %}Stateless assistant · Not stored.{% endif %}</span>
+  </div>
+</aside>

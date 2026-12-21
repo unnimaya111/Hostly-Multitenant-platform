@@ -16,8 +16,11 @@ from flask import (
 from sqlalchemy import select
 from sqlalchemy.orm import joinedload
 
+from app.ai.context import resolve_assistant_context
+from app.ai.service import handle_assistant_request
 from app.extensions import db, limiter
 from app.models.appointments import Appointment
+from app.models.assistant import AssistantScope
 from app.models.visits import Visit
 from app.security.auth import (
     COOKIES,
@@ -321,6 +324,7 @@ def company_entry(slug: str):
     company, details = visitors.active_company_entry_context(slug)
     if company is None or details is None:
         abort(404)
+    g.company = company
 
     errors: dict[str, str] = {}
     form_purpose = ""
@@ -609,3 +613,19 @@ def application_detail(application_id):
         application=application,
         **_visitor_workspace_context("dashboard"),
     )
+
+
+@bp.post("/assistant/message")
+@visitor_required
+def assistant_message():
+    """Signed-in visitor assistant endpoint."""
+    ctx = resolve_assistant_context(AssistantScope.VISITOR.value)
+    return handle_assistant_request(ctx)
+
+
+@bp.post("/companies/<slug>/assistant/message")
+@visitor_required
+def company_assistant_message(slug: str):
+    """Signed-in visitor assistant scoped to one approved company (Public + Visitor items)."""
+    ctx = resolve_assistant_context(AssistantScope.VISITOR.value, company_slug=slug)
+    return handle_assistant_request(ctx)

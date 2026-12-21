@@ -313,7 +313,7 @@ def test_lagoon_hero_monograms_and_strict_csp(client, seed):
 
     for path in PUBLIC_PAGES:
         body = client.get(path).get_data(as_text=True)
-        assert "Ask Hostly" not in body and 'class="fab"' not in body
+        assert 'id="ha-fab"' in body and "Ask Hostly" in body and 'id="ha-panel"' in body and 'class="fab"' not in body
 
     seed.company(slug="lagoon-co", status="active", name="Lagoon Works")
     search_html = client.get("/companies?q=Lagoon").get_data(as_text=True)

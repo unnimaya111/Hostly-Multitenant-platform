@@ -15,6 +15,15 @@ from app.models.appointments import (  # noqa: F401
     AppointmentStatus,
     VisitorNotification,
 )
+from app.models.assistant import (  # noqa: F401
+    AssistantConversation,
+    AssistantMessage,
+    AssistantMessageRole,
+    AssistantScope,
+    AssistantUsage,
+    CompanyKnowledgeItem,
+    KnowledgeVisibility,
+)
 from app.models.base import TenantMixin, TimestampMixin, UUIDMixin  # noqa: F401
 from app.models.company import (  # noqa: F401
     ApplicationDocument,

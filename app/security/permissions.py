@@ -7,7 +7,7 @@ from app.extensions import db
 from app.models.accounts import AccountStatus, PlatformManager, StaffRole, StaffUser, Visitor
 from app.models.company import CompanyStatus
 from app.security.auth import COOKIES, end_session, load_session
-from app.security.tenancy import grant_platform_access, set_visitor
+from app.security.tenancy import grant_platform_access, set_staff_user, set_visitor
 from app.services import audit
 
 
@@ -34,7 +34,7 @@ def platform_required(view):
                 flash("Your session ended or expired. Please sign in again.", "error")
             return redirect(url_for("platform.login"))
         g.platform_manager = manager
-        grant_platform_access()
+        grant_platform_access(manager.id)
         return view(*args, **kwargs)
 
     return wrapped
@@ -152,6 +152,7 @@ def staff_required(*roles: str):
                 db.session.commit()
                 abort(403)
             g.staff_user = user
+            set_staff_user(user.id)
             if (
                 getattr(user, "must_change_password", False)
                 and request.endpoint not in ("company.change_password", "company.logout")

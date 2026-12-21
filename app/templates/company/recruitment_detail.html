@@ -1,0 +1,80 @@
+{% extends "layouts/workspace.html" %}
+{% from "components/macros.html" import select_field, textarea_field, flash_messages, status_chip %}
+{% block title %}{{ application.reference }} | Recruitment | {{ company_name }}{% endblock %}
+{% block content %}
+<div class="stack">
+  <div class="section-head">
+    <div>
+      <h1>{{ application.applicant_name }}</h1>
+      <p class="muted">{{ application.target_title }} · Reference <span class="num">{{ application.reference }}</span></p>
+    </div>
+    {{ status_chip(application.status) }}
+  </div>
+  {{ flash_messages() }}
+
+  <div class="g g-2">
+    <section class="panel stack">
+      <h2>Applicant &amp; CV</h2>
+      <dl class="detail-list">
+        <dt>Applicant</dt><dd>{{ application.applicant_name }}</dd>
+        <dt>Email</dt><dd>{{ application.applicant_email }}</dd>
+        <dt>Phone</dt><dd class="num">{{ application.applicant_phone or '—' }}</dd>
+        <dt>Submission type</dt><dd>{{ 'General interest' if application.is_general_interest else 'Vacancy application' }}</dd>
+        <dt>Submitted</dt><dd class="num">{{ when(application.created_at) }}</dd>
+        {% if application.cover_note %}
+        <dt>Cover note</dt><dd>{{ application.cover_note }}</dd>
+        {% endif %}
+        {% if application.cv_file %}
+        <dt>CV file</dt>
+        <dd>
+          {{ application.cv_file.original_filename }} ({{ (application.cv_file.size_bytes / 1024)|round(1) }} KB)
+          {% if application.cv_file.is_purged %}
+            <br><span class="chip chip-cancelled">Purged {{ when(application.cv_file.purged_at) }}</span>
+          {% else %}
+            <div class="row-actions">
+              <a class="btn btn-secondary btn-sm" href="{{ url_for('company.recruitment_cv_download', application_id=application.id) }}">Download CV</a>
+            </div>
+          {% endif %}
+        </dd>
+        {% endif %}
+      </dl>
+      <div><a class="btn btn-secondary btn-sm" href="{{ url_for('company.recruitment_home', tab='applications') }}">Back to applications</a></div>
+    </section>
+
+    <section class="panel stack">
+      <h2>Update status &amp; message applicant</h2>
+      {% if errors.get('_form') %}<div class="alert alert-error" role="alert">{{ errors.get('_form') }}</div>{% endif %}
+      <form method="post" action="{{ url_for('company.recruitment_application_update', application_id=application.id) }}" class="stack" novalidate>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {{ select_field('Status', 'status', review_statuses, form.get('status', application.status), error=errors.get('status', '')) }}
+        {{ textarea_field('Message to applicant (optional)', 'message', rows=4, value=form.get('message', ''), error=errors.get('message', ''), hint='Messages are visible to the applicant and create an in-app notification.') }}
+        <div><button class="btn btn-primary" type="submit">Save update</button></div>
+      </form>
+      {% if application.status == 'Not selected' %}
+      <p class="hint">Closed on {{ when(application.closed_at) }}. Physical CV will be purged 90 days after closure while preserving this record.</p>
+      {% endif %}
+    </section>
+  </div>
+
+  <section class="panel stack">
+    <h2>History &amp; applicant messages</h2>
+    {% if application.updates %}
+    <div class="table-wrap"><table class="table">
+      <thead><tr><th>When</th><th>Event</th><th>Status</th><th>Message</th></tr></thead>
+      <tbody>
+      {% for u in application.updates %}
+        <tr>
+          <td class="num">{{ when(u.created_at) }}</td>
+          <td>{{ 'Staff message' if u.kind == 'message' else ('Status update' if u.kind == 'status_changed' else 'Submitted') }}</td>
+          <td>{% if u.to_status %}{{ status_chip(u.to_status) }}{% else %}—{% endif %}</td>
+          <td>{{ u.message or '—' }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    {% else %}
+    <p class="muted">No updates recorded yet.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

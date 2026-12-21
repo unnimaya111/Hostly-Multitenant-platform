@@ -19,7 +19,7 @@ from app.extensions import db, limiter
 from app.models.company import ApplicationStatus, Company, CompanyApplication, CompanyStatus
 from app.security.permissions import get_visitor
 from app.security.tenancy import resolve_company, tenant_context
-from app.services import onboarding
+from app.services import onboarding, recruitment
 from app.services.directory import like_pattern
 from app.services.staff_accounts import no_store
 
@@ -160,11 +160,54 @@ def company_page(slug):
     company = resolve_company(slug)
     if company.status != CompanyStatus.ACTIVE.value:
         abort(404)
+    vacancies = recruitment.list_company_public_vacancies(company)
     return render_template(
         "public/company.html",
         company=company,
         logo_url=_public_logo_url(company),
         visitor=get_visitor(),
+        vacancies=vacancies,
+    )
+
+
+@bp.get("/jobs")
+@limiter.limit("30 per minute")
+def jobs():
+    """Public job listings displaying published vacancies belonging only to active companies."""
+    raw_q = request.args.get("q")
+    q = " ".join(raw_q.split())[:100] if raw_q is not None else ""
+    company_slug = (request.args.get("company") or "").strip().lower()[:63]
+    vacancies = recruitment.list_public_vacancies(
+        query_text=q or None,
+        company_slug=company_slug or None,
+    )
+    return render_template(
+        "public/jobs.html",
+        q=q,
+        company_slug=company_slug,
+        vacancies=vacancies,
+        visitor=get_visitor(),
+    )
+
+
+@bp.get("/jobs/<uuid:vacancy_id>")
+def job_detail(vacancy_id):
+    """Public vacancy detail page; applying enforces global visitor authentication."""
+    company, vacancy = recruitment.get_public_vacancy(vacancy_id)
+    if company is None or vacancy is None:
+        abort(404)
+    visitor = get_visitor()
+    active_application = (
+        recruitment.visitor_has_active_vacancy_application(company.id, vacancy.id, visitor.id)
+        if visitor is not None
+        else None
+    )
+    return render_template(
+        "public/job_detail.html",
+        company=company,
+        vacancy=vacancy,
+        visitor=visitor,
+        active_application=active_application,
     )
 
 

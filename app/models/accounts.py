@@ -79,6 +79,7 @@ class PlatformManager(UUIDMixin, TimestampMixin, db.Model):
         return ROLE_LABELS[self.role]
 
 
+
 class StaffUser(UUIDMixin, TimestampMixin, TenantMixin, db.Model):
     """A Company Admin or Receptionist. Employees are records, not accounts."""
 
@@ -91,6 +92,9 @@ class StaffUser(UUIDMixin, TimestampMixin, TenantMixin, db.Model):
     role: Mapped[str] = mapped_column(String(20), nullable=False)
     status: Mapped[str] = mapped_column(
         String(20), nullable=False, default=AccountStatus.PENDING.value
+    )
+    can_manage_recruitment: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
     )
     must_change_password: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
@@ -128,6 +132,12 @@ class StaffUser(UUIDMixin, TimestampMixin, TenantMixin, db.Model):
     @property
     def role_label(self) -> str:
         return ROLE_LABELS[self.role]
+
+    @property
+    def has_recruitment_access(self) -> bool:
+        if self.status != AccountStatus.ACTIVE.value:
+            return False
+        return self.role == StaffRole.COMPANY_ADMIN.value or bool(self.can_manage_recruitment)
 
 
 class StaffToken(UUIDMixin, TenantMixin, db.Model):

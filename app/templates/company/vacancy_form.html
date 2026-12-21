@@ -1,0 +1,31 @@
+{% extends "layouts/workspace.html" %}
+{% from "components/macros.html" import field, select_field, textarea_field, flash_messages %}
+{% block title %}{{ 'Add vacancy' if mode == 'create' else 'Edit vacancy' }} | {{ company_name }}{% endblock %}
+{% block content %}
+<div class="stack">
+  <div class="section-head">
+    <div>
+      <h1>{{ 'Add vacancy' if mode == 'create' else 'Edit vacancy' }}</h1>
+      <p class="muted">Published vacancies appear on the public Jobs page for {{ company_name }}.</p>
+    </div>
+    <a class="btn btn-secondary btn-sm" href="{{ url_for('company.recruitment_home', tab='vacancies') }}">Back to vacancies</a>
+  </div>
+  {{ flash_messages() }}
+
+  <section class="panel form-panel stack">
+    <form class="form" method="post" action="{{ url_for('company.recruitment_vacancy_new') if mode == 'create' else url_for('company.recruitment_vacancy_edit', vacancy_id=vacancy.id) }}" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      {{ field('Job title', 'title', value=form.get('title', ''), error=errors.get('title', ''), required=True) }}
+      {{ select_field('Department', 'department_id', dept_options, selected=form.get('department_id', ''), error=errors.get('department_id', '')) }}
+      {{ field('Location (optional)', 'location', value=form.get('location', ''), error=errors.get('location', ''), hint='For example: Kochi, Hybrid, or Remote.') }}
+      {{ select_field('Employment type', 'employment_type', emp_options, selected=form.get('employment_type', 'Full-time'), error=errors.get('employment_type', ''), required=True) }}
+      {{ textarea_field('Role description', 'description', rows=5, value=form.get('description', ''), error=errors.get('description', ''), required=True) }}
+      {{ select_field('Vacancy status', 'status', status_options, selected=form.get('status', 'draft'), error=errors.get('status', ''), required=True) }}
+      <div class="row-actions">
+        <button class="btn btn-primary" type="submit">{{ 'Create vacancy' if mode == 'create' else 'Save vacancy' }}</button>
+        <a class="btn btn-secondary" href="{{ url_for('company.recruitment_home', tab='vacancies') }}">Cancel</a>
+      </div>
+    </form>
+  </section>
+</div>
+{% endblock %}

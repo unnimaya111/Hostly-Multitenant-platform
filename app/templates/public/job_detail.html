@@ -1,0 +1,60 @@
+{% extends "layouts/public.html" %}
+{% from "components/macros.html" import status_chip %}
+{% block title %}{{ vacancy.title }} | {{ company.display_name }} | {{ config.PRODUCT_NAME }}{% endblock %}
+{% block content %}
+<div class="stack">
+  <div>
+    <a class="btn btn-quiet btn-sm" href="{{ url_for('public.jobs') }}">← Back to Jobs</a>
+  </div>
+
+  <div class="g g-2">
+    <section class="panel panel-glass stack" aria-labelledby="vacancy-title">
+      <div class="feature-card-head">
+        <span class="chip chip-approved">Published</span>
+        <span class="pill">{{ vacancy.employment_type }}</span>
+      </div>
+      <h1 id="vacancy-title">{{ vacancy.title }}</h1>
+      <dl class="detail-list">
+        <dt>Company</dt><dd><a href="{{ url_for('public.company_page', slug=company.slug) }}">{{ company.display_name }}</a></dd>
+        {% if vacancy.department %}<dt>Department</dt><dd>{{ vacancy.department.name }}</dd>{% endif %}
+        {% if vacancy.location %}<dt>Location</dt><dd>{{ vacancy.location }}</dd>{% endif %}
+        <dt>Employment type</dt><dd>{{ vacancy.employment_type }}</dd>
+      </dl>
+      <div>
+        <h2>Role details</h2>
+        <p>{{ vacancy.description }}</p>
+      </div>
+    </section>
+
+    <section class="panel stack" aria-labelledby="vacancy-apply-title">
+      <h2 id="vacancy-apply-title">Apply for this vacancy</h2>
+      {% if visitor %}
+        {% if active_application %}
+          <p class="muted">You already have an active application for this role.</p>
+          <div class="token-box">
+            <div class="feature-card-head">
+              <strong>Reference <span class="num">{{ active_application.reference }}</span></strong>
+              {{ status_chip(active_application.status) }}
+            </div>
+            <span class="hint">Submitted as {{ visitor.full_name }} ({{ visitor.email }}).</span>
+          </div>
+          <div class="row-actions">
+            <a class="btn btn-primary" href="{{ url_for('visitor.application_detail', application_id=active_application.id) }}">View application</a>
+          </div>
+        {% else %}
+          <p class="muted">Signed in as <strong>{{ visitor.full_name }}</strong> ({{ visitor.email }}). Upload your PDF or DOCX CV (up to 5 MB) to apply.</p>
+          <div class="row-actions">
+            <a class="btn btn-primary" href="{{ url_for('visitor.apply_vacancy', vacancy_id=vacancy.id) }}">Apply now</a>
+          </div>
+        {% endif %}
+      {% else %}
+        <p class="muted">Visitor sign-in or registration is required before applying for a vacancy. Guest applications are not accepted.</p>
+        <div class="row-actions">
+          <a class="btn btn-primary" href="{{ url_for('visitor.login', next=url_for('visitor.apply_vacancy', vacancy_id=vacancy.id)) }}">Sign in to apply</a>
+          <a class="btn btn-secondary" href="{{ url_for('visitor.register', next=url_for('visitor.apply_vacancy', vacancy_id=vacancy.id)) }}">Create visitor account</a>
+        </div>
+      {% endif %}
+    </section>
+  </div>
+</div>
+{% endblock %}

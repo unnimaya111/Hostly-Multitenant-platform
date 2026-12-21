@@ -27,8 +27,8 @@ from app.security.auth import (
     start_session,
 )
 from app.security.permissions import get_visitor, safe_next_url, visitor_required
-from app.security.tenancy import visitor_context
-from app.services import appointments, audit, staff_accounts, visitors
+from app.security.tenancy import resolve_company, visitor_context
+from app.services import appointments, audit, recruitment, staff_accounts, visitors
 from app.services.directory import parse_uuid
 from app.web.public import _public_company_cards
 
@@ -54,6 +54,7 @@ def _visitor_workspace_context(active: str) -> dict:
     nav = [
         {"group": "Visitor", "key": "dashboard", "label": "Dashboard", "href": url_for("visitor.dashboard")},
         {"group": "Visitor", "key": "book", "label": "Book a visit", "href": url_for("visitor.book_visit")},
+        {"group": "Explore", "key": "jobs", "label": "Vacancies", "href": url_for("public.jobs")},
         {"group": "Explore", "key": "companies", "label": "Find a company", "href": url_for("public.companies")},
         {"group": "Account", "key": "security", "label": "Profile & security", "href": url_for("visitor.account")},
     ]
@@ -190,10 +191,11 @@ def logout():
 @visitor_required
 def dashboard():
     data = appointments.visitor_dashboard_data(g.visitor.id)
+    job_applications = recruitment.list_visitor_applications(g.visitor.id)
     featured_visit = _arrival_visit(data["featured"]) if data["featured"] is not None else None
     companies = _public_company_cards(limit=6)
     active_tab = request.args.get("tab", "notifications")
-    if active_tab not in ("notifications", "appointments", "history"):
+    if active_tab not in ("notifications", "appointments", "history", "applications"):
         active_tab = "notifications"
     return render_template(
         "visitor/dashboard.html",
@@ -201,6 +203,7 @@ def dashboard():
         companies=companies,
         active_tab=active_tab,
         featured_visit=featured_visit,
+        applications=job_applications,
         **data,
         **_visitor_workspace_context("dashboard"),
     )
@@ -492,3 +495,117 @@ def notifications_read_all():
         "info",
     )
     return redirect(url_for("visitor.dashboard", tab="notifications"))
+
+
+@bp.route("/vacancies/<uuid:vacancy_id>/apply", methods=["GET", "POST"])
+@visitor_required
+def apply_vacancy(vacancy_id):
+    """Vacancy-specific application submission (signed-in visitors only)."""
+    company, vacancy = recruitment.get_public_vacancy(vacancy_id)
+    if company is None or vacancy is None:
+        abort(404)
+
+    existing_active = recruitment.visitor_has_active_vacancy_application(
+        company.id, vacancy.id, g.visitor.id
+    )
+    form = {
+        "phone": g.visitor.phone or "",
+        "cover_note": "",
+        "consent": False,
+    }
+    errors: dict[str, str] = {}
+
+    if request.method == "POST":
+        form = {
+            "phone": request.form.get("phone", ""),
+            "cover_note": request.form.get("cover_note", ""),
+            "consent": request.form.get("consent") == "on",
+        }
+        application, errors = recruitment.submit_vacancy_application(
+            company,
+            vacancy.id,
+            g.visitor,
+            phone=request.form.get("phone"),
+            cover_note=request.form.get("cover_note"),
+            consent=request.form.get("consent") == "on",
+            cv_upload=request.files.get("cv"),
+        )
+        if application is not None and not errors:
+            flash(f"Application {application.reference} submitted.", "success")
+            return redirect(url_for("visitor.application_detail", application_id=application.id))
+
+    return render_template(
+        "visitor/apply.html",
+        mode="vacancy",
+        company=company,
+        vacancy=vacancy,
+        visitor=g.visitor,
+        existing_active=existing_active,
+        form=form,
+        errors=errors,
+        **_visitor_workspace_context("jobs"),
+    ), (422 if errors else 200)
+
+
+@bp.route("/companies/<slug>/general-cv", methods=["GET", "POST"])
+@visitor_required
+def apply_general(slug: str):
+    """General-interest CV submission when enabled by an active company."""
+    company = resolve_company(slug)
+    if not recruitment.is_company_publicly_eligible(company):
+        abort(404)
+    if not company.accepts_general_cvs:
+        abort(403)
+
+    existing_active = recruitment.visitor_has_active_general_submission(company.id, g.visitor.id)
+    form = {
+        "phone": g.visitor.phone or "",
+        "cover_note": "",
+        "consent": False,
+    }
+    errors: dict[str, str] = {}
+
+    if request.method == "POST":
+        form = {
+            "phone": request.form.get("phone", ""),
+            "cover_note": request.form.get("cover_note", ""),
+            "consent": request.form.get("consent") == "on",
+        }
+        submission, errors = recruitment.submit_general_cv(
+            company,
+            g.visitor,
+            phone=request.form.get("phone"),
+            cover_note=request.form.get("cover_note"),
+            consent=request.form.get("consent") == "on",
+            cv_upload=request.files.get("cv"),
+        )
+        if submission is not None and not errors:
+            flash(f"General-interest CV submission {submission.reference} received.", "success")
+            return redirect(url_for("visitor.application_detail", application_id=submission.id))
+
+    return render_template(
+        "visitor/apply.html",
+        mode="general",
+        company=company,
+        vacancy=None,
+        visitor=g.visitor,
+        existing_active=existing_active,
+        form=form,
+        errors=errors,
+        **_visitor_workspace_context("jobs"),
+    ), (422 if errors else 200)
+
+
+@bp.get("/applications/<uuid:application_id>")
+@visitor_required
+def application_detail(application_id):
+    """Visitor's own application status, messages, history, and CV metadata."""
+    application = recruitment.get_visitor_application(g.visitor.id, application_id)
+    if application is None:
+        abort(404)
+    return render_template(
+        "visitor/application_detail.html",
+        visitor=g.visitor,
+        application=application,
+        **_visitor_workspace_context("dashboard"),
+    )

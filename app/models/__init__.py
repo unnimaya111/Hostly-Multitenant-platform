@@ -29,6 +29,15 @@ from app.models.company import (  # noqa: F401
     ReviewAction,
 )
 from app.models.directory import Department, Employee  # noqa: F401
+from app.models.recruitment import (  # noqa: F401
+    JobApplication,
+    JobApplicationFile,
+    JobApplicationUpdate,
+    JobVacancy,
+    RecruitmentApplicationStatus,
+    RecruitmentUpdateKind,
+    VacancyStatus,
+)
 from app.models.system import AuditLog, AuthSession  # noqa: F401
 from app.models.visits import (  # noqa: F401
     Visit,

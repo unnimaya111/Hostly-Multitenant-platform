@@ -1,0 +1,72 @@
+{% extends "layouts/workspace.html" %}
+{% from "components/macros.html" import field, textarea_field, flash_messages, status_chip %}
+{% block title %}{{ 'Apply: ' ~ vacancy.title if mode == 'vacancy' else 'General interest CV: ' ~ company.display_name }} | {{ config.PRODUCT_NAME }}{% endblock %}
+{% block content %}
+<div class="stack">
+  <div class="section-head">
+    <div>
+      <h1>{{ 'Apply for ' ~ vacancy.title if mode == 'vacancy' else 'Send general-interest CV' }}</h1>
+      <p class="muted">
+        {{ company.display_name }}
+        {% if vacancy and vacancy.department %} · {{ vacancy.department.name }}{% endif %}
+        {% if vacancy and vacancy.location %} · {{ vacancy.location }}{% endif %}
+      </p>
+    </div>
+    <div class="row-actions">
+      {% if vacancy %}
+        <a class="btn btn-secondary btn-sm" href="{{ url_for('public.job_detail', vacancy_id=vacancy.id) }}">Back to vacancy</a>
+      {% else %}
+        <a class="btn btn-secondary btn-sm" href="{{ url_for('public.company_page', slug=company.slug) }}">Back to company</a>
+      {% endif %}
+    </div>
+  </div>
+  {{ flash_messages() }}
+
+  <section class="panel form-panel stack">
+    {% if existing_active %}
+      <div class="alert alert-info" role="status">
+        You already have an active submission (<strong>{{ existing_active.reference }}</strong>, status: <strong>{{ existing_active.status }}</strong>).
+        A new submission can only be sent after an existing one is closed as Not selected.
+      </div>
+      <div class="row-actions">
+        <a class="btn btn-primary" href="{{ url_for('visitor.application_detail', application_id=existing_active.id) }}">View active submission</a>
+        <a class="btn btn-secondary" href="{{ url_for('visitor.dashboard', tab='applications') }}">Back to dashboard</a>
+      </div>
+    {% else %}
+      <div class="token-box">
+        <strong>Submitting as {{ visitor.full_name }}</strong>
+        <span class="hint">{{ visitor.email }} (derived securely from your verified visitor account)</span>
+      </div>
+
+      {% if errors.get('_form') %}
+        <div class="alert alert-error" role="alert">{{ errors.get('_form') }}</div>
+      {% endif %}
+
+      <form class="form" method="post" action="{{ url_for('visitor.apply_vacancy', vacancy_id=vacancy.id) if mode == 'vacancy' else url_for('visitor.apply_general', slug=company.slug) }}" enctype="multipart/form-data" novalidate>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {{ field('Phone number', 'phone', type='tel', value=form.get('phone', ''), error=errors.get('phone', ''), hint='7 to 25 digits so recruitment staff can reach you.', autocomplete='tel', required=True) }}
+        {{ textarea_field('Cover note (optional)', 'cover_note', rows=4, value=form.get('cover_note', ''), error=errors.get('cover_note', ''), hint='Briefly share your relevant experience or availability.') }}
+
+        <div class="field">
+          <label for="cv">CV / Resume (PDF or DOCX, max 5 MB)</label>
+          <input class="input" id="cv" name="cv" type="file" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" required{% if errors.get('cv') %} aria-invalid="true" aria-describedby="cv-error"{% endif %}>
+          <span class="hint">Stored privately and retained only while active plus 90 days after closure.</span>
+          {% if errors.get('cv') %}<span class="error" id="cv-error">{{ errors.get('cv') }}</span>{% endif %}
+        </div>
+
+        <div class="field">
+          <label class="dept-option">
+            <input type="checkbox" name="consent" value="on"{% if form.get('consent') %} checked{% endif %}>
+            <span>I understand that only authorised recruitment staff at {{ company.display_name }} can open my CV.</span>
+          </label>
+          {% if errors.get('consent') %}<span class="error">{{ errors.get('consent') }}</span>{% endif %}
+        </div>
+
+        <div class="row-actions">
+          <button class="btn btn-primary" type="submit">{{ 'Submit application' if mode == 'vacancy' else 'Submit general CV' }}</button>
+        </div>
+      </form>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

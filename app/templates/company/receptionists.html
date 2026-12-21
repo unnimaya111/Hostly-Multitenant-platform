@@ -41,13 +41,20 @@
       {{ field('Login ID', 'login_id', value=form.get('login_id', ''), error=errors.get('login_id', ''), hint='3 to 32 characters: lowercase letters, numbers, ., _, or -.', autocomplete='off', required=True) }}
       {{ field('Password', 'password', type='password', error=errors.get('password', ''), hint='At least 12 characters.', autocomplete='new-password', required=True, password_toggle=True, input_id='create-rec-password') }}
       {{ field('Confirm password', 'confirm_password', type='password', error=errors.get('confirm_password', ''), autocomplete='new-password', required=True, password_toggle=True, input_id='create-rec-confirm-password') }}
+      <div class="field">
+        <label class="dept-option">
+          <input type="checkbox" name="can_manage_recruitment" value="on"{% if form.get('can_manage_recruitment') %} checked{% endif %}>
+          <span>Allow recruitment management (vacancies, applications &amp; CVs)</span>
+        </label>
+        <span class="hint">Receptionists only gain recruitment access when explicitly granted here.</span>
+      </div>
       <button class="btn btn-primary" type="submit">Create receptionist</button>
     </form>
   </section>
 
   {% if rows %}
   <div class="table-wrap"><table class="table">
-    <thead><tr><th>Name</th><th>Login ID (sign-in)</th><th>Status</th><th>Last sign-in</th><th>Actions</th></tr></thead>
+    <thead><tr><th>Name</th><th>Login ID (sign-in)</th><th>Status</th><th>Recruitment</th><th>Last sign-in</th><th>Actions</th></tr></thead>
     <tbody>
     {% for r in rows %}
       <tr>
@@ -59,10 +66,22 @@
             <span class="chip chip-pending">Password change required</span>
           {% endif %}
         </td>
+        <td>
+          {% if r.can_manage_recruitment %}
+            <span class="chip chip-approved">Granted</span>
+          {% else %}
+            <span class="chip chip-cancelled">Not granted</span>
+          {% endif %}
+        </td>
         <td>{{ when(r.last_login_at) }}</td>
         <td>
           <div class="row-actions">
             {% if r.status == 'active' %}
+            <form method="post" action="{{ url_for('company.receptionist_recruitment_permission', user_id=r.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="hidden" name="enabled" value="{{ 'false' if r.can_manage_recruitment else 'true' }}">
+              <button class="btn btn-secondary btn-sm" type="submit">{{ 'Revoke recruitment' if r.can_manage_recruitment else 'Grant recruitment' }}</button>
+            </form>
             <a class="btn btn-secondary btn-sm" href="{{ url_for('company.receptionist_reset', user_id=r.id) }}">Reset password</a>
             <form method="post" action="{{ url_for('company.receptionist_disable', user_id=r.id) }}" data-confirm="Disable this receptionist and sign out active sessions?">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

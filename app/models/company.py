@@ -81,6 +81,9 @@ class Company(UUIDMixin, TimestampMixin, db.Model):
     slot_duration_minutes: Mapped[int] = mapped_column(
         Integer, nullable=False, default=30, server_default=text("30")
     )
+    accepts_general_cvs: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
 
     application: Mapped["CompanyApplication | None"] = relationship(
         back_populates="company", uselist=False

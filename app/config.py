@@ -32,9 +32,12 @@ class Config:
     MAX_CONTENT_LENGTH = 2 * 1024 * 1024
     MAX_DOCUMENT_BYTES = 10 * 1024 * 1024
     MAX_IMAGE_BYTES = 2 * 1024 * 1024
+    MAX_CV_BYTES = 5 * 1024 * 1024
     ROUTE_MAX_CONTENT_LENGTHS = {  # noqa: RUF012
         "company.onboarding_complete": 15 * 1024 * 1024,
         "public.respond_info_request": 11 * 1024 * 1024,
+        "visitor.apply_vacancy": 6 * 1024 * 1024,
+        "visitor.apply_general": 6 * 1024 * 1024,
     }
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = "Lax"

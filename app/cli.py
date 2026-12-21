@@ -206,8 +206,19 @@ def expire_appointments() -> None:
     click.echo(f"Expired {count} overdue pending appointment(s).")
 
 
+@click.command("purge-expired-cvs")
+@with_appcontext
+def purge_expired_cvs() -> None:
+    """Idempotently delete closed CV files past the approved 90-day post-closure retention window."""
+    from app.services import recruitment
+
+    count = recruitment.purge_expired_cvs()
+    click.echo(f"Purged {count} expired CV file(s).")
+
+
 def register(app: Flask) -> None:
     app.cli.add_command(create_platform_manager)
     app.cli.add_command(recover_platform_manager)
     app.cli.add_command(create_demo_company)
     app.cli.add_command(expire_appointments)
+    app.cli.add_command(purge_expired_cvs)

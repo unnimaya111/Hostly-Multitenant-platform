@@ -195,6 +195,7 @@ def create_receptionist(
     password: str,
     confirm_password: str,
     actor_id,
+    can_manage_recruitment: bool = False,
 ) -> tuple[StaffUser | None, dict[str, str]]:
     """Create an active Receptionist account directly (no invitation link, must change password at first login)."""
     errors: dict[str, str] = {}
@@ -233,6 +234,7 @@ def create_receptionist(
         password_hash=hash_password(password),
         role=StaffRole.RECEPTIONIST.value,
         status=AccountStatus.ACTIVE.value,
+        can_manage_recruitment=bool(can_manage_recruitment),
         must_change_password=True,
     )
     try:
@@ -249,10 +251,36 @@ def create_receptionist(
         company_id=company.id,
         target_type="staff_user",
         target_id=user.id,
-        detail={"login_id": norm_id},
+        detail={"login_id": norm_id, "can_manage_recruitment": bool(can_manage_recruitment)},
     )
     db.session.commit()
     return user, {}
+
+
+def set_receptionist_recruitment_permission(
+    company: Company,
+    staff_user: StaffUser,
+    enabled: bool,
+    *,
+    actor_id,
+) -> str | None:
+    """Grant or revoke receptionist recruitment access (does not affect branding permissions)."""
+    if company.status != CompanyStatus.ACTIVE.value:
+        return "Permissions can only be updated for active companies."
+    if staff_user.role != StaffRole.RECEPTIONIST.value or staff_user.company_id != company.id:
+        return "Only receptionist accounts can have recruitment access toggled."
+    staff_user.can_manage_recruitment = bool(enabled)
+    audit.record(
+        "staff.recruitment_permission_updated",
+        actor_audience="staff",
+        actor_id=actor_id,
+        company_id=company.id,
+        target_type="staff_user",
+        target_id=staff_user.id,
+        detail={"can_manage_recruitment": bool(enabled)},
+    )
+    db.session.commit()
+    return None
 
 
 def enable_staff_account(

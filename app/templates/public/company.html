@@ -52,6 +52,55 @@
     </div>
   </section>
 
+  <section class="section">
+    <div class="panel stack">
+      <div class="section-head">
+        <div>
+          <h2>Careers &amp; vacancies</h2>
+          <p class="muted">Open positions and recruitment submissions for {{ company.display_name }}.</p>
+        </div>
+        {% if vacancies %}
+        <a class="btn btn-secondary btn-sm" href="{{ url_for('public.jobs', company=company.slug) }}">View all company jobs</a>
+        {% endif %}
+      </div>
+      {% if vacancies %}
+      <div class="g g-3">
+        {% for v in vacancies %}
+        <article class="panel stack">
+          <div class="feature-card-head">
+            <span class="chip chip-approved">Published</span>
+            <span class="pill">{{ v.employment_type }}</span>
+          </div>
+          <h3 class="card-title">{{ v.title }}</h3>
+          <p class="muted">{% if v.department %}{{ v.department.name }}{% endif %}{% if v.department and v.location %} · {% endif %}{% if v.location %}{{ v.location }}{% endif %}</p>
+          <div class="row-actions">
+            <a class="btn btn-secondary btn-sm" href="{{ url_for('public.job_detail', vacancy_id=v.id) }}">View</a>
+            <a class="btn btn-primary btn-sm" href="{{ url_for('visitor.apply_vacancy', vacancy_id=v.id) }}">Apply</a>
+          </div>
+        </article>
+        {% endfor %}
+      </div>
+      {% else %}
+      <p class="muted">No published vacancies at {{ company.display_name }} right now.</p>
+      {% endif %}
+
+      {% if company.accepts_general_cvs %}
+      <div class="panel pastel-mint stack">
+        <h3>General interest CV</h3>
+        <p class="muted">{{ company.display_name }} welcomes general-interest CV submissions for future opportunities. Signing in or registering as a visitor is required before uploading a CV.</p>
+        <div class="row-actions">
+          {% if visitor %}
+            <a class="btn btn-primary" href="{{ url_for('visitor.apply_general', slug=company.slug) }}">Send general CV</a>
+          {% else %}
+            <a class="btn btn-primary" href="{{ url_for('visitor.login', next=url_for('visitor.apply_general', slug=company.slug)) }}">Sign in to send general CV</a>
+            <a class="btn btn-secondary" href="{{ url_for('visitor.register', next=url_for('visitor.apply_general', slug=company.slug)) }}">Create visitor account</a>
+          {% endif %}
+        </div>
+      </div>
+      {% endif %}
+    </div>
+  </section>
+
   <p class="muted"><a href="{{ url_for('public.companies') }}">Find another company</a></p>
 </div>
 {% endblock %}

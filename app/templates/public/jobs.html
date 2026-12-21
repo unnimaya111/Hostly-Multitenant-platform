@@ -1,0 +1,56 @@
+{% extends "layouts/public.html" %}
+{% from "components/macros.html" import empty_state %}
+{% block title %}Jobs | {{ config.PRODUCT_NAME }}{% endblock %}
+{% block content %}
+<section class="page-hero-single">
+  <h1>Open vacancies</h1>
+  <p class="lead">Browse published positions at approved active companies on {{ config.PRODUCT_NAME }}.</p>
+</section>
+
+<div class="stack">
+  <form class="find-pill find-pill-inline" method="get" action="{{ url_for('public.jobs') }}" role="search" novalidate>
+    <label class="sr-only" for="jobs-q">Search job titles</label>
+    <input id="jobs-q" name="q" type="search" value="{{ q }}" placeholder="Search vacancies by job title" maxlength="100">
+    {% if company_slug %}<input type="hidden" name="company" value="{{ company_slug }}">{% endif %}
+    {% if q or company_slug %}
+      <a class="btn btn-quiet btn-sm" href="{{ url_for('public.jobs') }}">Clear</a>
+    {% endif %}
+    <button class="btn btn-primary" type="submit">Search</button>
+  </form>
+
+  {% if vacancies %}
+    <div class="find-directory-head">
+      <p class="muted">Showing {{ vacancies|length }} published vacanc{{ 'y' if vacancies|length == 1 else 'ies' }}.</p>
+    </div>
+    <div class="g g-3">
+      {% for v in vacancies %}
+      {% set tint = ('pastel-mint', 'pastel-sand', 'pastel-peach', 'pastel-lavender')[loop.index0 % 4] %}
+      <article class="panel {{ tint }} stack">
+        <div class="feature-card-head">
+          <span class="chip chip-approved">Published</span>
+          <span class="pill">{{ v.employment_type }}</span>
+        </div>
+        <h2 class="card-title">{{ v.title }}</h2>
+        <p class="muted">
+          <strong>{{ v.company_name }}</strong>
+          {% if v.department_name %} · {{ v.department_name }}{% endif %}
+          {% if v.location %} · {{ v.location }}{% endif %}
+        </p>
+        <div class="row-actions">
+          <a class="btn btn-secondary btn-sm" href="{{ url_for('public.job_detail', vacancy_id=v.id) }}">View</a>
+          <a class="btn btn-primary btn-sm" href="{{ url_for('visitor.apply_vacancy', vacancy_id=v.id) }}">Apply</a>
+        </div>
+      </article>
+      {% endfor %}
+    </div>
+  {% elif q or company_slug %}
+    <div class="panel panel-glass">
+      {{ empty_state('No matching vacancies found', 'Try a different job title or clear the search filters.') }}
+    </div>
+  {% else %}
+    <div class="panel panel-glass">
+      {{ empty_state('No published vacancies right now', 'Published positions from approved companies appear here automatically.') }}
+    </div>
+  {% endif %}
+</div>
+{% endblock %}

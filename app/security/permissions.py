@@ -189,6 +189,31 @@ def get_visitor() -> Visitor | None:
     return visitor
 
 
+def recruitment_required(view):
+    """Require an active company staff account with recruitment permission (Company Admin or granted Receptionist)."""
+
+    @staff_required()
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        if not g.staff_user.has_recruitment_access:
+            audit.record(
+                "auth.forbidden",
+                actor_audience="staff",
+                actor_id=g.staff_user.id,
+                company_id=g.company.id,
+                detail={
+                    "role": g.staff_user.role,
+                    "path": request.path,
+                    "reason": "recruitment_permission_required",
+                },
+            )
+            db.session.commit()
+            abort(403)
+        return view(*args, **kwargs)
+
+    return wrapped
+
+
 def visitor_required(view):
     @wraps(view)
     def wrapped(*args, **kwargs):

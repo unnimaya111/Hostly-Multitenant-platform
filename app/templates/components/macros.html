@@ -19,7 +19,14 @@
   'Not Attended':'na',
   'Completed':'completed',
   'Checked out':'completed',
-  'Used':'completed'
+  'Used':'completed',
+  'Received':'pending',
+  'In review':'reschedule',
+  'Shortlisted':'approved',
+  'Not selected':'rejected',
+  'Published':'approved',
+  'Draft':'cancelled',
+  'Closed':'cancelled'
 } %}
 <span class="chip chip-{{ css.get(status, 'cancelled') }}">{{ status }}</span>
 {% endmacro %}

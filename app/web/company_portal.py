@@ -23,6 +23,7 @@ from app.models.appointments import Appointment, AppointmentStatus
 from app.models.base import utcnow
 from app.models.company import ApplicationReview, CompanyStatus, ReviewAction
 from app.models.directory import Department, Employee
+from app.models.recruitment import RecruitmentApplicationStatus, VacancyStatus
 from app.models.system import AuditLog
 from app.models.visits import Visit, VisitStatus, VisitType
 from app.security.auth import (
@@ -33,13 +34,19 @@ from app.security.auth import (
     set_auth_cookie,
     start_session,
 )
-from app.security.permissions import get_staff_user, onboarding_required, staff_required
+from app.security.permissions import (
+    get_staff_user,
+    onboarding_required,
+    recruitment_required,
+    staff_required,
+)
 from app.security.tenancy import resolve_company
 from app.services import (
     appointments,
     audit,
     directory,
     onboarding,
+    recruitment,
     scheduling,
     staff_accounts,
     visits,
@@ -442,6 +449,7 @@ def workspace_context(active: str) -> dict:
             {"group": "Daily work", "key": "overview", "label": "Overview", "href": url_for("company.admin_home")},
             {"group": "Daily work", "key": "appointments", "label": "Appointments", "href": url_for("company.appointments_list")},
             {"group": "Daily work", "key": "visits", "label": "Visit history", "href": url_for("company.visits_history")},
+            {"group": "Daily work", "key": "recruitment", "label": "Recruitment", "href": url_for("company.recruitment_home")},
             {"group": "Directory", "key": "departments", "label": "Departments", "href": url_for("directory.departments")},
             {"group": "Directory", "key": "employees", "label": "Employees", "href": url_for("directory.employees")},
             {"group": "Directory", "key": "staffing", "label": "Staffing", "href": url_for("company.staffing")},
@@ -455,10 +463,16 @@ def workspace_context(active: str) -> dict:
             {"group": "Daily work", "key": "desk", "label": "Reception desk", "href": url_for("company.desk")},
             {"group": "Daily work", "key": "appointments", "label": "Appointments", "href": url_for("company.appointments_list")},
             {"group": "Daily work", "key": "visits", "label": "Visit history", "href": url_for("company.visits_history")},
+        ]
+        if user.has_recruitment_access:
+            nav.append(
+                {"group": "Daily work", "key": "recruitment", "label": "Recruitment", "href": url_for("company.recruitment_home")}
+            )
+        nav.extend([
             {"group": "Directory", "key": "reception_departments", "label": "Departments", "href": url_for("company.reception_departments")},
             {"group": "Directory", "key": "reception_employees", "label": "Employees", "href": url_for("company.reception_employees")},
             {"group": "Setup", "key": "password", "label": "Password", "href": url_for("company.change_password")},
-        ]
+        ])
     return {
         "nav_items": nav,
         "active": active,
@@ -1145,6 +1159,7 @@ def receptionists():
 @bp.post("/app/receptionists/create")
 @staff_required(StaffRole.COMPANY_ADMIN.value)
 def receptionist_create():
+    can_recruit = request.form.get("can_manage_recruitment") == "on"
     user, errors = staff_accounts.create_receptionist(
         g.company,
         full_name=request.form.get("full_name"),
@@ -1152,12 +1167,14 @@ def receptionist_create():
         password=request.form.get("password", ""),
         confirm_password=request.form.get("confirm_password", ""),
         actor_id=g.staff_user.id,
+        can_manage_recruitment=can_recruit,
     )
     if errors or user is None:
         return _render_receptionists(
             form={
                 "full_name": request.form.get("full_name", ""),
                 "login_id": request.form.get("login_id", ""),
+                "can_manage_recruitment": can_recruit,
             },
             errors=errors,
             code=422,
@@ -1203,6 +1220,257 @@ def receptionist_enable(user_id):
     )
     flash(err or "Receptionist enabled.", "error" if err else "success")
     return redirect(url_for("company.receptionists"))
+
+
+@bp.post("/app/receptionists/<uuid:user_id>/recruitment-permission")
+@staff_required(StaffRole.COMPANY_ADMIN.value)
+def receptionist_recruitment_permission(user_id):
+    user = _receptionist_or_404(user_id)
+    enabled = (request.form.get("enabled") or "").strip().lower() in ("1", "true", "on", "yes")
+    err = staff_accounts.set_receptionist_recruitment_permission(
+        g.company, user, enabled, actor_id=g.staff_user.id
+    )
+    flash(
+        err or (f"Recruitment access granted to {user.full_name}." if enabled else f"Recruitment access revoked for {user.full_name}."),
+        "error" if err else "success",
+    )
+    return redirect(url_for("company.receptionists"))
+
+
+def _recruitment_filter_options():
+    status_options = [("", "All statuses")] + [
+        (item.value, item.value) for item in RecruitmentApplicationStatus
+    ]
+    kind_options = [("", "All submissions"), ("vacancy", "Vacancy applications"), ("general", "General interest")]
+    review_statuses = [(item.value, item.value) for item in RecruitmentApplicationStatus]
+    return status_options, kind_options, review_statuses
+
+
+@bp.get("/app/recruitment")
+@recruitment_required
+def recruitment_home():
+    tab = request.args.get("tab", "applications")
+    if tab not in ("applications", "vacancies"):
+        tab = "applications"
+    status_filter = (request.args.get("status") or "").strip()
+    kind_filter = (request.args.get("kind") or "").strip()
+    q = " ".join((request.args.get("q") or "").split())[:100]
+    selected_id = parse_uuid(request.args.get("selected"))
+
+    applications = recruitment.list_company_applications(
+        g.company,
+        g.staff_user,
+        status=status_filter,
+        kind=kind_filter,
+        q=q,
+    )
+    selected_app = None
+    if selected_id is not None:
+        selected_app = next((row for row in applications if row.id == selected_id), None)
+    if selected_app is None and applications:
+        selected_app = applications[0]
+
+    vacancies = recruitment.list_company_vacancies(g.company, g.staff_user)
+    status_options, kind_options, review_statuses = _recruitment_filter_options()
+    return render_template(
+        "company/recruitment.html",
+        company=g.company,
+        tab=tab,
+        applications=applications,
+        selected_app=selected_app,
+        vacancies=vacancies,
+        status_filter=status_filter,
+        kind_filter=kind_filter,
+        q=q,
+        status_options=status_options,
+        kind_options=kind_options,
+        review_statuses=review_statuses,
+        when=_when_local,
+        **workspace_context("recruitment"),
+    )
+
+
+@bp.get("/app/recruitment/applications/<uuid:application_id>")
+@recruitment_required
+def recruitment_application_detail(application_id):
+    application = recruitment.get_company_application(g.company, g.staff_user, application_id)
+    if application is None:
+        abort(404)
+    _, _, review_statuses = _recruitment_filter_options()
+    return render_template(
+        "company/recruitment_detail.html",
+        company=g.company,
+        application=application,
+        review_statuses=review_statuses,
+        errors={},
+        form={"status": application.status, "message": ""},
+        when=_when_local,
+        **workspace_context("recruitment"),
+    )
+
+
+@bp.post("/app/recruitment/applications/<uuid:application_id>/update")
+@recruitment_required
+def recruitment_application_update(application_id):
+    application = recruitment.get_company_application(g.company, g.staff_user, application_id)
+    if application is None:
+        abort(404)
+    errors = recruitment.update_application_and_message(
+        g.company,
+        g.staff_user,
+        application,
+        new_status=request.form.get("status"),
+        message_text=request.form.get("message"),
+    )
+    if errors:
+        _, _, review_statuses = _recruitment_filter_options()
+        return render_template(
+            "company/recruitment_detail.html",
+            company=g.company,
+            application=application,
+            review_statuses=review_statuses,
+            errors=errors,
+            form={
+                "status": request.form.get("status") or application.status,
+                "message": request.form.get("message", ""),
+            },
+            when=_when_local,
+            **workspace_context("recruitment"),
+        ), 422
+    flash(f"Updated application {application.reference}.", "success")
+    if request.form.get("return_to") == "list":
+        return redirect(url_for("company.recruitment_home", tab="applications", selected=application.id))
+    return redirect(url_for("company.recruitment_application_detail", application_id=application.id))
+
+
+@bp.get("/app/recruitment/applications/<uuid:application_id>/cv")
+@recruitment_required
+def recruitment_cv_download(application_id):
+    application, cv_file, path = recruitment.authorize_cv_download(
+        g.company, g.staff_user, application_id
+    )
+    if application is None or cv_file is None or path is None:
+        abort(404)
+    response = make_response(
+        send_file(
+            path,
+            mimetype=cv_file.content_type,
+            as_attachment=True,
+            download_name=cv_file.original_filename,
+        )
+    )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return staff_accounts.no_store(response)
+
+
+def _vacancy_form_context(vacancy=None) -> tuple[list[tuple[str, str]], list[tuple[str, str]], list[tuple[str, str]]]:
+    depts = db.session.scalars(
+        select(Department)
+        .where(Department.company_id == g.company.id, Department.is_active.is_(True))
+        .order_by(func.lower(Department.name))
+    ).all()
+    dept_options = [("", "General / None")] + [(str(d.id), d.name) for d in depts]
+    status_options = [
+        (VacancyStatus.DRAFT.value, "Draft"),
+        (VacancyStatus.PUBLISHED.value, "Published"),
+        (VacancyStatus.CLOSED.value, "Closed"),
+    ]
+    return dept_options, list(recruitment.EMPLOYMENT_TYPE_OPTIONS), status_options
+
+
+@bp.route("/app/recruitment/vacancies/new", methods=["GET", "POST"])
+@recruitment_required
+def recruitment_vacancy_new():
+    dept_options, emp_options, status_options = _vacancy_form_context()
+    form = {
+        "title": "",
+        "department_id": "",
+        "location": "",
+        "employment_type": "Full-time",
+        "description": "",
+        "status": VacancyStatus.DRAFT.value,
+    }
+    errors: dict[str, str] = {}
+    if request.method == "POST":
+        form = {
+            "title": request.form.get("title", ""),
+            "department_id": request.form.get("department_id", ""),
+            "location": request.form.get("location", ""),
+            "employment_type": request.form.get("employment_type", "Full-time"),
+            "description": request.form.get("description", ""),
+            "status": request.form.get("status", VacancyStatus.DRAFT.value),
+        }
+        vacancy, errors = recruitment.create_vacancy(g.company, g.staff_user, request.form)
+        if vacancy is not None and not errors:
+            flash(f"Vacancy '{vacancy.title}' saved ({vacancy.status_label}).", "success")
+            return redirect(url_for("company.recruitment_home", tab="vacancies"))
+    return render_template(
+        "company/vacancy_form.html",
+        mode="create",
+        vacancy=None,
+        form=form,
+        errors=errors,
+        dept_options=dept_options,
+        emp_options=emp_options,
+        status_options=status_options,
+        **workspace_context("recruitment"),
+    ), (422 if errors else 200)
+
+
+@bp.route("/app/recruitment/vacancies/<uuid:vacancy_id>/edit", methods=["GET", "POST"])
+@recruitment_required
+def recruitment_vacancy_edit(vacancy_id):
+    vacancy = recruitment.get_company_vacancy(g.company, g.staff_user, vacancy_id)
+    if vacancy is None:
+        abort(404)
+    dept_options, emp_options, status_options = _vacancy_form_context(vacancy)
+    form = {
+        "title": vacancy.title,
+        "department_id": str(vacancy.department_id) if vacancy.department_id else "",
+        "location": vacancy.location or "",
+        "employment_type": vacancy.employment_type,
+        "description": vacancy.description,
+        "status": vacancy.status,
+    }
+    errors: dict[str, str] = {}
+    if request.method == "POST":
+        form = {
+            "title": request.form.get("title", ""),
+            "department_id": request.form.get("department_id", ""),
+            "location": request.form.get("location", ""),
+            "employment_type": request.form.get("employment_type", ""),
+            "description": request.form.get("description", ""),
+            "status": request.form.get("status", vacancy.status),
+        }
+        errors = recruitment.update_vacancy(g.company, g.staff_user, vacancy, request.form)
+        if not errors:
+            flash(f"Vacancy '{vacancy.title}' updated ({vacancy.status_label}).", "success")
+            return redirect(url_for("company.recruitment_home", tab="vacancies"))
+    return render_template(
+        "company/vacancy_form.html",
+        mode="edit",
+        vacancy=vacancy,
+        form=form,
+        errors=errors,
+        dept_options=dept_options,
+        emp_options=emp_options,
+        status_options=status_options,
+        **workspace_context("recruitment"),
+    ), (422 if errors else 200)
+
+
+@bp.post("/app/recruitment/general-cv-setting")
+@recruitment_required
+def recruitment_general_cv_setting():
+    enabled = (request.form.get("accepts_general_cvs") or "").strip().lower() in ("1", "true", "on", "yes")
+    recruitment.set_accepts_general_cvs(g.company, g.staff_user, enabled)
+    flash(
+        "General-interest CV submissions enabled."
+        if enabled
+        else "General-interest CV submissions disabled.",
+        "success",
+    )
+    return redirect(url_for("company.recruitment_home", tab="vacancies"))
 
 
 @bp.route("/app/receptionists/<uuid:user_id>/reset", methods=["GET", "POST"])

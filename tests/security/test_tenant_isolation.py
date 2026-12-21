@@ -13,6 +13,10 @@ from app.models import (
     CompanyHour,
     Department,
     Employee,
+    JobApplication,
+    JobApplicationFile,
+    JobApplicationUpdate,
+    JobVacancy,
     StaffUser,
     VisitorNotification,
 )
@@ -308,3 +312,146 @@ def test_appointments_history_and_notifications_enforce_rls_d2_and_append_only(a
 
         assert db.session.scalars(select(Appointment)).all() == []
         assert db.session.scalars(select(VisitorNotification)).all() == []
+
+
+def test_recruitment_rls_composite_fks_and_d2_isolation(app, two_companies, seed):
+    a, b = two_companies
+    va = seed.visitor("rec_va@example.test", "Rec Visitor A")
+    vb = seed.visitor("rec_vb@example.test", "Rec Visitor B")
+    dept_a = seed.department(a, "Engineering")
+    dept_b = seed.department(b, "Finance")
+
+    with app.app_context():
+        with tenant_context(a):
+            vac_a = JobVacancy(
+                company_id=a,
+                department_id=dept_a,
+                title="Engineer A",
+                employment_type="Full-time",
+                description="Role A",
+                status="published",
+            )
+            db.session.add(vac_a)
+            db.session.flush()
+            app_a = JobApplication(
+                company_id=a,
+                vacancy_id=vac_a.id,
+                visitor_id=va,
+                reference="APP-AAAA1111",
+                is_general_interest=False,
+                applicant_name="Rec Visitor A",
+                applicant_email="rec_va@example.test",
+                consent_acknowledged=True,
+                status="Received",
+            )
+            db.session.add(app_a)
+            db.session.flush()
+            db.session.add(
+                JobApplicationFile(
+                    company_id=a,
+                    application_id=app_a.id,
+                    visitor_id=va,
+                    original_filename="a.pdf",
+                    stored_name="a" * 48 + ".pdf",
+                    content_type="application/pdf",
+                    size_bytes=128,
+                    sha256="a" * 64,
+                )
+            )
+            db.session.add(
+                JobApplicationUpdate(
+                    company_id=a,
+                    application_id=app_a.id,
+                    visitor_id=va,
+                    kind="submitted",
+                    to_status="Received",
+                    actor_audience="visitor",
+                    actor_id=va,
+                )
+            )
+            db.session.commit()
+
+        with tenant_context(b):
+            vac_b = JobVacancy(
+                company_id=b,
+                department_id=dept_b,
+                title="Finance B",
+                employment_type="Full-time",
+                description="Role B",
+                status="published",
+            )
+            db.session.add(vac_b)
+            db.session.flush()
+            app_b = JobApplication(
+                company_id=b,
+                vacancy_id=vac_b.id,
+                visitor_id=vb,
+                reference="APP-BBBB2222",
+                is_general_interest=False,
+                applicant_name="Rec Visitor B",
+                applicant_email="rec_vb@example.test",
+                consent_acknowledged=True,
+                status="Received",
+            )
+            db.session.add(app_b)
+            db.session.commit()
+            vac_b_id = vac_b.id
+
+        # Tenant isolation across companies + append-only update history
+        with tenant_context(a):
+            assert [v.title for v in db.session.scalars(select(JobVacancy))] == ["Engineer A"]
+            assert [x.reference for x in db.session.scalars(select(JobApplication))] == ["APP-AAAA1111"]
+            assert len(db.session.scalars(select(JobApplicationFile)).all()) == 1
+            upd = db.session.scalar(select(JobApplicationUpdate))
+            upd.message = "tampered"
+            with pytest.raises(exc.DBAPIError, match="append-only"):
+                db.session.flush()
+            db.session.rollback()
+
+            # Composite FK stops cross-company vacancy reference even inside tenant context
+            db.session.add(
+                JobApplication(
+                    company_id=a,
+                    vacancy_id=vac_b_id,
+                    visitor_id=va,
+                    reference="APP-CROSS999",
+                    is_general_interest=False,
+                    applicant_name="Rec Visitor A",
+                    applicant_email="rec_va@example.test",
+                    consent_acknowledged=True,
+                    status="Received",
+                )
+            )
+            with pytest.raises(exc.IntegrityError):
+                db.session.flush()
+            db.session.rollback()
+
+        # Visitor isolation
+        with visitor_context(va):
+            assert [x.reference for x in db.session.scalars(select(JobApplication))] == ["APP-AAAA1111"]
+            assert len(db.session.scalars(select(JobApplicationFile)).all()) == 1
+            assert len(db.session.scalars(select(JobApplicationUpdate)).all()) == 1
+
+        # D2 platform context sees zero recruitment rows and cannot write
+        with platform_context():
+            assert db.session.scalars(select(JobVacancy)).all() == []
+            assert db.session.scalars(select(JobApplication)).all() == []
+            assert db.session.scalars(select(JobApplicationFile)).all() == []
+            assert db.session.scalars(select(JobApplicationUpdate)).all() == []
+            db.session.add(
+                JobVacancy(
+                    company_id=a,
+                    title="Platform Leak",
+                    employment_type="Full-time",
+                    description="Should fail RLS",
+                    status="draft",
+                )
+            )
+            with pytest.raises(exc.DBAPIError, match="row-level security"):
+                db.session.flush()
+            db.session.rollback()
+
+        # Unscoped context sees zero rows
+        assert db.session.scalars(select(JobVacancy)).all() == []
+        assert db.session.scalars(select(JobApplication)).all() == []
+        assert db.session.scalars(select(JobApplicationFile)).all() == []

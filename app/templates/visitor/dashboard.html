@@ -96,6 +96,9 @@
         <button id="vtab-history" class="login-tab{% if active_tab == 'history' %} is-active{% endif %}" type="button" role="tab" data-vtab="history" aria-controls="vpanel-history" aria-selected="{{ 'true' if active_tab == 'history' else 'false' }}" tabindex="{{ '0' if active_tab == 'history' else '-1' }}">
           Visit history ({{ past_appointments|length }})
         </button>
+        <button id="vtab-applications" class="login-tab{% if active_tab == 'applications' %} is-active{% endif %}" type="button" role="tab" data-vtab="applications" aria-controls="vpanel-applications" aria-selected="{{ 'true' if active_tab == 'applications' else 'false' }}" tabindex="{{ '0' if active_tab == 'applications' else '-1' }}">
+          Job applications ({{ applications|length }})
+        </button>
       </div>
 
       <div id="vpanel-notifications" class="stack" role="tabpanel" aria-labelledby="vtab-notifications" data-vpanel="notifications"{% if active_tab != 'notifications' %} hidden{% endif %}>
@@ -183,6 +186,38 @@
         </table></div>
         {% else %}
         {{ empty_state('No past visits yet', 'Completed, cancelled, expired, or declined requests appear here.') }}
+        {% endif %}
+      </div>
+
+      <div id="vpanel-applications" class="stack" role="tabpanel" aria-labelledby="vtab-applications" data-vpanel="applications"{% if active_tab != 'applications' %} hidden{% endif %}>
+        <div class="row-actions">
+          <a class="btn btn-primary btn-sm" href="{{ url_for('public.jobs') }}">Browse open vacancies</a>
+        </div>
+        {% if applications %}
+        <div class="table-wrap"><table class="table">
+          <thead><tr><th>Reference</th><th>Position</th><th>Company</th><th>Status</th><th>CV</th><th>Submitted</th><th>Details</th></tr></thead>
+          <tbody>
+          {% for job_app in applications %}
+            <tr>
+              <td class="num"><strong>{{ job_app.reference }}</strong></td>
+              <td>{{ job_app.target_title }}{% if job_app.is_general_interest %} <span class="pill">General</span>{% endif %}</td>
+              <td>{{ job_app.company.display_name }}</td>
+              <td>{{ status_chip(job_app.status) }}</td>
+              <td>
+                {% if job_app.cv_file and job_app.cv_file.is_purged %}
+                  <span class="muted">Purged (90-day policy)</span>
+                {% elif job_app.cv_file %}
+                  {{ job_app.cv_file.original_filename }}
+                {% else %}—{% endif %}
+              </td>
+              <td class="num">{{ when_local(job_app.created_at) }}</td>
+              <td><a class="btn btn-secondary btn-sm" href="{{ url_for('visitor.application_detail', application_id=job_app.id) }}">View</a></td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table></div>
+        {% else %}
+        {{ empty_state('No job applications yet', 'Browse published vacancies or send a general-interest CV to companies that accept them.') }}
         {% endif %}
       </div>
     </div>

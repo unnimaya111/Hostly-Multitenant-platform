@@ -1,0 +1,86 @@
+{% extends "layouts/workspace.html" %}
+{% from "components/macros.html" import flash_messages, status_chip %}
+{% block title %}{{ application.reference }} | {{ config.PRODUCT_NAME }}{% endblock %}
+{% block content %}
+<div class="stack">
+  <div class="section-head">
+    <div>
+      <h1>{{ application.target_title }}</h1>
+      <p class="muted">{{ application.company.display_name }} · Reference <span class="num">{{ application.reference }}</span></p>
+    </div>
+    {{ status_chip(application.status) }}
+  </div>
+  {{ flash_messages() }}
+
+  <div class="g g-2">
+    <section class="panel stack" aria-labelledby="app-details-title">
+      <h2 id="app-details-title">Submission details</h2>
+      <dl class="detail-list">
+        <dt>Reference</dt><dd class="num">{{ application.reference }}</dd>
+        <dt>Company</dt><dd>{{ application.company.display_name }}</dd>
+        <dt>Type</dt><dd>{{ 'General interest CV' if application.is_general_interest else 'Vacancy application' }}</dd>
+        {% if application.vacancy %}
+        <dt>Vacancy</dt><dd>{{ application.vacancy.title }}</dd>
+        {% endif %}
+        <dt>Status</dt><dd>{{ status_chip(application.status) }}</dd>
+        <dt>Submitted</dt><dd class="num">{{ when_local(application.created_at) }}</dd>
+        <dt>Applicant</dt><dd>{{ application.applicant_name }} ({{ application.applicant_email }})</dd>
+        {% if application.applicant_phone %}
+        <dt>Phone</dt><dd class="num">{{ application.applicant_phone }}</dd>
+        {% endif %}
+        {% if application.cover_note %}
+        <dt>Cover note</dt><dd>{{ application.cover_note }}</dd>
+        {% endif %}
+      </dl>
+      <div><a class="btn btn-secondary btn-sm" href="{{ url_for('visitor.dashboard', tab='applications') }}">Back to job applications</a></div>
+    </section>
+
+    <section class="panel stack" aria-labelledby="app-cv-title">
+      <h2 id="app-cv-title">CV file record</h2>
+      {% if application.cv_file %}
+      <dl class="detail-list">
+        <dt>Filename</dt><dd>{{ application.cv_file.original_filename }}</dd>
+        <dt>Format</dt><dd>{{ 'PDF' if application.cv_file.content_type == 'application/pdf' else 'DOCX' }}</dd>
+        <dt>Size</dt><dd class="num">{{ (application.cv_file.size_bytes / 1024)|round(1) }} KB</dd>
+        <dt>Retention status</dt>
+        <dd>
+          {% if application.cv_file.is_purged %}
+            <span class="chip chip-cancelled">Purged</span>
+            <p class="hint">Physical CV deleted on {{ when_local(application.cv_file.purged_at) }} per 90-day post-closure retention policy.</p>
+          {% elif application.status == 'Not selected' %}
+            <span class="chip chip-pending">Closed retention (90 days)</span>
+            <p class="hint">Closed on {{ when_local(application.closed_at) }}. Physical file is automatically purged 90 days after closure.</p>
+          {% else %}
+            <span class="chip chip-approved">Active</span>
+            <p class="hint">Retained securely in private storage while this application remains active.</p>
+          {% endif %}
+        </dd>
+      </dl>
+      {% else %}
+      <p class="muted">No CV metadata attached.</p>
+      {% endif %}
+    </section>
+  </div>
+
+  <section class="panel stack" aria-labelledby="app-updates-title">
+    <h2 id="app-updates-title">Status history &amp; messages</h2>
+    {% if application.updates %}
+    <div class="table-wrap"><table class="table">
+      <thead><tr><th>When</th><th>Event</th><th>Status</th><th>Message / Note</th></tr></thead>
+      <tbody>
+      {% for u in application.updates %}
+        <tr>
+          <td class="num">{{ when_local(u.created_at) }}</td>
+          <td>{{ 'Staff message' if u.kind == 'message' else ('Status update' if u.kind == 'status_changed' else 'Submitted') }}</td>
+          <td>{% if u.to_status %}{{ status_chip(u.to_status) }}{% else %}—{% endif %}</td>
+          <td>{{ u.message or '—' }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    {% else %}
+    <p class="muted">No updates recorded yet.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

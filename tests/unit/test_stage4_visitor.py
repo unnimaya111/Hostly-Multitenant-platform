@@ -300,11 +300,11 @@ def test_visitor_book_visit_entry_and_all_four_login_forms_autofill(client, seed
     unauth = client.get("/visitor/book")
     assert unauth.status_code == 302 and "/visitor/login?next=/visitor/book" in unauth.headers["Location"]
 
-    # Signed-in visitor sees Book a visit nav + page with active approved companies only, no Vacancies
+    # Signed-in visitor sees Book a visit and Vacancies nav + page with active approved companies only
     assert login_visitor(client, "v@hostly.test", PASSWORD).status_code == 302
     dash = client.get("/visitor/").get_data(as_text=True)
     assert 'href="/visitor/book"' in dash
-    assert "Vacancies" not in dash
+    assert 'href="/jobs"' in dash and "Vacancies" in dash
 
     book = client.get("/visitor/book")
     assert book.status_code == 200

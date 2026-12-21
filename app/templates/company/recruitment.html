@@ -1,0 +1,143 @@
+{% extends "layouts/workspace.html" %}
+{% from "components/macros.html" import select_field, textarea_field, flash_messages, status_chip, empty_state %}
+{% block title %}Recruitment | {{ company_name }}{% endblock %}
+{% block content %}
+<div class="stack">
+  <div class="section-head">
+    <div>
+      <h1>Recruitment</h1>
+      <p class="muted">Manage published vacancies, general-interest CV intake, application statuses, and private CV downloads for {{ company_name }}.</p>
+    </div>
+    <div class="row-actions">
+      <a class="btn btn-primary btn-sm" href="{{ url_for('company.recruitment_vacancy_new') }}">Add vacancy</a>
+    </div>
+  </div>
+  {{ flash_messages() }}
+
+  <div class="login-tabs" role="tablist" aria-label="Recruitment sections">
+    <a class="login-tab{% if tab == 'applications' %} is-active{% endif %}" href="{{ url_for('company.recruitment_home', tab='applications') }}">Applications ({{ applications|length }})</a>
+    <a class="login-tab{% if tab == 'vacancies' %} is-active{% endif %}" href="{{ url_for('company.recruitment_home', tab='vacancies') }}">Vacancies &amp; settings ({{ vacancies|length }})</a>
+  </div>
+
+  {% if tab == 'applications' %}
+  <form class="filter-bar" method="get" action="{{ url_for('company.recruitment_home') }}" role="search">
+    <input type="hidden" name="tab" value="applications">
+    <div class="field field-grow">
+      <label for="rec-q">Search applicants</label>
+      <input class="input" id="rec-q" name="q" type="search" value="{{ q }}" placeholder="Applicant name, email, or reference" maxlength="100">
+    </div>
+    {{ select_field('Submission type', 'kind', kind_options, kind_filter) }}
+    {{ select_field('Status', 'status', status_options, status_filter) }}
+    <button class="btn btn-secondary" type="submit">Filter</button>
+    {% if q or kind_filter or status_filter %}
+      <a class="btn btn-quiet" href="{{ url_for('company.recruitment_home', tab='applications') }}">Clear</a>
+    {% endif %}
+  </form>
+
+  {% if applications %}
+  <div class="split-detail">
+    <div class="table-wrap"><table class="table">
+      <thead><tr><th>Applicant</th><th>Position / Type</th><th>Status</th><th>Submitted</th><th>Actions</th></tr></thead>
+      <tbody>
+      {% for item in applications %}
+        <tr{% if selected_app and selected_app.id == item.id %} class="tr-selected"{% endif %}>
+          <td>
+            <strong>{{ item.applicant_name }}</strong>
+            <br><span class="hint num">{{ item.reference }}</span>
+          </td>
+          <td>{{ item.target_title }}{% if item.is_general_interest %} <span class="pill">General</span>{% endif %}</td>
+          <td>{{ status_chip(item.status) }}</td>
+          <td class="num">{{ when(item.created_at) }}</td>
+          <td>
+            <div class="row-actions">
+              <a class="btn btn-secondary btn-sm" href="{{ url_for('company.recruitment_home', tab='applications', q=q or None, kind=kind_filter or None, status=status_filter or None, selected=item.id) }}">Select</a>
+              <a class="btn btn-secondary btn-sm" href="{{ url_for('company.recruitment_application_detail', application_id=item.id) }}">Full review</a>
+            </div>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+
+    {% if selected_app %}
+    <aside class="panel stack" aria-label="Selected application review">
+      <div class="feature-card-head">
+        <div>
+          <h2>{{ selected_app.applicant_name }}</h2>
+          <p class="muted">{{ selected_app.target_title }} · <span class="num">{{ selected_app.reference }}</span></p>
+        </div>
+        {{ status_chip(selected_app.status) }}
+      </div>
+      <dl class="detail-list">
+        <dt>Email</dt><dd>{{ selected_app.applicant_email }}</dd>
+        <dt>Phone</dt><dd class="num">{{ selected_app.applicant_phone or '—' }}</dd>
+      </dl>
+
+      {% if selected_app.cv_file %}
+        {% if selected_app.cv_file.is_purged %}
+          <div class="alert alert-info" role="status">CV purged on {{ when(selected_app.cv_file.purged_at) }} (90-day post-closure retention). Download disabled.</div>
+        {% else %}
+          <div>
+            <a class="btn btn-secondary btn-sm" href="{{ url_for('company.recruitment_cv_download', application_id=selected_app.id) }}">Download CV ({{ selected_app.cv_file.original_filename }})</a>
+          </div>
+        {% endif %}
+      {% endif %}
+
+      <form method="post" action="{{ url_for('company.recruitment_application_update', application_id=selected_app.id) }}" class="stack">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="return_to" value="list">
+        {{ select_field('Status', 'status', review_statuses, selected_app.status) }}
+        {{ textarea_field('Message to applicant (optional)', 'message', rows=3) }}
+        <div class="row-actions">
+          <button class="btn btn-primary" type="submit">Save update</button>
+          <a class="btn btn-secondary btn-sm" href="{{ url_for('company.recruitment_application_detail', application_id=selected_app.id) }}">View history &amp; details</a>
+        </div>
+      </form>
+      <p class="hint">Only staff with recruitment permission can view applications or open CVs. Closed submissions retain CVs for 90 days before automatic purge.</p>
+    </aside>
+    {% endif %}
+  </div>
+  {% else %}
+  <div class="panel">{{ empty_state('No applications yet', 'Submitted vacancy applications and general-interest CVs appear here.') }}</div>
+  {% endif %}
+
+  {% else %}
+  <section class="panel stack" aria-labelledby="general-cv-setting-title">
+    <div class="section-head">
+      <div>
+        <h2 id="general-cv-setting-title">General-interest CV submissions</h2>
+        <p class="muted">Allow signed-in visitors to submit a general-interest CV to {{ company_name }} even without selecting a specific vacancy.</p>
+      </div>
+      <span class="chip {{ 'chip-approved' if company.accepts_general_cvs else 'chip-cancelled' }}">{{ 'Enabled' if company.accepts_general_cvs else 'Disabled' }}</span>
+    </div>
+    <form method="post" action="{{ url_for('company.recruitment_general_cv_setting') }}" class="row-actions">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="accepts_general_cvs" value="{{ 'false' if company.accepts_general_cvs else 'true' }}">
+      <button class="btn {{ 'btn-no' if company.accepts_general_cvs else 'btn-ok' }} btn-sm" type="submit">
+        {{ 'Disable general CV submissions' if company.accepts_general_cvs else 'Enable general CV submissions' }}
+      </button>
+    </form>
+  </section>
+
+  {% if vacancies %}
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th>Vacancy</th><th>Department</th><th>Location</th><th>Type</th><th>Status</th><th>Actions</th></tr></thead>
+    <tbody>
+    {% for v in vacancies %}
+      <tr>
+        <td><strong>{{ v.title }}</strong></td>
+        <td>{{ v.department.name if v.department else 'General' }}</td>
+        <td>{{ v.location or '—' }}</td>
+        <td>{{ v.employment_type }}</td>
+        <td>{{ status_chip(v.status_label) }}</td>
+        <td><a class="btn btn-secondary btn-sm" href="{{ url_for('company.recruitment_vacancy_edit', vacancy_id=v.id) }}">Edit</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}
+  <div class="panel">{{ empty_state('No vacancies created yet', 'Create your first draft or published vacancy using Add vacancy above.') }}</div>
+  {% endif %}
+  {% endif %}
+</div>
+{% endblock %}

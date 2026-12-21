@@ -10,8 +10,9 @@
 .btn-primary:hover { background: var(--teal-strong); border-color: var(--teal-strong); color: var(--on-teal); }
 .btn-gold { background: var(--gold); border-color: var(--gold); color: var(--gold-ink); box-shadow: 0 8px 18px rgba(16, 35, 28, 0.22); }
 .btn-gold:hover { background: var(--gold-hover); border-color: var(--gold-hover); color: var(--gold-ink); }
-.btn-secondary { background: rgba(255, 255, 255, 0.65); color: var(--ink); border-color: var(--line); }
-.btn-secondary:hover { background: var(--pastel-mint); border-color: var(--sage); color: var(--ink); }
+.btn-secondary { background: var(--btn-secondary-bg); color: var(--ink); border-color: var(--btn-secondary-border); }
+.btn-secondary:hover { background: var(--btn-secondary-hover-bg); border-color: var(--btn-secondary-hover-border); color: var(--ink); }
+.btn-secondary:focus-visible { border-color: var(--teal); outline: none; box-shadow: var(--focus); }
 .btn-quiet { background: var(--teal-tint); color: var(--teal-strong); border-color: transparent; }
 .btn-quiet:hover { background: var(--pastel-mint); color: var(--ink); }
 .btn-danger, .btn-no { background: var(--danger); border-color: var(--danger); color: #ffffff; }
@@ -311,3 +312,10 @@ input[type="file"].input { padding: var(--space-2) var(--space-3); height: auto;
 .detail-list dt { color: var(--muted); font-size: var(--text-sm); font-weight: 600; }
 .detail-list dd { margin: 0; overflow-wrap: anywhere; }
 @media (max-width: 820px) { .detail-list { grid-template-columns: 1fr; gap: var(--space-1); } .detail-list dd { margin-bottom: var(--space-3); } }
+
+/* Stage 6: Visitor Arrival Information & appointment reference styling */
+.ref-code-text {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: var(--text-lg); font-weight: 700; letter-spacing: 0.04em;
+  color: var(--teal-strong); user-select: all;
+}

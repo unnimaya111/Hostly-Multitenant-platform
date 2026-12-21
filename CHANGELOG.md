@@ -2,6 +2,19 @@
 
 All notable changes to Hostly are recorded by stage.
 
+## Stage 6 — Reception Desk, Appointment Check-In, Walk-Ins & Visit Management
+
+- Preserved applied migration `e4f8a2b91c30` (`stage6_qr_passes_and_visits`) and added reversible cleanup migration `f8a1c3d72b90` (`stage6b_drop_visitor_passes`, chained after `e4f8a2b91c30`; left unapplied on `hostly` until manual backup and review) to drop unused `visitor_passes` while retaining `visits`:
+  - Retained `visits` (appointment-backed and independent walk-in visits, `checked_in`/`meeting_started`/`checked_out` statuses, staff & timestamp tracking, composite tenant FKs, walk-in unlinked constraint `visit_type <> 'walk_in' OR (appointment_id IS NULL AND visitor_id IS NULL)`, partial unique indexes `uq_visits_open_visitor_company` and `uq_visits_open_appointment`) with PostgreSQL forced RLS isolating reads to `app.company_id` or owning `app.visitor_id` (excluding walk-ins where `visitor_id IS NULL`), restricting writes strictly to `app.company_id`, and preserving D2 exclusion of `platform_context()`.
+- **QR/Pass Scope Removal (`app/config.py`, `app/models/visits.py`, `requirements.txt`):**
+  - Removed `VisitorPass`, `app/services/passes.py`, `PASS_SIGNING_KEY`, `segno==1.6.6`, `/visitor/appointments/<id>/pass.svg`, `/c/<slug>/app/appointments/<id>/reissue-pass`, camera scanner JS, and QR/pass templates/audit events (`pass.*`).
+- **Visitor Arrival Information & Reception Desk (`app/services/visits.py`, `app/web/visitor.py`, `app/web/company_portal.py`, `app/templates/visitor/*`, `app/templates/company/*`, `app/templates/public/*`):**
+  - Replaced QR pass panels on Visitor Dashboard and Appointment Detail with **Arrival Information** cards showing the `APT-` reference, scheduled date & time, status, reception instructions, and visit progress.
+  - Implemented receptionist-only `/c/<slug>/app/desk` (`APT-` appointment reference lookup, atomic `SELECT ... FOR UPDATE` appointment check-in, independent walk-ins with `visitor_id=NULL`, `start-meeting` and `check-out` transitions completing appointments and recording `AppointmentHistory`) and `/c/<slug>/app/visits` history with Company Admin read-only oversight (403 on operational desk routes) and `visit.*` audit events.
+  - Updated public marketing pages (`home.html`, `features.html`, `how_it_works.html`, `spot-pass.svg`) from QR passes to appointment reference check-in.
+- **Stage 6 Verification (`tests/unit/test_stage6_desk_and_visits.py`, `tests/unit/test_homepage.py`, `tests/conftest.py`):**
+  - Verified QR/pass removal, `Arrival Information` cards, receptionist desk & role/tenant isolation, independent walk-ins, audit logs, forced RLS / D2 / composite FKs / partial unique indexes, and genuine multi-threaded PostgreSQL `threading.Barrier(2)` appointment check-in concurrency.
+
 ## Stage 5 — Department Appointments, Receptionist Decisions, Weekly Schedule & Visitor Notifications
 
 - Added additive Alembic migration `c2e7b4d91a10` (`stage5_appointments_and_visitor_notifications`, chained after `a1c4e8b92f03`; left unapplied on `hostly` until manual backup and review):

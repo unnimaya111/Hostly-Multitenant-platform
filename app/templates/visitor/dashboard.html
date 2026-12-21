@@ -35,21 +35,28 @@
       </div>
     </section>
 
-    <section class="panel stack" aria-labelledby="visitor-pass-title">
-      <h2 id="visitor-pass-title" class="card-title">Your visitor pass</h2>
-      {% if featured.status == 'Approved' %}
-        <div class="empty">
-          <div class="arch" aria-hidden="true"></div>
-          <h3>QR passes open in Stage 6</h3>
-          <p>Your appointment with {{ featured.company.display_name }} is approved. Quote reference <strong>{{ featured.reference }}</strong> at reception until QR pass issuance activates in Stage 6.</p>
+    <section class="panel stack" aria-labelledby="visitor-arrival-title">
+      <div class="feature-card-head">
+        <h2 id="visitor-arrival-title" class="card-title">Arrival Information</h2>
+        {{ status_chip(featured.display_status) }}
+      </div>
+      <div class="token-box">
+        <span>Appointment reference</span>
+        <code class="ref-code-text num">{{ featured.reference }}</code>
+        <span class="hint">Date &amp; time: <strong class="num">{{ featured.scheduled_date.isoformat() }}, {{ featured.start_time.strftime('%H:%M') }} – {{ featured.end_time.strftime('%H:%M') }}</strong> ({{ featured.company.timezone }})</span>
+      </div>
+      {% if featured_visit %}
+        <div class="alert alert-info" role="status">
+          <strong>{{ featured_visit.status_label }}:</strong> Checked in on <span class="num">{{ when_local(featured_visit.checked_in_at, featured.company.timezone) }}</span> ({{ featured.company.timezone }}).
         </div>
-      {% else %}
-        <div class="empty">
-          <div class="arch" aria-hidden="true"></div>
-          <h3>Pass unlocks after approval</h3>
-          <p>Once reception approves your request, your Stage 6 QR pass will appear here.</p>
-        </div>
+      {% elif featured.status == 'Approved' %}
+        <p class="muted">Present your appointment reference <strong class="num">{{ featured.reference }}</strong> at {{ featured.company.display_name }} reception when you arrive so staff can look up your visit and check you in.</p>
+      {% elif featured.status == 'Pending' %}
+        <p class="muted">Your request is pending reception approval. Keep reference <strong class="num">{{ featured.reference }}</strong> ready to present at reception once approved.</p>
+      {% elif featured.status == 'Reschedule Requested' %}
+        <p class="muted">Reception asked you to choose a new time slot for reference <strong class="num">{{ featured.reference }}</strong> before visiting.</p>
       {% endif %}
+      <div><a class="btn btn-secondary btn-sm" href="{{ url_for('visitor.appointment_detail', appt_id=featured.id) }}">Open arrival details</a></div>
     </section>
     {% else %}
     <section class="panel pastel-peach stack" aria-labelledby="featured-empty-title">

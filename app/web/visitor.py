@@ -18,6 +18,7 @@ from sqlalchemy.orm import joinedload
 
 from app.extensions import db, limiter
 from app.models.appointments import Appointment
+from app.models.visits import Visit
 from app.security.auth import (
     COOKIES,
     clear_auth_cookie,
@@ -65,6 +66,18 @@ def _visitor_workspace_context(active: str) -> dict:
         "logout_url": url_for("visitor.logout"),
         "when_local": _when_local,
     }
+
+
+def _arrival_visit(appt: Appointment | None) -> Visit | None:
+    if appt is None:
+        return None
+    with visitor_context(g.visitor.id):
+        return db.session.scalar(
+            select(Visit)
+            .where(Visit.company_id == appt.company_id, Visit.appointment_id == appt.id)
+            .order_by(Visit.checked_in_at.desc())
+            .limit(1)
+        )
 
 
 def _visitor_appointment_or_404(appt_id) -> Appointment:
@@ -177,6 +190,7 @@ def logout():
 @visitor_required
 def dashboard():
     data = appointments.visitor_dashboard_data(g.visitor.id)
+    featured_visit = _arrival_visit(data["featured"]) if data["featured"] is not None else None
     companies = _public_company_cards(limit=6)
     active_tab = request.args.get("tab", "notifications")
     if active_tab not in ("notifications", "appointments", "history"):
@@ -186,6 +200,7 @@ def dashboard():
         visitor=g.visitor,
         companies=companies,
         active_tab=active_tab,
+        featured_visit=featured_visit,
         **data,
         **_visitor_workspace_context("dashboard"),
     )
@@ -390,11 +405,13 @@ def company_slots(slug: str):
 @visitor_required
 def appointment_detail(appt_id):
     appt = _visitor_appointment_or_404(appt_id)
-    can_modify = appt.status in appointments.ACTIVE_LIST_STATUSES
+    visit = _arrival_visit(appt)
+    can_modify = appt.status in appointments.ACTIVE_LIST_STATUSES and visit is None
     return render_template(
         "visitor/appointment_detail.html",
         visitor=g.visitor,
         appt=appt,
+        visit=visit,
         can_modify=can_modify,
         **_visitor_workspace_context("dashboard"),
     )

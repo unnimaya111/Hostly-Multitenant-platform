@@ -1,0 +1,193 @@
+{% extends "layouts/workspace.html" %}
+{% from "components/macros.html" import field, select_field, textarea_field, flash_messages, status_chip, empty_state %}
+{% block title %}Reception desk | {{ company_name }}{% endblock %}
+{% block content %}
+<div class="stack">
+  <div class="section-head">
+    <div>
+      <h1>Reception desk</h1>
+      <p class="muted">Look up approved appointment references, check in arriving guests, register walk-ins, and manage visitors inside ({{ company.timezone }}).</p>
+    </div>
+    <div class="row-actions">
+      <a class="btn btn-secondary btn-sm" href="{{ url_for('company.appointments_list', status='Pending') }}">Pending appointments</a>
+      <a class="btn btn-secondary btn-sm" href="{{ url_for('company.visits_history') }}">Visit history</a>
+    </div>
+  </div>
+  {{ flash_messages() }}
+
+  <div class="g g-2">
+    <section class="panel stack" aria-labelledby="desk-lookup-title">
+      <h2 id="desk-lookup-title">Appointment reference lookup</h2>
+      <p class="muted">Enter the visitor's approved appointment reference to verify arrival details and confirm check-in.</p>
+
+      <form method="post" action="{{ url_for('company.desk_lookup') }}" class="stack" novalidate>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="field">
+          <label for="reference">Appointment reference</label>
+          <input class="input" id="reference" name="reference" type="text" value="{{ lookup_input }}" placeholder="e.g. APT-1A2B3C4D" autocomplete="off" required>
+          <span class="hint">Only Approved appointments belonging to {{ company.display_name }} can check in.</span>
+        </div>
+        <div><button class="btn btn-primary" type="submit">Look up appointment</button></div>
+      </form>
+
+      {% if lookup_result %}
+        {% if lookup_result.valid and lookup_result.appointment %}
+          {% set a = lookup_result.appointment %}
+          <div class="panel pastel-mint stack" role="status" aria-live="polite">
+            <div class="feature-card-head">
+              <strong>Appointment verified</strong>
+              {{ status_chip(a.display_status) }}
+            </div>
+            <dl class="detail-list">
+              <dt>Visitor</dt><dd>{{ a.visitor.full_name }}</dd>
+              <dt>Contact</dt><dd>{{ a.visitor.phone or a.visitor.email }}</dd>
+              <dt>Appointment ref</dt><dd class="num">{{ a.reference }}</dd>
+              <dt>Department</dt><dd>{{ a.department.name }}</dd>
+              <dt>Scheduled</dt><dd class="num">{{ a.scheduled_date.isoformat() }}, {{ a.start_time.strftime('%H:%M') }} – {{ a.end_time.strftime('%H:%M') }} ({{ company.timezone }})</dd>
+              <dt>Purpose</dt><dd>{{ a.purpose }}</dd>
+            </dl>
+            <form method="post" action="{{ url_for('company.desk_check_in') }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="hidden" name="reference" value="{{ a.reference }}">
+              <button class="btn btn-ok" type="submit">Check in visitor</button>
+            </form>
+          </div>
+        {% else %}
+          <div class="alert alert-error" role="alert">
+            <strong>Cannot check in ({{ lookup_result.state|replace('_', ' ')|upper }}):</strong> {{ lookup_result.message }}
+          </div>
+        {% endif %}
+      {% endif %}
+    </section>
+
+    <section class="panel stack" aria-labelledby="desk-walkin-title">
+      <h2 id="desk-walkin-title">Register walk-in visitor</h2>
+      <p class="muted">Create an independent walk-in check-in without linking any global visitor account.</p>
+      {% if has_departments %}
+      <form method="post" action="{{ url_for('company.desk_walk_in') }}" class="stack" novalidate>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {{ field('Visitor name', 'visitor_name', value=walkin_form.get('visitor_name', ''), error=walkin_errors.get('visitor_name', ''), required=True) }}
+        {{ field('Email (optional if phone provided)', 'visitor_email', type='email', value=walkin_form.get('visitor_email', ''), error=walkin_errors.get('visitor_email', '')) }}
+        {{ field('Phone (optional if email provided)', 'visitor_phone', type='tel', value=walkin_form.get('visitor_phone', ''), error=walkin_errors.get('visitor_phone', '')) }}
+        {{ select_field('Department', 'department_id', department_options, selected=walkin_form.get('department_id', ''), error=walkin_errors.get('department_id', ''), required=True) }}
+        {{ textarea_field('Visit purpose', 'purpose', rows=2, value=walkin_form.get('purpose', ''), error=walkin_errors.get('purpose', ''), required=True) }}
+        <div><button class="btn btn-primary" type="submit">Check in walk-in</button></div>
+      </form>
+      {% else %}
+      {{ empty_state('No active departments', 'A Company Admin must activate at least one department before registering walk-ins.') }}
+      {% endif %}
+    </section>
+  </div>
+
+  <section class="panel stack" aria-labelledby="desk-inside-title">
+    <div class="section-head">
+      <div>
+        <h2 id="desk-inside-title">Visitors currently inside ({{ desk.inside|length }})</h2>
+        <p class="muted">Visitors checked in or in a meeting right now.</p>
+      </div>
+    </div>
+    {% if desk.inside %}
+    <div class="table-wrap"><table class="table">
+      <thead><tr><th>Visitor</th><th>Type</th><th>Department</th><th>Checked in</th><th>Status</th><th>Meeting started</th><th>Operations</th></tr></thead>
+      <tbody>
+      {% for v in desk.inside %}
+        <tr>
+          <td>
+            <strong>{{ v.visitor_name }}</strong>
+            {% if v.appointment %}<br><span class="hint num">{{ v.appointment.reference }}</span>{% endif %}
+          </td>
+          <td>{{ status_chip('Walk-in' if v.visit_type == 'walk_in' else 'Appointment') }}</td>
+          <td>{{ v.department.name }}</td>
+          <td class="num">{{ when_local(v.checked_in_at) }}</td>
+          <td>{{ status_chip(v.status_label) }}</td>
+          <td class="num">{{ when_local(v.meeting_started_at) if v.meeting_started_at else '—' }}</td>
+          <td>
+            <div class="row-actions">
+              {% if v.status == 'checked_in' %}
+              <form method="post" action="{{ url_for('company.desk_visit_start_meeting', visit_id=v.id) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button class="btn btn-secondary btn-sm" type="submit">Start meeting</button>
+              </form>
+              {% endif %}
+              <form method="post" action="{{ url_for('company.desk_visit_check_out', visit_id=v.id) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button class="btn btn-ok btn-sm" type="submit">Check out</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    {% else %}
+    {{ empty_state('No visitors inside right now', 'Checked-in visitors and active walk-ins appear here until checkout.') }}
+    {% endif %}
+  </section>
+
+  <section class="panel stack" aria-labelledby="desk-arriving-title">
+    <div class="section-head">
+      <div>
+        <h2 id="desk-arriving-title">Expected today ({{ desk.arriving|length }})</h2>
+        <p class="muted">Approved appointments for {{ desk.today_local.isoformat() }} not yet checked in. Look up their reference above or confirm arrival below.</p>
+      </div>
+    </div>
+    {% if desk.arriving %}
+    <div class="table-wrap"><table class="table">
+      <thead><tr><th>Time</th><th>Reference</th><th>Visitor</th><th>Department</th><th>Purpose</th><th>Actions</th></tr></thead>
+      <tbody>
+      {% for a in desk.arriving %}
+        <tr>
+          <td class="num"><strong>{{ a.start_time.strftime('%H:%M') }}</strong></td>
+          <td class="num">{{ a.reference }}</td>
+          <td>{{ a.visitor.full_name if a.visitor else 'Visitor' }}</td>
+          <td>{{ a.department.name }}</td>
+          <td>{{ a.purpose }}</td>
+          <td>
+            <div class="row-actions">
+              <form method="post" action="{{ url_for('company.desk_check_in') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="reference" value="{{ a.reference }}">
+                <button class="btn btn-ok btn-sm" type="submit">Check in</button>
+              </form>
+              <a class="btn btn-secondary btn-sm" href="{{ url_for('company.appointment_detail', appt_id=a.id) }}">Details</a>
+            </div>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    {% else %}
+    {{ empty_state('No remaining expected arrivals today', 'Approved appointments scheduled for today appear here until checked in.') }}
+    {% endif %}
+  </section>
+
+  <section class="panel stack" aria-labelledby="desk-history-title">
+    <div class="section-head">
+      <div>
+        <h2 id="desk-history-title">Recent check-outs</h2>
+        <p class="muted">Completed reception visits with check-in, meeting, and checkout timestamps.</p>
+      </div>
+      <a class="btn btn-secondary btn-sm" href="{{ url_for('company.visits_history') }}">All visit history</a>
+    </div>
+    {% if desk.recent_history %}
+    <div class="table-wrap"><table class="table">
+      <thead><tr><th>Visitor</th><th>Type</th><th>Department</th><th>Checked in</th><th>Meeting started</th><th>Checked out</th></tr></thead>
+      <tbody>
+      {% for v in desk.recent_history %}
+        <tr>
+          <td><strong>{{ v.visitor_name }}</strong>{% if v.appointment %}<br><span class="hint num">{{ v.appointment.reference }}</span>{% endif %}</td>
+          <td>{{ status_chip('Walk-in' if v.visit_type == 'walk_in' else 'Appointment') }}</td>
+          <td>{{ v.department.name }}</td>
+          <td class="num">{{ when_local(v.checked_in_at) }}</td>
+          <td class="num">{{ when_local(v.meeting_started_at) if v.meeting_started_at else '—' }}</td>
+          <td class="num">{{ when_local(v.checked_out_at) }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    {% else %}
+    {{ empty_state('No completed visits yet', 'Checked-out visits are preserved here.') }}
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

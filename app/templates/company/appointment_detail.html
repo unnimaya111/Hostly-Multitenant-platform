@@ -45,7 +45,7 @@
             {% if appt.status in ('Pending', 'Reschedule Requested') %}
             <a class="btn btn-no" href="{{ url_for('company.appointment_reject', appt_id=appt.id) }}">Reject request</a>
             {% endif %}
-            {% if appt.status == 'Approved' %}
+            {% if appt.status == 'Approved' and not visit %}
             <form method="post" action="{{ url_for('company.appointment_not_attended', appt_id=appt.id) }}" data-confirm="Mark {{ appt.reference }} as Not Attended?">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
               <button class="btn btn-secondary" type="submit">Mark Not Attended</button>
@@ -54,7 +54,7 @@
           </div>
           {% endif %}
 
-          {% if appt.status in ('Pending', 'Approved') %}
+          {% if appt.status in ('Pending', 'Approved') and not visit %}
           <form method="post" action="{{ url_for('company.appointment_reschedule', appt_id=appt.id) }}" class="stack" novalidate>
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             {{ textarea_field('Request reschedule from visitor', 'reason', rows=2, hint='Explain why another slot is needed or suggest preferred times.', error=reschedule_error or '', required=True) }}
@@ -64,6 +64,20 @@
         </div>
       {% else %}
         <div class="alert alert-info">Company Admin oversight is read-only. Receptionists manage approvals, reschedule requests, and rejections.</div>
+      {% endif %}
+
+      {% if visit %}
+      <h3>Reception visit status</h3>
+      <dl class="detail-list">
+        <dt>Visit status</dt><dd>{{ status_chip(visit.status_label) }}</dd>
+        <dt>Checked in</dt><dd class="num">{{ when_local(visit.checked_in_at) }}</dd>
+        {% if visit.meeting_started_at %}
+        <dt>Meeting started</dt><dd class="num">{{ when_local(visit.meeting_started_at) }}</dd>
+        {% endif %}
+        {% if visit.checked_out_at %}
+        <dt>Checked out</dt><dd class="num">{{ when_local(visit.checked_out_at) }}</dd>
+        {% endif %}
+      </dl>
       {% endif %}
 
       <div><a class="btn btn-secondary btn-sm" href="{{ url_for('company.appointments_list') }}">Back to appointments</a></div>

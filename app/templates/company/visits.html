@@ -1,0 +1,70 @@
+{% extends "layouts/workspace.html" %}
+{% from "components/macros.html" import select_field, flash_messages, status_chip, empty_state %}
+{% block title %}Visit history | {{ company_name }}{% endblock %}
+{% block content %}
+<div class="stack">
+  <div class="section-head">
+    <div>
+      <h1>Visit history</h1>
+      <p class="muted">
+        {% if is_receptionist %}
+          Complete audit-safe record of appointment check-ins and independent walk-in visits ({{ company.timezone }}).
+        {% else %}
+          Read-only oversight of {{ company_name }} reception check-ins, walk-ins, and checkouts ({{ company.timezone }}).
+        {% endif %}
+      </p>
+    </div>
+    {% if is_receptionist %}
+    <a class="btn btn-primary btn-sm" href="{{ url_for('company.desk') }}">Open reception desk</a>
+    {% endif %}
+  </div>
+  {{ flash_messages() }}
+
+  <form class="filter-bar" method="get" action="{{ url_for('company.visits_history') }}" role="search">
+    <div class="field field-grow">
+      <label for="q">Search visits</label>
+      <input class="input" id="q" name="q" type="search" value="{{ q }}" placeholder="Visitor name, email, or purpose" maxlength="100">
+    </div>
+    {{ select_field('Type', 'visit_type', type_options, visit_type) }}
+    {{ select_field('Department', 'department', department_options, department) }}
+    {{ select_field('Status', 'status', status_options, status) }}
+    <button class="btn btn-secondary" type="submit">Filter</button>
+    {% if filtered %}<a class="btn btn-quiet" href="{{ url_for('company.visits_history') }}">Clear</a>{% endif %}
+  </form>
+
+  {% if rows %}
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th>Visitor</th><th>Type</th><th>Department</th><th>Status</th><th>Checked in</th><th>Meeting started</th><th>Checked out</th></tr></thead>
+    <tbody>
+    {% for v in rows %}
+      <tr>
+        <td>
+          <strong>{{ v.visitor_name }}</strong>
+          {% if v.appointment %}<br><span class="hint num">{{ v.appointment.reference }}</span>{% endif %}
+          <br><span class="hint">{{ v.visitor_phone or v.visitor_email or '—' }}</span>
+        </td>
+        <td>{{ status_chip('Walk-in' if v.visit_type == 'walk_in' else 'Appointment') }}</td>
+        <td>{{ v.department.name }}</td>
+        <td>{{ status_chip(v.status_label) }}</td>
+        <td class="num">{{ when_local(v.checked_in_at) }}{% if v.checked_in_by %}<br><span class="hint">{{ v.checked_in_by.full_name }}</span>{% endif %}</td>
+        <td class="num">{{ when_local(v.meeting_started_at) if v.meeting_started_at else '—' }}</td>
+        <td class="num">{{ when_local(v.checked_out_at) if v.checked_out_at else '—' }}{% if v.checked_out_by %}<br><span class="hint">{{ v.checked_out_by.full_name }}</span>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+
+  {% if pages > 1 %}
+  <nav class="row-actions" aria-label="Pages">
+    <span class="muted">page {{ page }} of {{ pages }} ({{ total }} total)</span>
+    {% if page > 1 %}<a class="btn btn-secondary btn-sm" href="{{ url_for('company.visits_history', q=q or None, visit_type=visit_type or None, department=department or None, status=status or None, page=page - 1) }}">Previous</a>{% endif %}
+    {% if page < pages %}<a class="btn btn-secondary btn-sm" href="{{ url_for('company.visits_history', q=q or None, visit_type=visit_type or None, department=department or None, status=status or None, page=page + 1) }}">Next</a>{% endif %}
+  </nav>
+  {% endif %}
+  {% elif filtered %}
+  <div class="panel">{{ empty_state('No visits match', 'Try clearing or changing your search filters.') }}</div>
+  {% else %}
+  <div class="panel">{{ empty_state('No visits recorded yet', 'Checked-in appointments and walk-in visits appear here.') }}</div>
+  {% endif %}
+</div>
+{% endblock %}

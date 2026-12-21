@@ -17,6 +17,7 @@ from app.models.appointments import (
 from app.models.base import utcnow
 from app.models.company import Company, CompanyHoliday, CompanyHour, CompanyStatus
 from app.models.directory import Department
+from app.models.visits import Visit
 from app.security.tenancy import tenant_context, visitor_context
 from app.services import audit
 from app.services.directory import CONTROL_CHARS, clean_filter, like_pattern
@@ -448,6 +449,18 @@ def _expire_if_due(appt: Appointment, company: Company, *, now_utc: datetime) ->
     return False
 
 
+def _has_visit(company_id, appointment_id) -> bool:
+    return (
+        db.session.scalar(
+            select(Visit.id).where(
+                Visit.company_id == company_id,
+                Visit.appointment_id == appointment_id,
+            )
+        )
+        is not None
+    )
+
+
 def reschedule_by_visitor(
     visitor: Visitor,
     appt: Appointment,
@@ -468,6 +481,8 @@ def reschedule_by_visitor(
         if _expire_if_due(appt, company, now_utc=now_utc):
             db.session.commit()
             return {"_form": "This pending request expired and cannot be rescheduled."}
+        if _has_visit(company.id, appt.id):
+            return {"_form": "Checked-in appointments cannot be rescheduled."}
 
         dept, slot_info, errors = _validate_and_lock_slot(
             company,
@@ -533,6 +548,8 @@ def cancel_by_visitor(visitor: Visitor, appt: Appointment, company: Company) -> 
         if _expire_if_due(appt, company, now_utc=now_utc):
             db.session.commit()
             return "This appointment request already expired."
+        if _has_visit(company.id, appt.id):
+            return "Checked-in appointments cannot be cancelled."
         prev_status = appt.status
         appt.status = AppointmentStatus.CANCELLED.value
         appt.decision_reason = "Cancelled by visitor"
@@ -620,7 +637,8 @@ def approve_appointment(staff_user, company: Company, appt: Appointment) -> str 
             appt.id,
             f"Appointment approved: {company.display_name}",
             f"Your request ({appt.reference}) to {dept.name} on "
-            f"{appt.scheduled_date.isoformat()} at {appt.start_time.strftime('%H:%M')} was approved.",
+            f"{appt.scheduled_date.isoformat()} at {appt.start_time.strftime('%H:%M')} was approved. "
+            f"Present reference {appt.reference} at reception on arrival.",
         )
     audit.record(
         "appointment.approved",
@@ -697,6 +715,8 @@ def request_reschedule(staff_user, company: Company, appt: Appointment, *, reaso
         AppointmentStatus.APPROVED.value,
     ):
         return "Only Pending or Approved appointments can be asked to reschedule."
+    if _has_visit(company.id, appt.id):
+        return "Checked-in appointments cannot be rescheduled."
 
     cleaned, err = _clean_text(reason, 500, "Reschedule note", required=True)
     if err or cleaned is None:
@@ -741,6 +761,8 @@ def mark_not_attended(staff_user, company: Company, appt: Appointment, *, reason
     """Mark an Approved appointment as Not Attended (explicitly separate from Cancelled)."""
     if appt.status != AppointmentStatus.APPROVED.value:
         return "Only Approved appointments can be marked Not Attended."
+    if _has_visit(company.id, appt.id):
+        return "Checked-in appointments cannot be marked Not Attended."
     cleaned, err = _clean_text(reason, 300, "Note", required=False)
     if err:
         return err

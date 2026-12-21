@@ -688,6 +688,8 @@ def test_truncate_still_works_for_test_cleanup_and_controlled_maintenance(app, s
     a = seed.company("acme-a")
     seed.employee(a, seed.department(a, "Sales"), "Sam")
     with app.app_context(), platform_context():
-        db.session.execute(db.text("TRUNCATE appointment_history, appointments, employees, departments"))
+        db.session.execute(
+            db.text("TRUNCATE visits, appointment_history, appointments, employees, departments")
+        )
         db.session.commit()
     assert rows(seed, Employee) == [] and rows(seed, Department) == []

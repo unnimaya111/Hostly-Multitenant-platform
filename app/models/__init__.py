@@ -30,3 +30,8 @@ from app.models.company import (  # noqa: F401
 )
 from app.models.directory import Department, Employee  # noqa: F401
 from app.models.system import AuditLog, AuthSession  # noqa: F401
+from app.models.visits import (  # noqa: F401
+    Visit,
+    VisitStatus,
+    VisitType,
+)

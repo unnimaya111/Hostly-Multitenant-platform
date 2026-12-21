@@ -29,11 +29,12 @@ def test_homepage_includes_required_sections_and_links(client):
         "Appointments",
         "Reception",
         "Check-in and check-out",
-        "QR passes",
+        "Reference check-in",
         "Bilingual assistant",
         "Company workspaces",
     ):
         assert capability in html
+    assert "QR pass" not in html
     for group in ("Companies", "Reception", "Visitors", "Platform managers"):
         assert group in html
     assert 'action="/companies"' in html

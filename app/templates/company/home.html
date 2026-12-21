@@ -114,7 +114,8 @@
       <div class="scope-list">
         <div class="scope-row"><span>Hours, availability & holidays</span><span class="chip chip-approved">Available</span></div>
         <div class="scope-row"><span>Appointments oversight & schedule</span><span class="chip chip-approved">Available</span></div>
-        <div class="scope-row"><span>QR passes, kiosks & reports</span><span class="pill">Planned</span></div>
+        <div class="scope-row"><span>Reception desk, appointment check-in &amp; visits</span><span class="chip chip-approved">Available</span></div>
+        <div class="scope-row"><span>Kiosks, feedback & reports</span><span class="pill">Planned</span></div>
       </div>
     </section>
   </div>
@@ -163,7 +164,8 @@
         <p class="muted">Welcome, {{ user_name }} ({{ company.display_name }}). Review pending visitor appointment requests and today's approved schedule.</p>
       </div>
       <div class="row-actions">
-        <a class="btn btn-primary btn-sm" href="{{ url_for('company.appointments_list', status='Pending') }}">Pending requests ({{ counts.pending_appts }})</a>
+        <a class="btn btn-primary btn-sm" href="{{ url_for('company.desk') }}">Open reception desk</a>
+        <a class="btn btn-secondary btn-sm" href="{{ url_for('company.appointments_list', status='Pending') }}">Pending requests ({{ counts.pending_appts }})</a>
         <a class="btn btn-secondary btn-sm" href="{{ url_for('company.appointments_list', view='week') }}">Week schedule</a>
       </div>
     </div>
@@ -205,7 +207,7 @@
     </table></div>
     {% endif %}
 
-    <div class="alert alert-info">QR passes, walk-ins, check-in/out &amp; feedback open in Stages 6–7.</div>
+    <div class="alert alert-info">Appointment reference check-in, walk-ins, check-in/out &amp; visit history are available in the <a href="{{ url_for('company.desk') }}">Reception desk</a>. Visitor feedback opens in Stage 7.</div>
     <div class="row-actions">
       <a class="btn btn-secondary" href="{{ url_for('company.change_password') }}">Change password</a>
     </div>

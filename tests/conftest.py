@@ -25,8 +25,8 @@ from app.security.tenancy import platform_context, tenant_context, visitor_conte
 
 PASSWORD = "correct horse battery staple"
 ALL_TABLES = (
-    "audit_logs, visitor_notifications, appointment_history, appointments, "
-    "application_response_tokens, application_reviews, application_documents, "
+    "audit_logs, visits, visitor_notifications, appointment_history, "
+    "appointments, application_response_tokens, application_reviews, application_documents, "
     "company_applications, company_holidays, company_hours, employees, departments, "
     "staff_tokens, staff_users, visitors, auth_sessions, platform_managers, companies"
 )

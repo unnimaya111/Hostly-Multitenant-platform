@@ -24,6 +24,7 @@ from app.models.base import utcnow
 from app.models.company import ApplicationReview, CompanyStatus, ReviewAction
 from app.models.directory import Department, Employee
 from app.models.system import AuditLog
+from app.models.visits import Visit, VisitStatus, VisitType
 from app.security.auth import (
     COOKIES,
     check_credentials,
@@ -34,7 +35,15 @@ from app.security.auth import (
 )
 from app.security.permissions import get_staff_user, onboarding_required, staff_required
 from app.security.tenancy import resolve_company
-from app.services import appointments, audit, directory, onboarding, scheduling, staff_accounts
+from app.services import (
+    appointments,
+    audit,
+    directory,
+    onboarding,
+    scheduling,
+    staff_accounts,
+    visits,
+)
 from app.services.directory import parse_uuid
 from app.services.onboarding import status_summary
 
@@ -432,6 +441,7 @@ def workspace_context(active: str) -> dict:
         nav = [
             {"group": "Daily work", "key": "overview", "label": "Overview", "href": url_for("company.admin_home")},
             {"group": "Daily work", "key": "appointments", "label": "Appointments", "href": url_for("company.appointments_list")},
+            {"group": "Daily work", "key": "visits", "label": "Visit history", "href": url_for("company.visits_history")},
             {"group": "Directory", "key": "departments", "label": "Departments", "href": url_for("directory.departments")},
             {"group": "Directory", "key": "employees", "label": "Employees", "href": url_for("directory.employees")},
             {"group": "Directory", "key": "staffing", "label": "Staffing", "href": url_for("company.staffing")},
@@ -442,7 +452,9 @@ def workspace_context(active: str) -> dict:
     else:
         nav = [
             {"group": "Daily work", "key": "today", "label": "Today", "href": url_for("company.reception_home")},
+            {"group": "Daily work", "key": "desk", "label": "Reception desk", "href": url_for("company.desk")},
             {"group": "Daily work", "key": "appointments", "label": "Appointments", "href": url_for("company.appointments_list")},
+            {"group": "Daily work", "key": "visits", "label": "Visit history", "href": url_for("company.visits_history")},
             {"group": "Directory", "key": "reception_departments", "label": "Departments", "href": url_for("company.reception_departments")},
             {"group": "Directory", "key": "reception_employees", "label": "Employees", "href": url_for("company.reception_employees")},
             {"group": "Setup", "key": "password", "label": "Password", "href": url_for("company.change_password")},
@@ -780,17 +792,187 @@ def appointments_list():
     )
 
 
+def _when_local(moment) -> str:
+    if not moment:
+        return "—"
+    try:
+        tz = ZoneInfo(g.company.timezone or "UTC")
+    except ZoneInfoNotFoundError:
+        tz = UTC
+    return moment.astimezone(tz).strftime("%d %b %Y, %H:%M")
+
+
+def _render_desk(
+    *,
+    lookup_result: dict | None = None,
+    lookup_input: str = "",
+    walkin_form: dict | None = None,
+    walkin_errors: dict | None = None,
+    code: int = 200,
+):
+    desk_data = visits.desk_operational_data(g.company)
+    depts = [d for d in directory.all_departments(g.company.id) if d.is_active]
+    response = make_response(
+        render_template(
+            "company/desk.html",
+            company=g.company,
+            desk=desk_data,
+            lookup_result=lookup_result,
+            lookup_input=lookup_input,
+            walkin_form=walkin_form or {},
+            walkin_errors=walkin_errors or {},
+            department_options=[("", "Choose department…"), *[(str(d.id), d.name) for d in depts]],
+            has_departments=bool(depts),
+            when_local=_when_local,
+            when=_when,
+            **workspace_context("desk"),
+        ),
+        code,
+    )
+    return staff_accounts.no_store(response)
+
+
+@bp.get("/app/desk")
+@staff_required(StaffRole.RECEPTIONIST.value)
+def desk():
+    return _render_desk()
+
+
+@bp.post("/app/desk/lookup")
+@staff_required(StaffRole.RECEPTIONIST.value)
+def desk_lookup():
+    raw_ref = request.form.get("reference", "")
+    result = visits.lookup_appointment_for_desk(g.company, raw_ref)
+    if result["valid"]:
+        return _render_desk(lookup_result=result, lookup_input=raw_ref.strip().upper(), code=200)
+    return _render_desk(lookup_result=result, lookup_input=raw_ref, code=422)
+
+
+@bp.post("/app/desk/check-in")
+@staff_required(StaffRole.RECEPTIONIST.value)
+def desk_check_in():
+    raw_ref = request.form.get("reference", "")
+    visit, err_state, msg = visits.check_in_appointment(g.staff_user, g.company, raw_ref)
+    if visit is not None and err_state is None:
+        flash(msg, "success")
+        return staff_accounts.no_store(redirect(url_for("company.desk")))
+    lookup_result = {
+        "valid": False,
+        "state": err_state or "not_found",
+        "message": msg,
+        "appointment": None,
+    }
+    return _render_desk(
+        lookup_result=lookup_result,
+        lookup_input=raw_ref,
+        code=409 if err_state == "already_checked_in" else 422,
+    )
+
+
+@bp.post("/app/desk/walk-in")
+@staff_required(StaffRole.RECEPTIONIST.value)
+def desk_walk_in():
+    visit, errors = visits.register_walk_in(g.staff_user, g.company, request.form)
+    if visit is not None and not errors:
+        flash(f"Walk-in visitor {visit.visitor_name} checked in.", "success")
+        return staff_accounts.no_store(redirect(url_for("company.desk")))
+    return _render_desk(walkin_form=dict(request.form), walkin_errors=errors, code=422)
+
+
+def _company_visit_or_404(visit_id) -> Visit:
+    visit = db.session.scalar(
+        select(Visit).where(Visit.company_id == g.company.id, Visit.id == visit_id)
+    )
+    if visit is None:
+        abort(404)
+    return visit
+
+
+@bp.post("/app/desk/visits/<uuid:visit_id>/start-meeting")
+@staff_required(StaffRole.RECEPTIONIST.value)
+def desk_visit_start_meeting(visit_id):
+    _company_visit_or_404(visit_id)
+    err = visits.start_meeting(g.staff_user, g.company, visit_id)
+    if err:
+        flash(err, "error")
+        return _render_desk(code=422)
+    flash("Meeting started.", "success")
+    return staff_accounts.no_store(redirect(url_for("company.desk")))
+
+
+@bp.post("/app/desk/visits/<uuid:visit_id>/check-out")
+@staff_required(StaffRole.RECEPTIONIST.value)
+def desk_visit_check_out(visit_id):
+    _company_visit_or_404(visit_id)
+    err = visits.check_out_visit(g.staff_user, g.company, visit_id)
+    if err:
+        flash(err, "error")
+        return _render_desk(code=422)
+    flash("Visitor checked out.", "success")
+    return staff_accounts.no_store(redirect(url_for("company.desk")))
+
+
+@bp.get("/app/visits")
+@staff_required()
+def visits_history():
+    visit_type = request.args.get("visit_type", "")
+    status = request.args.get("status", "")
+    dept_id = parse_uuid(request.args.get("department"))
+    q = directory.clean_filter(request.args.get("q"))
+    page = request.args.get("page", type=int) or 1
+    rows, total, page, pages = visits.list_visit_history(
+        g.company.id,
+        visit_type=visit_type,
+        status=status,
+        department_id=dept_id,
+        q=q,
+        page=page,
+    )
+    return render_template(
+        "company/visits.html",
+        company=g.company,
+        rows=rows,
+        total=total,
+        page=page,
+        pages=pages,
+        q=q,
+        visit_type=visit_type,
+        status=status,
+        department=str(dept_id) if dept_id else "",
+        type_options=[
+            ("", "All types"),
+            (VisitType.APPOINTMENT.value, "Appointment"),
+            (VisitType.WALK_IN.value, "Walk-in"),
+        ],
+        status_options=[
+            ("", "All statuses"),
+            (VisitStatus.CHECKED_IN.value, "Checked in"),
+            (VisitStatus.MEETING_STARTED.value, "Meeting started"),
+            (VisitStatus.CHECKED_OUT.value, "Checked out"),
+        ],
+        department_options=[("", "All departments")]
+        + [(str(d.id), d.name) for d in directory.all_departments(g.company.id)],
+        filtered=bool(q or visit_type or status or dept_id),
+        is_receptionist=(g.staff_user.role == StaffRole.RECEPTIONIST.value),
+        when_local=_when_local,
+        **workspace_context("visits"),
+    )
+
+
 @bp.get("/app/appointments/<uuid:appt_id>")
 @staff_required()
 def appointment_detail(appt_id):
     appt = _company_appointment_or_404(appt_id)
+    visit = visits.latest_visit_for_appointment(g.company.id, appt.id)
     return render_template(
         "company/appointment_detail.html",
         company=g.company,
         appt=appt,
+        visit=visit,
         is_receptionist=(g.staff_user.role == StaffRole.RECEPTIONIST.value),
         reschedule_error=None,
         when=_when,
+        when_local=_when_local,
         **workspace_context("appointments"),
     )
 

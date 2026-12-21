@@ -99,6 +99,10 @@
   --shadow-1: 0 14px 38px rgba(15, 59, 46, 0.11);
   --shadow-card: 0 10px 28px rgba(15, 59, 46, 0.08);
   --focus: 0 0 0 3px rgba(11, 95, 88, 0.38);
+  --btn-secondary-bg: rgba(255, 255, 255, 0.65);
+  --btn-secondary-border: var(--line);
+  --btn-secondary-hover-bg: var(--pastel-mint);
+  --btn-secondary-hover-border: var(--sage);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -167,5 +171,9 @@
     --shadow-1: 0 14px 36px rgba(0, 0, 0, 0.38);
     --shadow-card: 0 8px 22px rgba(0, 0, 0, 0.28);
     --focus: 0 0 0 3px rgba(63, 179, 168, 0.45);
+    --btn-secondary-bg: rgba(24, 43, 41, 0.9);
+    --btn-secondary-border: #4e736b;
+    --btn-secondary-hover-bg: #1c3d39;
+    --btn-secondary-hover-border: var(--sage);
   }
 }

@@ -1,0 +1,10 @@
+{
+  "task": "sentiment",
+  "version": "v1",
+  "model_file": "v1/model.joblib",
+  "metadata_file": "v1/metadata.json",
+  "confusion_matrix_csv": "v1/confusion_matrix.csv",
+  "model_sha256": "f2db56073a9433b6fe519f255e8d6c54ee291f2928e4eefba27b29a007d43c06",
+  "metadata_sha256": "7d3390d400886e2e3cd79846aadb4a89bfca2b36c398c08d23710d015d74eb33",
+  "updated_at": "2026-12-22T08:38:18.869625+00:00"
+}

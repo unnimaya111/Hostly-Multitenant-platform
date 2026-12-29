@@ -1,6 +1,6 @@
 """Physical reception desk operations: reference lookup, atomic check-in, walk-ins, and visit lifecycle (Stage 6)."""
 import re
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import func, or_, select
@@ -356,6 +356,16 @@ def check_out_visit(staff_user, company: Company, visit_id) -> str | None:
         return None
 
 
+def _local_day_utc_bounds(target_date: date, timezone_name: str | None) -> tuple[datetime, datetime]:
+    try:
+        tz = ZoneInfo(timezone_name or "UTC")
+    except ZoneInfoNotFoundError:
+        tz = UTC
+    start_local = datetime.combine(target_date, time.min, tzinfo=tz)
+    end_local = start_local + timedelta(days=1)
+    return start_local.astimezone(UTC), end_local.astimezone(UTC)
+
+
 def desk_operational_data(company: Company) -> dict:
     """Load arriving appointments (today), inside visitors, and recent checked-out visits for the desk."""
     try:
@@ -363,6 +373,7 @@ def desk_operational_data(company: Company) -> dict:
     except ZoneInfoNotFoundError:
         tz = UTC
     today_local = datetime.now(UTC).astimezone(tz).date()
+    day_start_utc, day_end_utc = _local_day_utc_bounds(today_local, company.timezone)
 
     with tenant_context(company.id):
         checked_in_appt_ids = select(Visit.appointment_id).where(
@@ -414,11 +425,45 @@ def desk_operational_data(company: Company) -> dict:
                 .limit(15)
             ).all()
         )
+        scheduled_today_total = (
+            db.session.scalar(
+                select(func.count(Appointment.id)).where(
+                    Appointment.company_id == company.id,
+                    Appointment.scheduled_date == today_local,
+                )
+            )
+            or 0
+        )
+        walkins_today = (
+            db.session.scalar(
+                select(func.count(Visit.id)).where(
+                    Visit.company_id == company.id,
+                    Visit.visit_type == VisitType.WALK_IN.value,
+                    Visit.checked_in_at >= day_start_utc,
+                    Visit.checked_in_at < day_end_utc,
+                )
+            )
+            or 0
+        )
+        completed_today = (
+            db.session.scalar(
+                select(func.count(Visit.id)).where(
+                    Visit.company_id == company.id,
+                    Visit.status == VisitStatus.CHECKED_OUT.value,
+                    Visit.checked_out_at >= day_start_utc,
+                    Visit.checked_out_at < day_end_utc,
+                )
+            )
+            or 0
+        )
     return {
         "today_local": today_local,
         "arriving": arriving,
         "inside": inside,
         "recent_history": recent_history,
+        "scheduled_today_total": int(scheduled_today_total),
+        "walkins_today": int(walkins_today),
+        "completed_today": int(completed_today),
     }
 
 
@@ -429,6 +474,8 @@ def list_visit_history(
     status: str = "",
     department_id=None,
     q: str = "",
+    visit_date: date | None = None,
+    timezone_name: str = "UTC",
     page: int = 1,
     per_page: int = 25,
 ) -> tuple[list[Visit], int, int, int]:
@@ -450,14 +497,24 @@ def list_visit_history(
             stmt = stmt.where(Visit.status == status)
         if department_id is not None:
             stmt = stmt.where(Visit.department_id == department_id)
+        if visit_date is not None:
+            day_start_utc, day_end_utc = _local_day_utc_bounds(visit_date, timezone_name)
+            stmt = stmt.where(
+                Visit.checked_in_at >= day_start_utc,
+                Visit.checked_in_at < day_end_utc,
+            )
         clean_q = clean_filter(q)
         if clean_q:
             pat = like_pattern(clean_q)
-            stmt = stmt.where(
+            stmt = stmt.outerjoin(
+                Appointment,
+                (Visit.appointment_id == Appointment.id) & (Visit.company_id == Appointment.company_id),
+            ).where(
                 or_(
                     Visit.visitor_name.ilike(pat, escape="\\"),
                     Visit.visitor_email.ilike(pat, escape="\\"),
                     Visit.purpose.ilike(pat, escape="\\"),
+                    Appointment.reference.ilike(pat, escape="\\"),
                 )
             )
         total = db.session.scalar(select(func.count()).select_from(stmt.subquery())) or 0

@@ -1,0 +1,304 @@
+{
+  "task": "visitor_intent",
+  "display_name": "Visitor intent classification",
+  "description": "Classifies visitor and public assistant messages into 10 Hostly intent classes.",
+  "advisory_note": "Advisory signal only; never authorises actions or bypasses confirmation.",
+  "algorithm": "LogisticRegression",
+  "version": "v1",
+  "trained_at": "2026-12-22T08:38:17.912195+00:00",
+  "dataset_source": "synthetic_hostly_curated_v1",
+  "dataset_version": "1.0",
+  "is_synthetic": true,
+  "dataset_size": 160,
+  "class_labels": [
+    "appointment_enquiry",
+    "appointment_availability",
+    "appointment_request",
+    "appointment_rescheduling",
+    "appointment_cancellation",
+    "company_information",
+    "department_enquiry",
+    "recruitment_enquiry",
+    "reception_check_in",
+    "general_enquiry"
+  ],
+  "class_distribution": {
+    "appointment_enquiry": 16,
+    "appointment_availability": 16,
+    "appointment_request": 16,
+    "appointment_rescheduling": 16,
+    "appointment_cancellation": 16,
+    "company_information": 16,
+    "department_enquiry": 16,
+    "recruitment_enquiry": 16,
+    "reception_check_in": 16,
+    "general_enquiry": 16
+  },
+  "split": {
+    "train_size": 128,
+    "test_size": 32,
+    "test_ratio": 0.2,
+    "stratified": true,
+    "random_seed": 42
+  },
+  "cv_method": "5-fold StratifiedKFold on training split (macro averaging)",
+  "cv_comparison": {
+    "LogisticRegression": {
+      "accuracy_mean": 0.4865,
+      "accuracy_std": 0.1373,
+      "precision_macro_mean": 0.521,
+      "recall_macro_mean": 0.51,
+      "f1_macro_mean": 0.4803,
+      "f1_macro_std": 0.1154,
+      "f1_weighted_mean": 0.4672
+    },
+    "MultinomialNB": {
+      "accuracy_mean": 0.4237,
+      "accuracy_std": 0.1208,
+      "precision_macro_mean": 0.4617,
+      "recall_macro_mean": 0.4433,
+      "f1_macro_mean": 0.4195,
+      "f1_macro_std": 0.1125,
+      "f1_weighted_mean": 0.4086
+    },
+    "LinearSVC": {
+      "accuracy_mean": 0.4782,
+      "accuracy_std": 0.1073,
+      "precision_macro_mean": 0.4954,
+      "recall_macro_mean": 0.49,
+      "f1_macro_mean": 0.4623,
+      "f1_macro_std": 0.0868,
+      "f1_weighted_mean": 0.4573
+    }
+  },
+  "held_out_metrics": {
+    "averaging": "macro (primary multiclass metric; equal weight per class) and weighted",
+    "accuracy": 0.7188,
+    "precision_macro": 0.7733,
+    "recall_macro": 0.7333,
+    "f1_macro": 0.7155,
+    "precision_weighted": 0.7797,
+    "recall_weighted": 0.7188,
+    "f1_weighted": 0.7067
+  },
+  "classification_report": {
+    "appointment_enquiry": {
+      "precision": 0.3333333333333333,
+      "recall": 0.3333333333333333,
+      "f1-score": 0.3333333333333333,
+      "support": 3.0
+    },
+    "appointment_availability": {
+      "precision": 0.75,
+      "recall": 1.0,
+      "f1-score": 0.8571428571428571,
+      "support": 3.0
+    },
+    "appointment_request": {
+      "precision": 0.75,
+      "recall": 0.75,
+      "f1-score": 0.75,
+      "support": 4.0
+    },
+    "appointment_rescheduling": {
+      "precision": 0.75,
+      "recall": 1.0,
+      "f1-score": 0.8571428571428571,
+      "support": 3.0
+    },
+    "appointment_cancellation": {
+      "precision": 1.0,
+      "recall": 0.6666666666666666,
+      "f1-score": 0.8,
+      "support": 3.0
+    },
+    "company_information": {
+      "precision": 0.75,
+      "recall": 1.0,
+      "f1-score": 0.8571428571428571,
+      "support": 3.0
+    },
+    "department_enquiry": {
+      "precision": 1.0,
+      "recall": 0.25,
+      "f1-score": 0.4,
+      "support": 4.0
+    },
+    "recruitment_enquiry": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 3.0
+    },
+    "reception_check_in": {
+      "precision": 0.4,
+      "recall": 0.6666666666666666,
+      "f1-score": 0.5,
+      "support": 3.0
+    },
+    "general_enquiry": {
+      "precision": 1.0,
+      "recall": 0.6666666666666666,
+      "f1-score": 0.8,
+      "support": 3.0
+    },
+    "accuracy": 0.71875,
+    "macro avg": {
+      "precision": 0.7733333333333333,
+      "recall": 0.7333333333333334,
+      "f1-score": 0.7154761904761904,
+      "support": 32.0
+    },
+    "weighted avg": {
+      "precision": 0.7796875,
+      "recall": 0.71875,
+      "f1-score": 0.7066964285714286,
+      "support": 32.0
+    }
+  },
+  "confusion_matrix": {
+    "labels": [
+      "appointment_enquiry",
+      "appointment_availability",
+      "appointment_request",
+      "appointment_rescheduling",
+      "appointment_cancellation",
+      "company_information",
+      "department_enquiry",
+      "recruitment_enquiry",
+      "reception_check_in",
+      "general_enquiry"
+    ],
+    "matrix": [
+      [
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0
+      ],
+      [
+        0,
+        3,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        3,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        3,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        1,
+        0,
+        0,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        3,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        1,
+        1,
+        0,
+        0,
+        1,
+        1,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        3,
+        0,
+        0
+      ],
+      [
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        2
+      ]
+    ]
+  },
+  "limitations": [
+    "Curated synthetic English utterances only; not production traffic.",
+    "Malayalam and Manglish phrasing are not covered and must trigger uncertainty.",
+    "Predictions are advisory only and never authorise or execute appointment actions."
+  ],
+  "language_coverage": [
+    "en"
+  ],
+  "sha256": "4558192f6df61b4a4944b8f149be04ceee35e0ffd0117701c4498014e9873059"
+}

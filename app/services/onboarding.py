@@ -1,7 +1,6 @@
 """Company onboarding, document uploads, platform review, and one-time information responses."""
 import hashlib
 import hmac
-import json
 import re
 import secrets
 from datetime import timedelta
@@ -34,13 +33,13 @@ from app.security.auth import (
     unusable_password_hash,
 )
 from app.security.tenancy import platform_context, tenant_context
-from app.services import audit
+from app.services import audit, locations, scheduling
 from app.services.directory import (
     CONTROL_CHARS,
     EMAIL_PATTERN,
     PHONE_PATTERN,
     PREDEFINED_DEPARTMENTS,
-    clean_staffing_rows,
+    clean_onboarding_departments,
 )
 from app.services.staff_accounts import issue_staff_token
 
@@ -325,12 +324,20 @@ def register_initial_company(form) -> tuple[dict | None, dict[str, str]]:
     if errors:
         return None, errors
 
+    browser_tz = (form.get("browser_timezone") or "").strip()
+    initial_tz = (
+        browser_tz
+        if browser_tz and scheduling.is_valid_selectable_timezone(browser_tz)
+        else "UTC"
+    )
+
     try:
         company = Company(
             slug=company_code,
             legal_name=company_name,
             display_name=company_name,
             status=CompanyStatus.INACTIVE.value,
+            timezone=initial_tz,
         )
         db.session.add(company)
         db.session.flush()
@@ -394,50 +401,48 @@ def submit_detailed_application(
     if website and not website.startswith(("https://", "http://")):
         errors["website"] = "Website must start with https:// or http://."
 
-    business_email = (
-        _clean_single(form, "business_email", "Business email", 254, errors, required=True) or ""
-    ).lower()
-    if business_email and not EMAIL_PATTERN.match(business_email):
-        errors["business_email"] = "Enter a valid business email address."
-
     business_phone = _clean_single(form, "business_phone", "Business phone", 30, errors)
     if business_phone and not PHONE_PATTERN.match(business_phone):
         errors["business_phone"] = "Enter a valid phone number."
 
-    country = _clean_single(form, "country", "Country", 80, errors, required=True)
-    state_region = _clean_single(form, "state_region", "State or region", 80, errors)
-    city = _clean_single(form, "city", "City", 80, errors, required=True)
-    address = _clean_multi(form, "address", "Business address", 500, errors, required=True)
-
-    rep_name = _clean_single(form, "rep_name", "Representative name", 120, errors, required=True)
-    rep_designation = _clean_single(
-        form, "rep_designation", "Representative designation", 80, errors, required=True
+    loc_tuple, loc_errors = locations.validate_location(
+        form.get("country"),
+        form.get("state_region"),
+        form.get("city"),
     )
-    rep_email = (
-        _clean_single(form, "rep_email", "Representative email", 254, errors, required=True) or ""
-    ).lower()
-    if rep_email and not EMAIL_PATTERN.match(rep_email):
-        errors["rep_email"] = "Enter a valid representative email address."
+    errors.update(loc_errors)
+    country = loc_tuple[0] if loc_tuple else ""
+    state_region = loc_tuple[1] if loc_tuple else None
+    city = loc_tuple[2] if loc_tuple else ""
+    address = _clean_multi(form, "address", "Street address", 500, errors, required=True)
 
-    rep_phone = _clean_single(form, "rep_phone", "Representative phone", 30, errors)
-    if rep_phone and not PHONE_PATTERN.match(rep_phone):
-        errors["rep_phone"] = "Enter a valid phone number."
+    # First-stage Company Admin email serves as the representative and primary business contact email.
+    admin_email = (admin_user.email or "").strip().lower()
+    if not admin_email or not EMAIL_PATTERN.match(admin_email):
+        errors["_form"] = "Valid administrator email from the first registration stage is required."
+    business_email = admin_email
+    rep_email = admin_email
+    rep_name = (admin_user.full_name or company.display_name or "Company Admin")[:120]
+    rep_designation = "Company Admin"
+    rep_phone = None
 
-    has_dynamic_staffing = bool(hasattr(form, "getlist") and form.getlist("staff_dept"))
+    has_dynamic_staffing = bool(
+        hasattr(form, "getlist")
+        and (
+            form.getlist("staff_dept")
+            or form.getlist("custom_departments")
+            or (form.get("custom_dept_input") or "").strip()
+        )
+    )
     department_staffing_json: str | None = None
     if has_dynamic_staffing:
-        staff_rows, _, staff_errors = clean_staffing_rows(form, PREDEFINED_DEPARTMENTS)
-        if staff_errors:
-            errors.update(staff_errors)
+        combined_depts, _, _, _, dept_errors = clean_onboarding_departments(form)
+        if dept_errors:
+            errors.update(dept_errors)
             proposed_departments = ""
         else:
-            proposed_departments = ", ".join(r["department"] for r in staff_rows)
-            department_staffing_json = json.dumps(staff_rows)
+            proposed_departments = ", ".join(combined_depts)
         staffing_needs = _clean_multi(form, "staffing_needs", "Vacancies or staffing needs", 1000, errors)
-        if not staffing_needs and not staff_errors:
-            staffing_needs = "; ".join(
-                f"{r['department']}: {r['employees_needed']} needed" for r in staff_rows
-            )[:1000]
     else:
         selected_depts = form.getlist("departments") if hasattr(form, "getlist") else []
         allowed_set = set(PREDEFINED_DEPARTMENTS)
@@ -447,11 +452,8 @@ def submit_detailed_application(
             errors["departments"] = "Only predefined department options are allowed."
         ordered_depts = [d for d in PREDEFINED_DEPARTMENTS if d in set(selected_depts)]
         proposed_departments = ", ".join(ordered_depts)
-        department_staffing_json = json.dumps(
-            [{"department": d, "employees_needed": 0} for d in ordered_depts]
-        )
         staffing_needs = _clean_multi(
-            form, "staffing_needs", "Vacancies or staffing needs", 1000, errors, required=True
+            form, "staffing_needs", "Vacancies or staffing needs", 1000, errors
         )
 
     raw_count = (form.get("employee_count", "") or "").strip()
@@ -507,7 +509,16 @@ def submit_detailed_application(
     try:
         company.legal_name = legal_name
         company.display_name = display_name
-        admin_user.full_name = rep_name
+        country_tz = locations.default_timezone_for_country(country)
+        browser_tz = (form.get("browser_timezone") or "").strip()
+        if country_tz:
+            company.timezone = country_tz
+        elif (
+            (company.timezone or "UTC") == "UTC"
+            and browser_tz
+            and scheduling.is_valid_selectable_timezone(browser_tz)
+        ):
+            company.timezone = browser_tz
 
         application = CompanyApplication(
             company_id=company.id,

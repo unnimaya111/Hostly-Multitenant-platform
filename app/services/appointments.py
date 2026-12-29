@@ -3,7 +3,7 @@ import secrets
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import joinedload
 
 from app.extensions import db
@@ -15,12 +15,78 @@ from app.models.appointments import (
     VisitorNotification,
 )
 from app.models.base import utcnow
-from app.models.company import Company, CompanyHoliday, CompanyHour, CompanyStatus
+from app.models.company import (
+    ApplicationStatus,
+    Company,
+    CompanyApplication,
+    CompanyHoliday,
+    CompanyHour,
+    CompanyStatus,
+)
 from app.models.directory import Department
 from app.models.visits import Visit
 from app.security.tenancy import tenant_context, visitor_context
-from app.services import audit
+from app.services import audit, scheduling
 from app.services.directory import CONTROL_CHARS, clean_filter, like_pattern
+from app.services.timefmt import format_date_readable, format_time_12h
+
+
+def is_company_appointment_eligible(company: Company | None) -> bool:
+    """Return True if a company is active/approved for appointments (independent of published job vacancies)."""
+    if company is None or company.status != CompanyStatus.ACTIVE.value:
+        return False
+    with tenant_context(company.id):
+        app_status = db.session.scalar(
+            select(CompanyApplication.status).where(
+                CompanyApplication.company_id == company.id
+            )
+        )
+    return app_status is None or app_status == ApplicationStatus.APPROVED.value
+
+
+def list_appointment_eligible_companies(limit: int = 20) -> list[dict]:
+    """Return active/approved companies with active departments for visitor appointment booking.
+
+    Strictly ignores published job vacancies so companies without open roles remain bookable.
+    """
+    rows = db.session.scalars(
+        select(Company)
+        .where(Company.status == CompanyStatus.ACTIVE.value)
+        .order_by(func.lower(Company.display_name), Company.id)
+        .limit(max(limit * 2, limit))
+    ).all()
+    eligible: list[dict] = []
+    for comp in rows:
+        if not is_company_appointment_eligible(comp):
+            continue
+        with tenant_context(comp.id):
+            app_row = db.session.execute(
+                select(CompanyApplication.city, CompanyApplication.country).where(
+                    CompanyApplication.company_id == comp.id
+                )
+            ).first()
+            depts = db.session.scalars(
+                select(Department.name)
+                .where(Department.company_id == comp.id, Department.is_active.is_(True))
+                .order_by(Department.name.asc())
+            ).all()
+        if not depts:
+            continue
+        loc = None
+        if app_row is not None:
+            parts = [p.strip() for p in app_row if p and p.strip()]
+            loc = ", ".join(parts) if parts else None
+        eligible.append(
+            {
+                "slug": comp.slug,
+                "name": comp.display_name,
+                "location": loc,
+                "departments": list(depts),
+            }
+        )
+        if len(eligible) >= limit:
+            break
+    return eligible
 
 ACTIVE_LIST_STATUSES = (
     AppointmentStatus.PENDING.value,
@@ -115,6 +181,26 @@ def _booked_slot_counts(
     return {row[0]: int(row[1]) for row in db.session.execute(stmt).all()}
 
 
+def is_date_closed(company: Company, target_date: date) -> str | None:
+    """Return a clear closed-day reason when company does not accept bookings on target_date."""
+    holiday = db.session.scalar(
+        select(CompanyHoliday).where(
+            CompanyHoliday.company_id == company.id,
+            CompanyHoliday.holiday_date == target_date,
+        )
+    )
+    if holiday is not None:
+        return f"Closed on {target_date.isoformat()} ({holiday.name}). Choose another date."
+
+    if company.close_second_saturdays and scheduling.is_second_saturday(target_date):
+        return f"Closed on {target_date.isoformat()} (Second Saturday). Choose another date."
+
+    is_open, open_t, close_t = _day_window(company, target_date)
+    if not is_open or open_t is None or close_t is None:
+        return f"The company is closed on {target_date.strftime('%A')} ({target_date.isoformat()}). Choose another date."
+    return None
+
+
 def available_slots_for_date(
     company: Company,
     department_id,
@@ -143,19 +229,11 @@ def available_slots_for_date(
         if target_date < today_local:
             return [], "Choose today or a future date."
 
-        holiday = db.session.scalar(
-            select(CompanyHoliday).where(
-                CompanyHoliday.company_id == company.id,
-                CompanyHoliday.holiday_date == target_date,
-            )
-        )
-        if holiday is not None:
-            return [], f"Closed on {target_date.isoformat()} ({holiday.name})."
+        closed_msg = is_date_closed(company, target_date)
+        if closed_msg is not None:
+            return [], closed_msg
 
-        is_open, open_t, close_t = _day_window(company, target_date)
-        if not is_open or open_t is None or close_t is None:
-            return [], "The company is closed on the selected day."
-
+        _is_open, open_t, close_t = _day_window(company, target_date)
         step = timedelta(minutes=int(company.slot_duration_minutes or 30))
         open_dt = datetime.combine(target_date, open_t, tzinfo=tz)
         close_dt = datetime.combine(target_date, close_t, tzinfo=tz)
@@ -180,7 +258,7 @@ def available_slots_for_date(
                     slots.append(
                         {
                             "value": slot_t.strftime("%H:%M"),
-                            "label": f"{slot_t.strftime('%H:%M')} – {end_dt.time().strftime('%H:%M')}",
+                            "label": f"{format_time_12h(slot_t)} – {format_time_12h(end_dt.time())}",
                             "remaining": remaining,
                             "start_time": slot_t,
                             "end_time": end_dt.time(),
@@ -191,8 +269,59 @@ def available_slots_for_date(
             cursor = end_dt
 
         if not slots:
-            return [], "No available slots remain on that date."
+            return [], "No times are available on this date. Try another date."
         return slots, None
+
+
+def find_next_open_date(
+    company: Company,
+    department_id,
+    start_date: date,
+    *,
+    exclude_appointment_id=None,
+    max_days: int = 30,
+) -> date | None:
+    """Return the soonest open date after start_date that has at least one bookable slot."""
+    for offset in range(1, max_days + 1):
+        cand = start_date + timedelta(days=offset)
+        slots, _ = available_slots_for_date(
+            company,
+            department_id,
+            cand,
+            exclude_appointment_id=exclude_appointment_id,
+        )
+        if slots:
+            return cand
+    return None
+
+
+def attach_department_names(appts: list[Appointment]) -> list[Appointment]:
+    """Resolve Appointment.department names within each company's RLS tenant context."""
+    by_company: dict = {}
+    for appt in appts:
+        if appt.department is not None:
+            appt._department_name = appt.department.name
+            continue
+        if appt.company_id and appt.department_id:
+            by_company.setdefault(appt.company_id, set()).add(appt.department_id)
+    if not by_company:
+        return appts
+
+    name_map: dict[tuple, str] = {}
+    for cid, dept_ids in by_company.items():
+        with tenant_context(cid):
+            rows = db.session.execute(
+                select(Department.id, Department.name).where(
+                    Department.company_id == cid,
+                    Department.id.in_(list(dept_ids)),
+                )
+            ).all()
+            for did, dname in rows:
+                name_map[(cid, did)] = dname
+    for appt in appts:
+        if not getattr(appt, "_department_name", None):
+            appt._department_name = name_map.get((appt.company_id, appt.department_id), "—")
+    return appts
 
 
 def _notify_visitor(
@@ -274,17 +403,23 @@ def _validate_and_lock_slot(
         except ValueError:
             errors["scheduled_date"] = "Enter a valid date (YYYY-MM-DD)."
 
-    parsed_slot = _parse_hhmm(raw_slot)
-    if parsed_slot is None:
-        errors["slot_time"] = "Choose an available time slot."
-
-    if errors or dept is None or parsed_date is None or parsed_slot is None:
+    if errors or dept is None or parsed_date is None:
         return None, None, errors
 
     tz = _company_tz(company)
     now_utc = utcnow()
     if parsed_date < now_utc.astimezone(tz).date():
         errors["scheduled_date"] = "Choose today or a future date."
+        return None, None, errors
+
+    closed_reason = is_date_closed(company, parsed_date)
+    if closed_reason is not None:
+        errors["scheduled_date"] = closed_reason
+        return None, None, errors
+
+    parsed_slot = _parse_hhmm(raw_slot)
+    if parsed_slot is None:
+        errors["slot_time"] = "Choose an available time slot."
         return None, None, errors
 
     holiday = db.session.scalar(
@@ -295,6 +430,10 @@ def _validate_and_lock_slot(
     )
     if holiday is not None:
         errors["scheduled_date"] = f"Closed on {parsed_date.isoformat()} ({holiday.name})."
+        return None, None, errors
+
+    if company.close_second_saturdays and scheduling.is_second_saturday(parsed_date):
+        errors["scheduled_date"] = f"Closed on {parsed_date.isoformat()} (Second Saturday)."
         return None, None, errors
 
     is_open, open_t, close_t = _day_window(company, parsed_date)
@@ -395,7 +534,7 @@ def create_appointment(
             appt.id,
             f"Appointment requested: {company.display_name}",
             f"Your request ({appt.reference}) for {dept.name} on "
-            f"{appt.scheduled_date.isoformat()} at {appt.start_time.strftime('%H:%M')} "
+            f"{format_date_readable(appt.scheduled_date)} at {format_time_12h(appt.start_time)} "
             f"({company.timezone}) is pending reception review.",
         )
         audit.record(
@@ -469,6 +608,7 @@ def reschedule_by_visitor(
     department_id,
     scheduled_date: str | None,
     slot_time: str | None,
+    commit_on_expiry: bool = True,
 ) -> dict[str, str]:
     """Allow a visitor to pick a new slot for their active/reschedule-requested appointment."""
     if appt.visitor_id != visitor.id:
@@ -479,7 +619,8 @@ def reschedule_by_visitor(
     now_utc = utcnow()
     with tenant_context(company.id), visitor_context(visitor.id):
         if _expire_if_due(appt, company, now_utc=now_utc):
-            db.session.commit()
+            if commit_on_expiry:
+                db.session.commit()
             return {"_form": "This pending request expired and cannot be rescheduled."}
         if _has_visit(company.id, appt.id):
             return {"_form": "Checked-in appointments cannot be rescheduled."}
@@ -513,7 +654,7 @@ def reschedule_by_visitor(
             to_status=AppointmentStatus.PENDING.value,
             actor_audience="visitor",
             actor_id=visitor.id,
-            note=f"Visitor rescheduled to {appt.scheduled_date.isoformat()} {appt.start_time.strftime('%H:%M')}.",
+            note=f"Visitor rescheduled to {format_date_readable(appt.scheduled_date)} at {format_time_12h(appt.start_time)}.",
         )
         _notify_visitor(
             visitor.id,
@@ -521,7 +662,7 @@ def reschedule_by_visitor(
             appt.id,
             f"Appointment rescheduled: {company.display_name}",
             f"Your appointment {appt.reference} ({dept.name}) is now pending approval for "
-            f"{appt.scheduled_date.isoformat()} at {appt.start_time.strftime('%H:%M')}.",
+            f"{format_date_readable(appt.scheduled_date)} at {format_time_12h(appt.start_time)}.",
         )
         audit.record(
             "appointment.rescheduled_by_visitor",
@@ -536,7 +677,13 @@ def reschedule_by_visitor(
         return {}
 
 
-def cancel_by_visitor(visitor: Visitor, appt: Appointment, company: Company) -> str | None:
+def cancel_by_visitor(
+    visitor: Visitor,
+    appt: Appointment,
+    company: Company,
+    *,
+    commit_on_expiry: bool = True,
+) -> str | None:
     """Allow a visitor to cancel their own Pending, Approved, or Reschedule Requested appointment."""
     if appt.visitor_id != visitor.id:
         return "You cannot cancel this appointment."
@@ -546,7 +693,8 @@ def cancel_by_visitor(visitor: Visitor, appt: Appointment, company: Company) -> 
     now_utc = utcnow()
     with tenant_context(company.id), visitor_context(visitor.id):
         if _expire_if_due(appt, company, now_utc=now_utc):
-            db.session.commit()
+            if commit_on_expiry:
+                db.session.commit()
             return "This appointment request already expired."
         if _has_visit(company.id, appt.id):
             return "Checked-in appointments cannot be cancelled."
@@ -569,7 +717,7 @@ def cancel_by_visitor(visitor: Visitor, appt: Appointment, company: Company) -> 
             appt.id,
             f"Appointment cancelled: {company.display_name}",
             f"You cancelled appointment {appt.reference} for "
-            f"{appt.scheduled_date.isoformat()} at {appt.start_time.strftime('%H:%M')}.",
+            f"{format_date_readable(appt.scheduled_date)} at {format_time_12h(appt.start_time)}.",
         )
         audit.record(
             "appointment.cancelled_by_visitor",
@@ -604,6 +752,28 @@ def approve_appointment(staff_user, company: Company, appt: Appointment) -> str 
     if dept is None or not dept.is_active:
         return "The selected department is inactive."
 
+    holiday = db.session.scalar(
+        select(CompanyHoliday).where(
+            CompanyHoliday.company_id == company.id,
+            CompanyHoliday.holiday_date == appt.scheduled_date,
+        )
+    )
+    if holiday is not None:
+        return f"Cannot approve: closed on {appt.scheduled_date.isoformat()} ({holiday.name})."
+
+    if company.close_second_saturdays and scheduling.is_second_saturday(appt.scheduled_date):
+        return f"Cannot approve: closed on {appt.scheduled_date.isoformat()} (Second Saturday)."
+
+    is_open, open_t, close_t = _day_window(company, appt.scheduled_date)
+    if (
+        not is_open
+        or open_t is None
+        or close_t is None
+        or appt.start_time < open_t
+        or appt.end_time > close_t
+    ):
+        return "Cannot approve: that slot falls outside the company's current operating hours."
+
     approved_count = db.session.scalar(
         select(func.count(Appointment.id)).where(
             Appointment.company_id == company.id,
@@ -637,7 +807,7 @@ def approve_appointment(staff_user, company: Company, appt: Appointment) -> str 
             appt.id,
             f"Appointment approved: {company.display_name}",
             f"Your request ({appt.reference}) to {dept.name} on "
-            f"{appt.scheduled_date.isoformat()} at {appt.start_time.strftime('%H:%M')} was approved. "
+            f"{format_date_readable(appt.scheduled_date)} at {format_time_12h(appt.start_time)} was approved. "
             f"Present reference {appt.reference} at reception on arrival.",
         )
     audit.record(
@@ -786,8 +956,8 @@ def mark_not_attended(staff_user, company: Company, appt: Appointment, *, reason
             company.id,
             appt.id,
             f"Appointment marked Not Attended: {company.display_name}",
-            f"Appointment {appt.reference} on {appt.scheduled_date.isoformat()} "
-            f"at {appt.start_time.strftime('%H:%M')} was marked Not Attended.",
+            f"Appointment {appt.reference} on {format_date_readable(appt.scheduled_date)} "
+            f"at {format_time_12h(appt.start_time)} was marked Not Attended.",
         )
     audit.record(
         "appointment.not_attended",
@@ -831,23 +1001,80 @@ def expire_pending_appointments() -> int:
     return expired_total
 
 
+def attach_visit_progress(company_id, appts: list[Appointment]) -> dict:
+    """Attach active/completed Visit progress onto Appointment rows and return {appt_id: Visit}."""
+    if not appts:
+        return {}
+    appt_ids = [a.id for a in appts]
+    visits_rows = list(
+        db.session.scalars(
+            select(Visit)
+            .where(
+                Visit.company_id == company_id,
+                Visit.appointment_id.in_(appt_ids),
+            )
+            .order_by(Visit.checked_in_at.desc())
+        ).all()
+    )
+    visit_by_appt: dict = {}
+    for v in visits_rows:
+        if v.appointment_id is not None and v.appointment_id not in visit_by_appt:
+            visit_by_appt[v.appointment_id] = v
+    for a in appts:
+        v = visit_by_appt.get(a.id)
+        a._live_visit_status = v.status if v is not None else None
+    return visit_by_appt
+
+
 def list_company_appointments(
     company_id,
     *,
     status: str = "",
     department_id=None,
     q: str = "",
+    scheduled_date: date | None = None,
+    scope: str = "",
+    today_local: date | None = None,
     page: int = 1,
     per_page: int = 20,
 ) -> tuple[list[Appointment], int, int, int]:
-    """List tenant appointments with optional status, department, and text filters."""
+    """List tenant appointments with optional status, visit-progress, department, date, and text filters."""
     stmt = (
         select(Appointment)
         .options(joinedload(Appointment.department), joinedload(Appointment.visitor))
         .where(Appointment.company_id == company_id)
     )
+    if scheduled_date is not None:
+        stmt = stmt.where(Appointment.scheduled_date == scheduled_date)
+    elif today_local is not None:
+        if scope == "today":
+            stmt = stmt.where(Appointment.scheduled_date == today_local)
+        elif scope == "upcoming":
+            stmt = stmt.where(Appointment.scheduled_date >= today_local)
     valid_statuses = {s.value for s in AppointmentStatus}
-    if status in valid_statuses:
+    if status == "Checked in":
+        stmt = stmt.where(
+            Appointment.status == AppointmentStatus.APPROVED.value,
+            exists(
+                select(Visit.id).where(
+                    Visit.company_id == company_id,
+                    Visit.appointment_id == Appointment.id,
+                    Visit.status == "checked_in",
+                )
+            ),
+        )
+    elif status == "Meeting started":
+        stmt = stmt.where(
+            Appointment.status == AppointmentStatus.APPROVED.value,
+            exists(
+                select(Visit.id).where(
+                    Visit.company_id == company_id,
+                    Visit.appointment_id == Appointment.id,
+                    Visit.status == "meeting_started",
+                )
+            ),
+        )
+    elif status in valid_statuses:
         stmt = stmt.where(Appointment.status == status)
     if department_id is not None:
         stmt = stmt.where(Appointment.department_id == department_id)
@@ -872,6 +1099,7 @@ def list_company_appointments(
             .limit(per_page)
         ).all()
     )
+    attach_visit_progress(company_id, rows)
     return rows, total, page, pages
 
 
@@ -900,6 +1128,7 @@ def week_schedule(company: Company, raw_week_start: str | None = None) -> dict:
             .order_by(Appointment.scheduled_date.asc(), Appointment.start_time.asc())
         ).all()
     )
+    attach_visit_progress(company.id, appts)
     by_day: dict[date, list[Appointment]] = {}
     for a in appts:
         by_day.setdefault(a.scheduled_date, []).append(a)
@@ -950,6 +1179,7 @@ def visitor_dashboard_data(visitor_id) -> dict:
             )
         ) or 0
 
+    attach_department_names(appts)
     active_appts = [a for a in appts if a.status in ACTIVE_LIST_STATUSES]
     past_appts = list(reversed([a for a in appts if a.status in HISTORY_STATUSES]))
     featured = active_appts[0] if active_appts else None
@@ -960,6 +1190,29 @@ def visitor_dashboard_data(visitor_id) -> dict:
         "notifications": notifications,
         "unread_count": int(unread_count),
     }
+
+
+def visitor_bell_notifications(visitor_id, *, limit: int = 10) -> tuple[list[VisitorNotification], int]:
+    """Return newest visitor notifications plus total unread count for the shared topbar bell."""
+    with visitor_context(visitor_id):
+        rows = list(
+            db.session.scalars(
+                select(VisitorNotification)
+                .where(VisitorNotification.visitor_id == visitor_id)
+                .order_by(VisitorNotification.created_at.desc())
+                .limit(limit)
+            ).all()
+        )
+        unread_count = (
+            db.session.scalar(
+                select(func.count(VisitorNotification.id)).where(
+                    VisitorNotification.visitor_id == visitor_id,
+                    VisitorNotification.is_read.is_(False),
+                )
+            )
+            or 0
+        )
+    return rows, int(unread_count)
 
 
 def mark_notification_read(visitor: Visitor, notification_id) -> bool:

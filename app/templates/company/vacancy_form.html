@@ -19,8 +19,9 @@
       {{ select_field('Department', 'department_id', dept_options, selected=form.get('department_id', ''), error=errors.get('department_id', '')) }}
       {{ field('Location (optional)', 'location', value=form.get('location', ''), error=errors.get('location', ''), hint='For example: Kochi, Hybrid, or Remote.') }}
       {{ select_field('Employment type', 'employment_type', emp_options, selected=form.get('employment_type', 'Full-time'), error=errors.get('employment_type', ''), required=True) }}
+      {{ field('Employees needed', 'positions_needed', type='number', value=form.get('positions_needed', '1'), error=errors.get('positions_needed', ''), hint='Number of employees to hire for this vacancy (1 to 1000). Remaining positions decrease only when candidates are hired.', required=True) }}
       {{ textarea_field('Role description', 'description', rows=5, value=form.get('description', ''), error=errors.get('description', ''), required=True) }}
-      {{ select_field('Vacancy status', 'status', status_options, selected=form.get('status', 'draft'), error=errors.get('status', ''), required=True) }}
+      {{ select_field('Vacancy status', 'status', status_options, selected=form.get('status', 'published'), error=errors.get('status', ''), hint='Published vacancies appear immediately on the public Vacancies page. Choose Draft to save privately.', required=True) }}
       <div class="row-actions">
         <button class="btn btn-primary" type="submit">{{ 'Create vacancy' if mode == 'create' else 'Save vacancy' }}</button>
         <a class="btn btn-secondary" href="{{ url_for('company.recruitment_home', tab='vacancies') }}">Cancel</a>

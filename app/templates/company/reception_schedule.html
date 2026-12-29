@@ -1,0 +1,136 @@
+{% extends "layouts/workspace.html" %}
+{% from "components/macros.html" import empty_state %}
+{% block title %}Office schedule | {{ company_name }}{% endblock %}
+{% block content %}
+<div class="stack">
+  <div class="section-head">
+    <div>
+      <h1>Office schedule</h1>
+      <p class="muted">Read-only operating hours and holidays for {{ company.display_name }} ({{ company.timezone }} · {{ company.slot_duration_minutes }}-minute slots). Managed by Company Admin.</p>
+    </div>
+    <div class="row-actions">
+      <a class="btn btn-secondary btn-sm" href="{{ url_for('company.reception_home') }}">Back to today</a>
+      <a class="btn btn-primary btn-sm" href="{{ url_for('company.desk') }}">Open reception desk</a>
+    </div>
+  </div>
+
+  <section class="panel stack" aria-label="Today's operating status">
+    <div class="section-head">
+      <div>
+        <h2>Today ({{ today_local|fmt_date }}) · Office schedule</h2>
+        <p class="muted">{{ schedule.concise_schedule }}</p>
+        <p class="muted">
+          {% if schedule.today_holiday %}
+            Company holiday: <strong>{{ schedule.today_holiday.name }}</strong>.
+          {% elif today_is_closed %}
+            Reception is closed today under the saved weekly schedule.
+          {% elif today_hours_row.is_open %}
+            Scheduled hours today: <strong class="num">{{ today_hours_row.open_time_12h }} – {{ today_hours_row.close_time_12h }}</strong> ({{ company.timezone }}).
+          {% else %}
+            Closed today.
+          {% endif %}
+        </p>
+      </div>
+      <div class="row-actions">
+        {% if today_is_closed %}
+          <span class="chip chip-cancelled">Closed today</span>
+        {% else %}
+          <span class="chip chip-approved">Open today</span>
+        {% endif %}
+        {% if schedule.sunday_closed %}
+          <span class="chip chip-cancelled">Sundays closed</span>
+        {% else %}
+          <span class="chip chip-approved">Sundays open</span>
+        {% endif %}
+        {% if schedule.close_second_saturdays %}
+          <span class="chip chip-cancelled">Second Saturdays closed</span>
+        {% else %}
+          <span class="chip chip-approved">Second Saturdays open</span>
+        {% endif %}
+      </div>
+    </div>
+  </section>
+
+  <div class="g g-2">
+    <section class="panel stack" aria-labelledby="sched-weekly-title">
+      <h2 id="sched-weekly-title">Weekly operating hours</h2>
+      <div class="table-wrap"><table class="table schedule-summary-table">
+        <thead><tr><th>Day</th><th>Status / Hours</th></tr></thead>
+        <tbody>
+        {% for day in hours_grid %}
+          <tr>
+            <td><strong>{{ day.label }}</strong>{% if day.day_of_week == today_local.weekday() %} <span class="pill">Today</span>{% endif %}</td>
+            <td>
+              {% if day.is_open %}
+                <span class="num">{{ day.open_time_12h }} – {{ day.close_time_12h }}</span>
+              {% else %}
+                <span class="chip chip-cancelled">Closed</span>
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table></div>
+    </section>
+
+    <section class="panel stack" aria-labelledby="sched-company-holidays-title">
+      <div>
+        <h2 id="sched-company-holidays-title">Company holidays &amp; closures</h2>
+        <p class="muted">Dates marked closed by Company Admin.</p>
+      </div>
+      {% if schedule.upcoming_holidays %}
+      <div class="table-wrap"><table class="table schedule-summary-table">
+        <thead><tr><th>Date</th><th>Closure reason</th><th>Status</th></tr></thead>
+        <tbody>
+        {% for h in schedule.upcoming_holidays %}
+          <tr>
+            <td class="num"><time datetime="{{ h.holiday_date.isoformat() }}">{{ h.holiday_date|fmt_date }}</time></td>
+            <td><strong>{{ h.name }}</strong></td>
+            <td><span class="chip chip-cancelled">Company closed</span></td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table></div>
+      {% else %}
+      {{ empty_state('No upcoming company closures', 'Company-added holiday closures configured by Company Admin will appear here.') }}
+      {% endif %}
+    </section>
+  </div>
+
+  <section class="panel stack" aria-labelledby="sched-public-holidays-title">
+    <div>
+      <h2 id="sched-public-holidays-title">Upcoming public holidays</h2>
+      <p class="muted">
+        {% if schedule.location_label %}
+          Informational national and regional public holidays for <strong>{{ schedule.location_label }}</strong>. Public holidays stay open unless closed by weekly schedule or added as a company closure above.
+        {% else %}
+          Informational regional public holidays appear here once company country/state details are set.
+        {% endif %}
+      </p>
+    </div>
+    {% if schedule.upcoming_public_holidays %}
+    <div class="table-wrap"><table class="table">
+      <thead><tr><th>Date</th><th>Public holiday</th><th>Category</th><th>Actual reception status</th></tr></thead>
+      <tbody>
+      {% for ph in schedule.upcoming_public_holidays %}
+        <tr>
+          <td class="num"><time datetime="{{ ph.date.isoformat() }}">{{ ph.date|fmt_date }}</time></td>
+          <td><strong>{{ ph.name }}</strong></td>
+          <td><span class="pill">{{ ph.kind_label }}</span></td>
+          <td>
+            {% if ph.is_company_closed %}
+              <span class="chip chip-cancelled">Closed by schedule</span>
+            {% else %}
+              <span class="chip chip-approved">Open unless marked</span>
+            {% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    {% else %}
+    {{ empty_state('No upcoming public holidays loaded', 'No upcoming public holidays match the current company location.') }}
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

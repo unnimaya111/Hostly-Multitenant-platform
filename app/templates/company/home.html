@@ -3,213 +3,434 @@
 {% block title %}{{ page_title }} | {{ company_name }}{% endblock %}
 {% block content %}
 <div class="stack">
-  <section class="panel company-brand-hero" aria-label="{{ company.display_name }} overview header">
-    <div class="company-cover-frame">
-      {% if company.cover_stored_name %}
-        <img class="company-cover-img" src="{{ url_for('company.branding_asset', kind='cover') }}" alt="{{ company.display_name }} cover image">
-      {% else %}
-        <div class="company-cover-fallback" aria-hidden="true">
-          <img class="company-cover-spot" src="{{ url_for('static', filename='brand/spot-building.svg') }}" alt="">
-        </div>
+  <div class="section-head">
+    <div class="company-brand-id">
+      {% if company.logo_stored_name %}
+        <img class="company-logo-thumb" src="{{ url_for('company.branding_asset', kind='logo') }}" alt="{{ company.display_name }} logo">
       {% endif %}
-    </div>
-    <div class="company-brand-bar">
-      <div class="company-brand-id">
-        {% if company.logo_stored_name %}
-          <img class="company-logo-badge" src="{{ url_for('company.branding_asset', kind='logo') }}" alt="{{ company.display_name }} logo">
-        {% else %}
-          <span class="company-monogram company-logo-badge company-logo-fallback" aria-hidden="true">{{ company.display_name[:2]|upper }}</span>
-        {% endif %}
-        <div>
-          <h1>{{ page_title }}</h1>
-          <p class="muted">Signed in as <strong>{{ user_name }}</strong> ({{ user_role }}) · Company code <code>{{ company.slug }}</code></p>
-        </div>
+      <div>
+        <h1>Welcome back, {{ company.display_name }}</h1>
+        <p class="muted">{{ user_name }} · {{ user_role }} · <code>{{ company.slug }}</code></p>
       </div>
-      <span class="chip chip-approved">Active Company</span>
     </div>
-  </section>
+    <span class="chip chip-approved">Active Company</span>
+  </div>
 
   {{ flash_messages() }}
 
   {% if is_admin and counts %}
-  <div class="g g-4">
-    <article class="panel panel-sage">
+  <div class="g g-5">
+    <a class="panel stat-card" href="{{ url_for('directory.departments') }}">
       <div class="feature-card-head">
-        <span class="icon-badge icon-badge-forest" aria-hidden="true">
-          <svg class="icon" viewBox="0 0 24 24"><path d="M4 21V7l8-4 8 4v14"/><path d="M9 21v-5h6v5"/></svg>
-        </span>
-        <span class="chip chip-approved">{{ counts.dept_active }} active</span>
+        <span class="pill">Employees</span>
       </div>
-      <h2 class="card-title">Departments</h2>
-      <p class="lead num">{{ counts.dept_total }} total</p>
-      <div><a class="btn btn-secondary btn-sm" href="{{ url_for('directory.departments') }}">Manage departments</a></div>
-    </article>
+      <p class="stat-value num">{{ counts.emp_active }}</p>
+      <span class="muted">Active employee records</span>
+    </a>
 
-    <article class="panel panel-blue">
+    <a class="panel stat-card" href="{{ url_for('directory.departments') }}">
       <div class="feature-card-head">
-        <span class="icon-badge icon-badge-blue" aria-hidden="true">
-          <svg class="icon" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-        </span>
-        <span class="chip chip-approved">{{ counts.emp_active }} active</span>
+        <span class="pill">Departments</span>
       </div>
-      <h2 class="card-title">Employees</h2>
-      <p class="lead num">{{ counts.emp_total }} directory records</p>
-      <div><a class="btn btn-secondary btn-sm" href="{{ url_for('directory.employees') }}">Manage employees</a></div>
-    </article>
+      <p class="stat-value num">{{ counts.dept_total }}</p>
+      <span class="muted">{{ counts.dept_active }} active</span>
+    </a>
 
-    <article class="panel panel-cream">
+    <a class="panel stat-card" href="{{ url_for('company.appointments_list', status='Pending') }}">
       <div class="feature-card-head">
-        <span class="icon-badge icon-badge-cream" aria-hidden="true">
-          <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 10h6M7 14h4"/></svg>
-        </span>
-        <span class="chip chip-approved">{{ counts.rec_active }} active</span>
+        <span class="pill">Pending appointments</span>
       </div>
-      <h2 class="card-title">Receptionists</h2>
-      <p class="lead num">{{ counts.rec_total }} staff accounts</p>
-      <div><a class="btn btn-secondary btn-sm" href="{{ url_for('company.receptionists') }}">Manage receptionists</a></div>
-    </article>
+      <p class="stat-value num">{{ counts.appt_pending }}</p>
+      <span class="muted">{{ counts.appt_total }} total recorded</span>
+    </a>
 
-    <article class="panel panel-lavender">
+    <a class="panel stat-card" href="{{ url_for('company.recruitment_home', tab='vacancies') }}">
       <div class="feature-card-head">
-        <span class="icon-badge icon-badge-plum" aria-hidden="true">
-          <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></svg>
-        </span>
-        <span class="chip chip-pending">{{ counts.appt_pending }} pending</span>
+        <span class="pill">Active vacancies</span>
       </div>
-      <h2 class="card-title">Appointments</h2>
-      <p class="lead num">{{ counts.appt_total }} recorded</p>
-      <div><a class="btn btn-secondary btn-sm" href="{{ url_for('company.appointments_list') }}">View oversight</a></div>
-    </article>
+      <p class="stat-value num">{{ counts.vac_published }}</p>
+      <span class="muted">{{ counts.app_total }} applications{% if counts.vac_draft %} · {{ counts.vac_draft }} draft{% endif %}</span>
+    </a>
+
+    <a class="panel stat-card" href="{{ url_for('company.recruitment_home', tab='applications') }}">
+      <div class="feature-card-head">
+        <span class="pill">Applications</span>
+      </div>
+      <p class="stat-value num">{{ counts.app_total }}</p>
+      <span class="muted">View candidates</span>
+    </a>
   </div>
 
   <div class="g g-2">
-    <section class="panel stack" aria-label="Company profile summary">
-      <h2>Company profile & registration</h2>
+    <section class="panel stack" aria-label="Office schedule and holidays">
+      <div class="section-head">
+        <div>
+          <h2>Hours &amp; holidays</h2>
+          <p class="muted">{{ schedule.concise_schedule }}</p>
+        </div>
+        <a class="btn btn-secondary btn-sm" href="{{ url_for('company.hours') }}">Manage hours &amp; holidays</a>
+      </div>
+      {% if schedule.combined_holidays %}
+      <div class="table-wrap"><table class="table">
+        <thead><tr><th>Holiday</th><th>Date</th></tr></thead>
+        <tbody>
+        {% for h in schedule.combined_holidays[:5] %}
+          <tr>
+            <td><strong>{{ h.name }}</strong></td>
+            <td class="num"><time datetime="{{ h.date.isoformat() }}">{{ h.date|fmt_date }}</time></td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table></div>
+      {% else %}
+      <p class="muted">No upcoming holidays.</p>
+      {% endif %}
+    </section>
+
+    <section class="panel stack" aria-label="Upcoming scheduled appointments">
+      <div class="section-head">
+        <h2>Upcoming events</h2>
+        <a class="btn btn-secondary btn-sm" href="{{ url_for('company.appointments_list') }}">All appointments</a>
+      </div>
+      {% if upcoming_appts %}
+      <div class="table-wrap"><table class="table">
+        <thead><tr><th>When</th><th>Visitor</th><th>Department</th><th>Status</th></tr></thead>
+        <tbody>
+        {% for a in upcoming_appts %}
+          <tr>
+            <td class="num"><a href="{{ url_for('company.appointment_detail', appt_id=a.id) }}">{{ a.scheduled_date|fmt_date }} · {{ a.start_time|fmt_time_12h }}</a></td>
+            <td>{{ a.visitor.full_name if a.visitor else a.reference }}</td>
+            <td>{{ a.department.name }}</td>
+            <td>{{ status_chip(a.display_status) }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table></div>
+      {% else %}
+      <p class="muted">No upcoming appointments right now.</p>
+      {% endif %}
+    </section>
+  </div>
+
+  <div class="g g-2">
+    <section class="panel stack" aria-label="Recent company activity">
+      <h2>Recent activity</h2>
+      {% if recent_activity %}
+      <ul class="activity-list">
+        {% for act in recent_activity %}
+        <li class="activity-item">
+          <div>
+            <strong>{{ act.label }}</strong>
+            {% if act.reference %}<span class="muted num"> · {{ act.reference }}</span>{% endif %}
+          </div>
+          <span class="hint num" title="{{ act.when_exact }}">{{ act.when }}</span>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="muted">No recent workspace activity recorded yet.</p>
+      {% endif %}
+    </section>
+
+    <section class="panel stack" aria-label="Company profile">
+      <h2>Company profile</h2>
       <dl class="detail-list">
-        <dt>Legal name</dt><dd>{{ company.legal_name }}</dd>
-        <dt>Display name</dt><dd>{{ company.display_name }}</dd>
+        <dt>Name</dt><dd>{{ company.display_name }}</dd>
         <dt>Company code</dt><dd><code>{{ company.slug }}</code></dd>
-        <dt>Approved & active</dt><dd>{{ when(company.activated_at) }}</dd>
+        <dt>Approved</dt><dd>{{ when(company.activated_at) }}</dd>
         {% if application %}
         <dt>Application ref</dt><dd class="num">{{ application.reference }}</dd>
         {% endif %}
-        <dt>Department staffing</dt>
+        <dt>Staffing</dt>
         <dd>
           {% if staffing_rows %}
-            {% for row in staffing_rows %}{{ row.department }} ({{ row.employees_needed }}){% if not loop.last %}, {% endif %}{% endfor %}
+            <div class="row-actions">
+              {% for row in staffing_rows %}<span class="chip chip-cancelled">{{ row.department }} · {{ row.employees_needed }} needed</span>{% endfor %}
+            </div>
           {% elif application and application.proposed_departments %}
             {{ application.proposed_departments }}
           {% else %}—{% endif %}
         </dd>
       </dl>
-      <div><a class="btn btn-secondary btn-sm" href="{{ url_for('company.staffing') }}">Manage department staffing</a></div>
-    </section>
-
-    <section class="panel stack" aria-label="Account and workspace scope">
-      <h2>Account & upcoming modules</h2>
-      <p class="muted">Your Company Admin account keeps its initial password across approval. Additional Company Admins join via single-use 72-hour D3 invitations; Receptionists are created directly by a Company Admin.</p>
       <div class="row-actions">
-        <a class="btn btn-secondary" href="{{ url_for('company.change_password') }}">Change password</a>
-      </div>
-      <div class="scope-list">
-        <div class="scope-row"><span>Hours, availability & holidays</span><span class="chip chip-approved">Available</span></div>
-        <div class="scope-row"><span>Appointments oversight & schedule</span><span class="chip chip-approved">Available</span></div>
-        <div class="scope-row"><span>Reception desk, appointment check-in &amp; visits</span><span class="chip chip-approved">Available</span></div>
-        <div class="scope-row"><span>Kiosks, feedback & reports</span><span class="pill">Planned</span></div>
+        <a class="btn btn-secondary btn-sm" href="{{ url_for('company.receptionists') }}">Receptionists ({{ counts.rec_active }})</a>
+        <a class="btn btn-secondary btn-sm" href="{{ url_for('company.knowledge_list') }}">Manage knowledge</a>
       </div>
     </section>
   </div>
   {% else %}
   <div class="g g-3">
-    <article class="panel panel-sage">
+    <a class="panel panel-sage stat-card" href="{{ url_for('company.appointments_list', appt_date=today_local.isoformat()) }}">
       <div class="feature-card-head">
         <span class="icon-badge icon-badge-forest" aria-hidden="true">
-          <svg class="icon" viewBox="0 0 24 24"><path d="M4 21V7l8-4 8 4v14"/><path d="M9 21v-5h6v5"/></svg>
+          <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></svg>
         </span>
-        <span class="chip chip-approved">{{ counts.dept_active }} active</span>
+        <span class="chip chip-approved">{{ counts.today_approved }} approved</span>
       </div>
-      <h2 class="card-title">Departments</h2>
-      <p class="muted">View department staffing needs and slot capacity.</p>
-      <div><a class="btn btn-secondary btn-sm" href="{{ url_for('company.reception_departments') }}">View departments</a></div>
-    </article>
+      <h2 class="card-title">Today's appointments</h2>
+      <p class="stat-value num">{{ counts.today_appointments }}</p>
+      <span class="muted">Scheduled for {{ today_local|fmt_date }}</span>
+    </a>
 
-    <article class="panel panel-blue">
-      <div class="feature-card-head">
-        <span class="icon-badge icon-badge-blue" aria-hidden="true">
-          <svg class="icon" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-        </span>
-        <span class="chip chip-approved">{{ counts.emp_active }} active</span>
-      </div>
-      <h2 class="card-title">Employees</h2>
-      <p class="muted">Look up active company employees for arriving visitors.</p>
-      <div><a class="btn btn-secondary btn-sm" href="{{ url_for('company.reception_employees') }}">View employees</a></div>
-    </article>
-
-    <article class="panel panel-cream">
+    <a class="panel panel-cream stat-card" href="{{ url_for('company.appointments_list', status='Pending') }}">
       <div class="feature-card-head">
         <span class="icon-badge icon-badge-cream" aria-hidden="true">
           <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
         </span>
-        <span class="chip chip-approved">{{ counts.open_days }} days/wk</span>
+        <span class="chip chip-pending">Pending</span>
       </div>
-      <h2 class="card-title">Operating hours</h2>
-      <p class="muted">Timezone: <code>{{ company.timezone }}</code> · {{ counts.holiday_count }} holiday{{ '' if counts.holiday_count == 1 else 's' }}.</p>
-    </article>
+      <h2 class="card-title">Pending approvals</h2>
+      <p class="stat-value num">{{ counts.pending_appts }}</p>
+      <span class="muted">Requests waiting for reception review</span>
+    </a>
+
+    <a class="panel panel-lavender stat-card" href="{{ url_for('company.desk') }}#desk-inside-title">
+      <div class="feature-card-head">
+        <span class="icon-badge icon-badge-plum" aria-hidden="true">
+          <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21v-1a7 7 0 0 1 16 0v1"/></svg>
+        </span>
+        <span class="pill">At premises</span>
+      </div>
+      <h2 class="card-title">Ongoing visits</h2>
+      <p class="stat-value num">{{ counts.ongoing_visits }}</p>
+      <span class="muted">Checked in or in a meeting</span>
+    </a>
+
+    <a class="panel panel-sage stat-card" href="{{ url_for('company.visits_history', status='checked_out', visit_date=today_local.isoformat()) }}">
+      <div class="feature-card-head">
+        <span class="icon-badge icon-badge-forest" aria-hidden="true">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg>
+        </span>
+        <span class="chip chip-approved">Today</span>
+      </div>
+      <h2 class="card-title">Completed visits</h2>
+      <p class="stat-value num">{{ counts.completed_today }}</p>
+      <span class="muted">Checked out today</span>
+    </a>
+
+    <a class="panel panel-cream stat-card" href="{{ url_for('company.visits_history', visit_type='walk_in', visit_date=today_local.isoformat()) }}">
+      <div class="feature-card-head">
+        <span class="icon-badge icon-badge-cream" aria-hidden="true">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M13 4v4l3 3-3 3v4"/><path d="M4 12h12"/></svg>
+        </span>
+        <span class="pill">Desk walk-ins</span>
+      </div>
+      <h2 class="card-title">Walk-ins today</h2>
+      <p class="stat-value num">{{ counts.walkins_today }}</p>
+      <span class="muted">Independent walk-ins registered today</span>
+    </a>
+
+    {% if can_manage_recruitment %}
+    <a class="panel panel-lavender stat-card" href="{{ url_for('company.recruitment_home', tab='applications') }}">
+      <div class="feature-card-head">
+        <span class="icon-badge icon-badge-plum" aria-hidden="true">
+          <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+        </span>
+        <span class="chip chip-pending">Open review</span>
+      </div>
+      <h2 class="card-title">Applications needing attention</h2>
+      <p class="stat-value num">{{ counts.rec_attention }}</p>
+      <span class="muted">Received or in-review candidates</span>
+    </a>
+    {% endif %}
   </div>
 
-  <section class="panel stack" aria-label="Receptionist workspace">
+  <section class="panel stack" aria-label="Receptionist quick actions">
     <div class="section-head">
       <div>
         <h2>Needs your attention</h2>
-        <p class="muted">Welcome, {{ user_name }} ({{ company.display_name }}). Review pending visitor appointment requests and today's approved schedule.</p>
+        <p class="muted">
+          Welcome, {{ user_name }} ({{ company.display_name }} · {{ company.timezone|short_tz }}).
+          {% if schedule.today_is_closed %}
+            Closed today{% if schedule.today_holiday %} ({{ schedule.today_holiday.name }}){% endif %}.
+          {% elif today_hours_row.is_open %}
+            Today's hours: <strong class="num">{{ today_hours_row.open_time_12h }} – {{ today_hours_row.close_time_12h }}</strong>.
+          {% endif %}
+        </p>
       </div>
       <div class="row-actions">
         <a class="btn btn-primary btn-sm" href="{{ url_for('company.desk') }}">Open reception desk</a>
         <a class="btn btn-secondary btn-sm" href="{{ url_for('company.appointments_list', status='Pending') }}">Pending requests ({{ counts.pending_appts }})</a>
         <a class="btn btn-secondary btn-sm" href="{{ url_for('company.appointments_list', view='week') }}">Week schedule</a>
+        <a class="btn btn-secondary btn-sm" href="{{ url_for('company.visits_history') }}">Visit history</a>
+        <a class="btn btn-secondary btn-sm" href="{{ url_for('company.reception_departments') }}">Departments ({{ counts.dept_active }})</a>
+        <a class="btn btn-secondary btn-sm" href="{{ url_for('company.reception_schedule') }}">Full schedule</a>
+        {% if can_manage_recruitment %}
+        <a class="btn btn-secondary btn-sm" href="{{ url_for('company.recruitment_home', tab='applications') }}">Open recruitment</a>
+        {% endif %}
       </div>
     </div>
-    {% if pending_appointments %}
-    <div class="table-wrap"><table class="table">
-      <thead><tr><th>Reference</th><th>Date &amp; Time</th><th>Visitor</th><th>Department</th><th>Status</th><th>Review</th></tr></thead>
-      <tbody>
-      {% for a in pending_appointments %}
-        <tr>
-          <td class="num"><strong>{{ a.reference }}</strong></td>
-          <td class="num">{{ a.scheduled_date.isoformat() }} {{ a.start_time.strftime('%H:%M') }}</td>
-          <td>{{ a.visitor.full_name if a.visitor else 'Visitor' }}</td>
-          <td>{{ a.department.name }}</td>
-          <td>{{ status_chip(a.display_status) }}</td>
-          <td><a class="btn btn-secondary btn-sm" href="{{ url_for('company.appointment_detail', appt_id=a.id) }}">Review</a></td>
-        </tr>
-      {% endfor %}
-      </tbody>
-    </table></div>
-    {% else %}
-    <p class="muted">No pending appointment requests await review right now.</p>
-    {% endif %}
 
-    {% if today_approved %}
-    <h3>Today's approved visits ({{ counts.today_approved }})</h3>
-    <div class="table-wrap"><table class="table">
-      <thead><tr><th>Time</th><th>Reference</th><th>Visitor</th><th>Department</th><th>Details</th></tr></thead>
-      <tbody>
-      {% for a in today_approved %}
-        <tr>
-          <td class="num"><strong>{{ a.start_time.strftime('%H:%M') }}</strong></td>
-          <td class="num">{{ a.reference }}</td>
-          <td>{{ a.visitor.full_name if a.visitor else 'Visitor' }}</td>
-          <td>{{ a.department.name }}</td>
-          <td><a class="btn btn-secondary btn-sm" href="{{ url_for('company.appointment_detail', appt_id=a.id) }}">Open</a></td>
-        </tr>
-      {% endfor %}
-      </tbody>
-    </table></div>
-    {% endif %}
+    <div class="g g-2">
+      <div class="stack">
+        <h3>Pending approvals ({{ counts.pending_appts }})</h3>
+        {% if pending_appointments %}
+        <div class="table-wrap"><table class="table">
+          <thead><tr><th>Reference</th><th>Date &amp; Time</th><th>Visitor</th><th>Department</th><th>Review</th></tr></thead>
+          <tbody>
+          {% for a in pending_appointments %}
+            <tr>
+              <td class="num"><strong>{{ a.reference }}</strong></td>
+              <td class="num">{{ a.scheduled_date|fmt_date }} {{ a.start_time|fmt_time_12h }}</td>
+              <td>{{ a.visitor.full_name if a.visitor else 'Visitor' }}</td>
+              <td>{{ a.department.name }}</td>
+              <td><a class="btn btn-secondary btn-sm" href="{{ url_for('company.appointment_detail', appt_id=a.id) }}">Review</a></td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table></div>
+        {% else %}
+        <p class="muted">No pending appointment requests await review right now.</p>
+        {% endif %}
+      </div>
 
-    <div class="alert alert-info">Appointment reference check-in, walk-ins, check-in/out &amp; visit history are available in the <a href="{{ url_for('company.desk') }}">Reception desk</a>. Visitor feedback opens in Stage 7.</div>
-    <div class="row-actions">
-      <a class="btn btn-secondary" href="{{ url_for('company.change_password') }}">Change password</a>
+      <div class="stack">
+        <h3>Today's appointment schedule ({{ counts.today_approved }})</h3>
+        {% if today_approved %}
+        <div class="table-wrap"><table class="table">
+          <thead><tr><th>Time</th><th>Reference</th><th>Visitor</th><th>Department</th><th>Status</th><th>Details</th></tr></thead>
+          <tbody>
+          {% for a in today_approved %}
+            <tr>
+              <td class="num"><strong>{{ a.start_time|fmt_time_12h }}</strong></td>
+              <td class="num">{{ a.reference }}</td>
+              <td>{{ a.visitor.full_name if a.visitor else 'Visitor' }}</td>
+              <td>{{ a.department.name }}</td>
+              <td>{{ status_chip(a.progress_status) }}</td>
+              <td><a class="btn btn-secondary btn-sm action-btn" href="{{ url_for('company.appointment_detail', appt_id=a.id) }}">View details</a></td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table></div>
+        {% else %}
+        <p class="muted">No approved appointments scheduled for {{ today_local|fmt_date }}.</p>
+        {% endif %}
+      </div>
+    </div>
+  </section>
+
+  <div class="g g-2">
+    <section class="panel stack" aria-label="Currently ongoing visits">
+      <div class="section-head">
+        <h2>Currently ongoing visits ({{ counts.ongoing_visits }})</h2>
+        <a class="btn btn-secondary btn-sm" href="{{ url_for('company.desk') }}#desk-inside-title">Manage at desk</a>
+      </div>
+      {% if desk_inside %}
+      <div class="table-wrap"><table class="table">
+        <thead><tr><th>Visitor</th><th>Type</th><th>Department</th><th>Status</th><th>Checked in</th><th>Operations</th></tr></thead>
+        <tbody>
+        {% for v in desk_inside[:6] %}
+          <tr>
+            <td><strong>{{ v.visitor_name }}</strong>{% if v.appointment %}<br><span class="hint num">{{ v.appointment.reference }}</span>{% endif %}</td>
+            <td>{{ status_chip('Walk-in' if v.visit_type == 'walk_in' else 'Appointment') }}</td>
+            <td>{{ v.department.name }}</td>
+            <td>{{ status_chip(v.status_label) }}</td>
+            <td class="num">{{ when_local(v.checked_in_at) }}</td>
+            <td>
+              <div class="row-actions action-pair">
+                {% if v.status == 'checked_in' %}
+                <form method="post" action="{{ url_for('company.desk_visit_start_meeting', visit_id=v.id) }}">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <button class="btn btn-secondary btn-sm action-btn" type="submit">Start meeting</button>
+                </form>
+                {% endif %}
+                <form method="post" action="{{ url_for('company.desk_visit_check_out', visit_id=v.id) }}">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <button class="btn btn-ok btn-sm action-btn" type="submit">Check out</button>
+                </form>
+              </div>
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table></div>
+      {% else %}
+      <p class="muted">No checked-in visitors inside right now.</p>
+      {% endif %}
+    </section>
+
+    <section class="panel stack" aria-label="Recent completed visits">
+      <div class="section-head">
+        <h2>Recent completed visits</h2>
+        <a class="btn btn-secondary btn-sm" href="{{ url_for('company.visits_history') }}">All visit history</a>
+      </div>
+      {% if recent_completed %}
+      <div class="table-wrap"><table class="table">
+        <thead><tr><th>Visitor</th><th>Type</th><th>Department</th><th>Checked out</th></tr></thead>
+        <tbody>
+        {% for v in recent_completed %}
+          <tr>
+            <td><strong>{{ v.visitor_name }}</strong>{% if v.appointment %}<br><span class="hint num">{{ v.appointment.reference }}</span>{% endif %}</td>
+            <td>{{ status_chip('Walk-in' if v.visit_type == 'walk_in' else 'Appointment') }}</td>
+            <td>{{ v.department.name }}</td>
+            <td class="num">{{ when_local(v.checked_out_at) }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table></div>
+      {% else %}
+      <p class="muted">No checked-out visits recorded yet.</p>
+      {% endif %}
+    </section>
+  </div>
+
+  <section class="panel stack" aria-labelledby="office-schedule-title">
+    <div class="section-head">
+      <div>
+        <h2 id="office-schedule-title">Office schedule</h2>
+        <p class="muted">Read-only saved schedule for {{ company.display_name }} ({{ company.timezone }} · {{ company.slot_duration_minutes }}-minute slots). Managed by Company Admin.</p>
+      </div>
+      <div class="row-actions">
+        {% if sunday_closed %}
+        <span class="chip chip-cancelled">Sundays closed</span>
+        {% endif %}
+        {% if close_second_saturdays %}
+        <span class="chip chip-cancelled">Second Saturdays closed</span>
+        {% endif %}
+        <a class="btn btn-secondary btn-sm" href="{{ url_for('company.reception_schedule') }}">View full schedule</a>
+      </div>
+    </div>
+
+    <div class="g g-2">
+      <div class="stack">
+        <h3>Weekly working hours ({{ counts.open_days }} days/wk)</h3>
+        <div class="table-wrap"><table class="table schedule-summary-table">
+          <thead><tr><th>Day</th><th>Hours</th></tr></thead>
+          <tbody>
+          {% for day in hours_grid %}
+            <tr>
+              <td><strong>{{ day.label }}</strong>{% if day.day_of_week == today_local.weekday() %} <span class="pill">Today</span>{% endif %}</td>
+              <td>
+                {% if day.is_open %}
+                  <span class="num">{{ day.open_time_12h }} – {{ day.close_time_12h }}</span>
+                {% else %}
+                  <span class="chip chip-cancelled">Closed</span>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table></div>
+      </div>
+
+      <div class="stack">
+        <h3>Upcoming company holidays &amp; closures ({{ counts.holiday_count }})</h3>
+        {% if upcoming_holidays %}
+        <div class="table-wrap"><table class="table schedule-summary-table">
+          <thead><tr><th>Date</th><th>Holiday / closure</th></tr></thead>
+          <tbody>
+          {% for h in upcoming_holidays %}
+            <tr>
+              <td class="num"><time datetime="{{ h.holiday_date.isoformat() }}">{{ h.holiday_date|fmt_date }}</time></td>
+              <td>{{ h.name }}</td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table></div>
+        {% else %}
+        <p class="muted">No upcoming holidays or date closures configured.</p>
+        {% endif %}
+      </div>
     </div>
   </section>
   {% endif %}

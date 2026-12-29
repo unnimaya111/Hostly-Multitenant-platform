@@ -1,0 +1,13 @@
+{
+  "task": "visitor_intent",
+  "dataset_version": "1.0",
+  "source": "synthetic_hostly_curated_v1",
+  "is_synthetic": true,
+  "description": "Balanced synthetic visitor/public queries covering 10 Hostly visitor intent classes.",
+  "language_coverage": ["en"],
+  "limitations": [
+    "Curated synthetic English utterances only; not production traffic.",
+    "Malayalam and Manglish phrasing are not covered and must trigger uncertainty.",
+    "Predictions are advisory only and never authorise or execute appointment actions."
+  ]
+}

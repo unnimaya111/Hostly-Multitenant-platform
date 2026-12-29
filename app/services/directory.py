@@ -116,6 +116,19 @@ def clean_department(form) -> tuple[dict, dict]:
         "name": _text(form, "name", "Department name", 100, errors, required=True),
         "description": _text(form, "description", "Description", 500, errors),
     }
+    if "employees_needed" in form:
+        raw_needed = (form.get("employees_needed") or "").strip()
+        if raw_needed == "":
+            values["employees_needed"] = 0
+        else:
+            try:
+                parsed = int(raw_needed)
+                if parsed < 0 or parsed > STAFFING_MAX:
+                    errors["employees_needed"] = f"Needed must be between 0 and {STAFFING_MAX}."
+                else:
+                    values["employees_needed"] = parsed
+            except ValueError:
+                errors["employees_needed"] = "Needed must be a whole number."
     return values, errors
 
 
@@ -215,6 +228,8 @@ def update_department(user, company, department, form) -> tuple[dict, list[str],
     if errors:
         return errors, [], values
     changed = [f for f in DEPARTMENT_FIELDS if getattr(department, f) != values[f]]
+    if "employees_needed" in values and department.employees_needed != values["employees_needed"]:
+        changed.append("employees_needed")
     if not changed:
         return {}, [], values
     for field in changed:
@@ -492,13 +507,15 @@ def apply_staffing_row_action(rows: list[dict], action: str | None) -> list[dict
     return updated
 
 
-def clean_staffing_rows(form, allowed_names) -> tuple[list[dict], list[dict], dict[str, str]]:
-    """Validate submitted dynamic staffing rows against allowed departments (0..10000, no duplicates)."""
+def clean_staffing_rows(
+    form, allowed_names, *, require_counts: bool = True
+) -> tuple[list[dict], list[dict], dict[str, str]]:
+    """Validate submitted dynamic department rows against allowed departments (and optional staffing counts)."""
     raw_rows = extract_raw_staffing_rows(form)
     allowed_map = {name.lower(): name for name in allowed_names}
     errors: dict[str, str] = {}
     if not raw_rows:
-        errors["departments"] = "Add at least one department staffing row."
+        errors["departments"] = "Select at least one planned department."
         return [], [{"department": "", "employees_needed": 0}], errors
 
     seen: set[str] = set()
@@ -508,7 +525,11 @@ def clean_staffing_rows(form, allowed_names) -> tuple[list[dict], list[dict], di
         key = dept_raw.lower()
         canonical = allowed_map.get(key)
         if not dept_raw:
-            errors["departments"] = "Select a department for every staffing row."
+            errors["departments"] = (
+                "Select a department for every staffing row."
+                if require_counts
+                else "Select a planned department for every row."
+            )
             break
         if canonical is None:
             errors["departments"] = "Only allowed department options may be selected."
@@ -518,19 +539,140 @@ def clean_staffing_rows(form, allowed_names) -> tuple[list[dict], list[dict], di
             break
         seen.add(key)
 
-        try:
-            needed = int(str(row["employees_needed"]))
-        except ValueError:
-            errors["departments"] = f"Enter a whole number between 0 and {STAFFING_MAX:,} for {canonical}."
-            break
-        if needed < 0 or needed > STAFFING_MAX:
-            errors["departments"] = f"Enter a whole number between 0 and {STAFFING_MAX:,} for {canonical}."
-            break
-        cleaned.append({"department": canonical, "employees_needed": needed})
+        if require_counts:
+            try:
+                needed = int(str(row["employees_needed"]))
+            except ValueError:
+                errors["departments"] = f"Enter a whole number between 0 and {STAFFING_MAX:,} for {canonical}."
+                break
+            if needed < 0 or needed > STAFFING_MAX:
+                errors["departments"] = f"Enter a whole number between 0 and {STAFFING_MAX:,} for {canonical}."
+                break
+            cleaned.append({"department": canonical, "employees_needed": needed})
+        else:
+            cleaned.append({"department": canonical, "employees_needed": None})
 
     if errors:
         return [], raw_rows, errors
     return cleaned, cleaned, {}
+
+
+DEPARTMENT_NAME_MAX = 100
+
+
+def clean_custom_department_name(raw_name: str | None) -> tuple[str, str | None]:
+    """Validate and normalize a custom department name for registration."""
+    cleaned = " ".join((raw_name or "").split())
+    if not cleaned:
+        return "", "Enter a department name."
+    if len(cleaned) > DEPARTMENT_NAME_MAX:
+        return "", f"Department name must be at most {DEPARTMENT_NAME_MAX} characters."
+    if CONTROL_CHARS.search(cleaned):
+        return "", "Department name contains invalid characters."
+    if "," in cleaned:
+        return "", "Enter one department per entry (commas are not allowed)."
+    return cleaned, None
+
+
+def extract_custom_departments(form) -> list[str]:
+    """Read submitted custom_departments values preserving trimmed user input."""
+    raw = form.getlist("custom_departments") if hasattr(form, "getlist") else []
+    result: list[str] = []
+    for item in raw:
+        cleaned = " ".join((item or "").split())
+        if cleaned:
+            result.append(cleaned)
+    return result
+
+
+def apply_custom_department_action(
+    form, staffing_rows: list[dict], action: str | None
+) -> tuple[list[str], str, str]:
+    """Handle non-JS add_custom / remove_custom actions preserving existing custom departments."""
+    custom_depts = extract_custom_departments(form)
+    pending_input = " ".join((form.get("custom_dept_input") or "").split())
+    if action == "add_custom":
+        cleaned, err = clean_custom_department_name(pending_input)
+        if err:
+            return custom_depts, pending_input, err
+        selected_keys = {
+            " ".join((r.get("department") or "").split()).lower()
+            for r in staffing_rows
+            if (r.get("department") or "").strip()
+        }
+        custom_keys = {c.lower() for c in custom_depts}
+        if cleaned.lower() in selected_keys or cleaned.lower() in custom_keys:
+            return custom_depts, pending_input, f"Department '{cleaned}' has already been added."
+        return [*custom_depts, cleaned], "", ""
+    if action and action.startswith("remove_custom:"):
+        try:
+            idx = int(action.split(":", 1)[1])
+            if 0 <= idx < len(custom_depts):
+                custom_depts.pop(idx)
+        except ValueError:
+            pass
+        return custom_depts, pending_input, ""
+    return custom_depts, pending_input, ""
+
+
+def clean_onboarding_departments(
+    form,
+) -> tuple[list[str], list[dict], list[str], str, dict[str, str]]:
+    """Validate selected predefined departments plus optional custom departments for company onboarding."""
+    raw_rows = extract_raw_staffing_rows(form)
+    raw_custom = extract_custom_departments(form)
+    pending_raw = " ".join((form.get("custom_dept_input") or "").split())
+    allowed_map = {name.lower(): name for name in PREDEFINED_DEPARTMENTS}
+    errors: dict[str, str] = {}
+
+    selected_predefined: list[str] = []
+    seen_keys: set[str] = set()
+    for row in raw_rows:
+        dept_raw = " ".join((row.get("department") or "").split())
+        if not dept_raw:
+            continue
+        key = dept_raw.lower()
+        canonical = allowed_map.get(key)
+        if canonical is None:
+            errors["departments"] = "Only allowed department options may be selected."
+            break
+        if key in seen_keys:
+            errors["departments"] = f"Select each department only once (duplicate: {canonical})."
+            break
+        seen_keys.add(key)
+        selected_predefined.append(canonical)
+
+    cleaned_custom: list[str] = []
+    if not errors:
+        for item in raw_custom:
+            cleaned, err = clean_custom_department_name(item)
+            if err:
+                errors["custom_dept"] = err
+                break
+            if cleaned.lower() in seen_keys:
+                errors["custom_dept"] = f"Department '{cleaned}' has already been added."
+                break
+            seen_keys.add(cleaned.lower())
+            cleaned_custom.append(cleaned)
+
+    if not errors and pending_raw:
+        cleaned_pending, err = clean_custom_department_name(pending_raw)
+        if err:
+            errors["custom_dept"] = err
+        elif cleaned_pending.lower() in seen_keys:
+            errors["custom_dept"] = f"Department '{cleaned_pending}' has already been added."
+        else:
+            seen_keys.add(cleaned_pending.lower())
+            cleaned_custom.append(cleaned_pending)
+            pending_raw = ""
+
+    combined = [*selected_predefined, *cleaned_custom]
+    if not errors and not combined:
+        errors["departments"] = "Select at least one planned department."
+
+    if errors:
+        return [], raw_rows, raw_custom, pending_raw, errors
+    return combined, raw_rows, cleaned_custom, pending_raw, {}
 
 
 def staffing_department_options(company) -> list[str]:
@@ -551,7 +693,7 @@ def staffing_department_options(company) -> list[str]:
 
 
 def ensure_onboarding_staffing(company) -> None:
-    """Seed Department rows with onboarding staffing counts once an approved admin enters workspace."""
+    """Seed Department rows once an approved admin enters workspace."""
     has_depts = db.session.execute(
         select(Department.id).where(Department.company_id == company.id).limit(1)
     ).scalar_one_or_none()
@@ -563,7 +705,7 @@ def ensure_onboarding_staffing(company) -> None:
     rows = parse_staffing_json(application.department_staffing)
     if not rows and application.proposed_departments:
         rows = [
-            {"department": part.strip(), "employees_needed": 0}
+            {"department": part.strip(), "employees_needed": None}
             for part in application.proposed_departments.split(",")
             if part.strip()
         ]
@@ -673,27 +815,37 @@ def list_department_staffing(company) -> list:
     ]
 
 
-def update_department_staffing(user, company, form) -> tuple[dict[str, str], dict[str, str], int]:
-    """Validate and update Department.employees_needed (0..10000) for company-owned departments."""
+def list_department_headcounts(company) -> list[Department]:
+    """Return all configured company departments ordered by name for manual headcount entry."""
+    ensure_onboarding_staffing(company)
+    return all_departments(company.id)
+
+
+def _update_department_integer_fields(
+    user,
+    company,
+    form,
+    *,
+    prefix: str,
+    attr: str,
+    audit_action: str,
+) -> tuple[dict[str, str], dict[str, str], int]:
+    """Validate and update an integer (0..10,000) column across company-owned departments."""
     depts = all_departments(company.id)
     submitted_values: dict[str, str] = {}
     parsed_updates: list[tuple[Department, int]] = []
     errors: dict[str, str] = {}
 
     for dept in depts:
-        field_name = f"needed_{dept.id}"
+        field_name = f"{prefix}{dept.id}"
         if field_name not in form:
             continue
         raw = (form.get(field_name) or "").strip()
         submitted_values[str(dept.id)] = raw
-        if not raw:
+        if not raw or not raw.isascii() or not raw.isdigit():
             errors[str(dept.id)] = f"Enter a whole number between 0 and {STAFFING_MAX:,} for {dept.name}."
             continue
-        try:
-            val = int(raw)
-        except ValueError:
-            errors[str(dept.id)] = f"Enter a whole number between 0 and {STAFFING_MAX:,} for {dept.name}."
-            continue
+        val = int(raw)
         if val < 0 or val > STAFFING_MAX:
             errors[str(dept.id)] = f"Value for {dept.name} must be between 0 and {STAFFING_MAX:,}."
             continue
@@ -704,14 +856,14 @@ def update_department_staffing(user, company, form) -> tuple[dict[str, str], dic
 
     changed_names: list[str] = []
     for dept, val in parsed_updates:
-        if dept.employees_needed != val:
-            dept.employees_needed = val
+        if getattr(dept, attr) != val:
+            setattr(dept, attr, val)
             changed_names.append(dept.name)
 
     if changed_names:
         db.session.flush()
         audit.record(
-            "company.staffing_updated",
+            audit_action,
             actor_audience="staff",
             actor_id=user.id,
             company_id=company.id,
@@ -719,3 +871,27 @@ def update_department_staffing(user, company, form) -> tuple[dict[str, str], dic
         )
         db.session.commit()
     return submitted_values, {}, len(changed_names)
+
+
+def update_department_staffing(user, company, form) -> tuple[dict[str, str], dict[str, str], int]:
+    """Validate and update Department.employees_needed (0..10000) for company-owned departments."""
+    return _update_department_integer_fields(
+        user,
+        company,
+        form,
+        prefix="needed_",
+        attr="employees_needed",
+        audit_action="company.staffing_updated",
+    )
+
+
+def update_department_manual_counts(user, company, form) -> tuple[dict[str, str], dict[str, str], int]:
+    """Validate and update Department.manual_employee_count (0..10000) for company-owned departments."""
+    return _update_department_integer_fields(
+        user,
+        company,
+        form,
+        prefix="headcount_",
+        attr="manual_employee_count",
+        audit_action="company.department_headcount_updated",
+    )

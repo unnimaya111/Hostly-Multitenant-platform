@@ -216,9 +216,56 @@ def purge_expired_cvs() -> None:
     click.echo(f"Purged {count} expired CV file(s).")
 
 
+@click.command("backfill-receptionist-employees")
+@with_appcontext
+def backfill_receptionist_employees() -> None:
+    """Idempotently create or link Employee directory records for existing Receptionist accounts."""
+    from app.services import staff_accounts
+
+    created, synced = staff_accounts.backfill_receptionist_employees()
+    click.echo(f"Backfilled receptionist employees: {created} created, {synced} already linked/synced.")
+
+
+@click.command("train-models")
+@click.option(
+    "--task",
+    "tasks",
+    multiple=True,
+    help="Optional specific task name(s); defaults to all four Stage 8.5 ML tasks.",
+)
+@with_appcontext
+def train_models(tasks: tuple[str, ...]) -> None:
+    """Train, cross-validate, evaluate, and save verified scikit-learn pipelines and model cards."""
+    from app.ml import clear_model_cache, train_all_tasks
+
+    selected_tasks = tasks if tasks else None
+    results = train_all_tasks(tasks=selected_tasks)
+    clear_model_cache()
+
+    failures = 0
+    for item in results:
+        if not item.success:
+            failures += 1
+            click.echo(f"[FAILED] {item.task}: {item.error}")
+            continue
+        click.echo(
+            f"[OK] {item.task} ({item.version}): algo={item.selected_algorithm} "
+            f"rows={item.dataset_size} classes={item.num_classes} "
+            f"test_acc={item.test_accuracy:.4f} test_f1_macro={item.test_f1_macro:.4f} "
+            f"sha256={item.model_sha256}"
+        )
+
+    if failures:
+        click.echo(f"Training completed with {failures} failed task(s).")
+        raise SystemExit(1)
+    click.echo(f"Trained and verified {len(results)} ML task(s).")
+
+
 def register(app: Flask) -> None:
     app.cli.add_command(create_platform_manager)
     app.cli.add_command(recover_platform_manager)
     app.cli.add_command(create_demo_company)
     app.cli.add_command(expire_appointments)
     app.cli.add_command(purge_expired_cvs)
+    app.cli.add_command(backfill_receptionist_employees)
+    app.cli.add_command(train_models)

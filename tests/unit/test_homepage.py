@@ -46,7 +46,7 @@ def test_every_public_page_renders_with_shared_navigation(client, path):
     response = client.get(path)
     assert response.status_code == 200
     html = response.get_data(as_text=True)
-    for link in ("/about", "/features", "/how-it-works", "/contact", "/companies", "/access"):
+    for link in ("/about", "/features", "/how-it-works", "/jobs", "/contact", "/access"):
         assert f'href="{link}"' in html
     assert 'aria-controls="site-nav"' in html
     assert "<script defer src=" in html
@@ -60,19 +60,19 @@ def test_current_page_is_marked_in_navigation(client):
 
 def test_access_portal_has_three_tabs_and_no_employee_login(client):
     html = client.get("/access").get_data(as_text=True)
-    assert "Welcome to Hostly" in html
-    assert html.count('role="tab"') == 3
+    assert "Welcome to Hostly" not in html
+    assert "<h1>Platform sign in</h1>" in html
+    assert html.count('data-portal-tab=') == 3
     assert html.count('role="tabpanel"') == 3
     assert html.count('class="panel portal-panel"') == 3
-    for label in ("Platform Manager", "Company Login", "Visitor Sign In"):
+    for label in ("<span>Platform</span>", "<span>Company</span>", "<span>Visitor</span>"):
         assert label in html
     assert "Employee Portal" not in html and "Employee sign-in" not in html
-    assert "They do not sign in" in html
 
 
 def test_access_portal_separates_company_login_and_registration(client):
     html = client.get("/access?tab=company").get_data(as_text=True)
-    assert "Company Login" in html and "Register your company" in html
+    assert "<h1>Company portal</h1>" in html and "Register your company" in html
     assert 'href="/register"' in html
     assert 'data-active-tab="company"' in html
 
@@ -97,8 +97,8 @@ def test_access_portal_enables_only_the_entry_points_that_work(client):
 def test_access_portal_tab_query_selects_only_one_visible_panel(client):
     visitor = client.get("/access?tab=visitor").get_data(as_text=True)
     assert 'data-active-tab="visitor"' in visitor
-    assert 'id="panel-platform"\n    class="panel portal-panel"\n    role="tabpanel"\n    aria-labelledby="tab-platform"\n    data-portal-panel="platform"\n    hidden' in visitor
-    assert 'id="panel-visitor"\n    class="panel portal-panel"\n    role="tabpanel"\n    aria-labelledby="tab-visitor"\n    data-portal-panel="visitor"\n    \n  >' in visitor
+    assert 'id="panel-platform"' in visitor and 'data-portal-panel="platform"\n      hidden' in visitor
+    assert 'id="panel-visitor"' in visitor and 'data-portal-panel="visitor"\n      \n    >' in visitor
 
 
 def test_access_portal_platform_login_form_authenticates(client, seed):
@@ -427,3 +427,39 @@ def test_password_toggle_css_and_two_column_responsive_rules():
     assert "width: auto" in components_css
     assert "grid-template-columns: repeat(2, minmax(0, 1fr))" in layouts_css
     assert ".company-cards-grid" in layouts_css
+    assert ".page-hero + .section" in layouts_css
+
+
+def test_public_features_and_homepage_status_accuracy_and_how_it_works_spacing(client):
+    home_html = client.get("/").get_data(as_text=True)
+    for title in ("Appointments", "Reception", "Check-in and check-out", "Reference check-in", "Company workspaces"):
+        assert f'{title} <span class="tag tag-ok">Available</span>' in home_html
+    assert 'Bilingual assistant <span class="tag">Planned</span>' in home_html
+
+    features_html = client.get("/features").get_data(as_text=True)
+    assert '<h2>Reception and visitors</h2>\n    <span class="tag tag-ok">Available</span>' in features_html
+    assert '<h2>Appointments</h2>\n    <span class="tag tag-ok">Available</span>' in features_html
+    assert '<h2>The assistant</h2>\n    <span class="tag">Planned</span>' in features_html
+    assert '<span class="tag tag-ok">Available</span></div>\n      <h3 class="card-title">Company workspaces</h3>' in features_html
+    assert '<span class="tag tag-ok">Available</span></div>\n      <h3 class="card-title">Walk-in registration</h3>' in features_html
+    assert '<span class="tag tag-ok">Available</span></div>\n      <h3 class="card-title">Check-in and check-out</h3>' in features_html
+    assert '<span class="tag tag-ok">Available</span></div>\n      <h3 class="card-title">Reference check-in</h3>' in features_html
+    assert '<span class="tag">Planned</span></div>\n      <h3 class="card-title">Bilingual assistant</h3>' in features_html
+
+    how_html = client.get("/how-it-works").get_data(as_text=True)
+    assert "From application submission to a configured front-desk workspace." not in how_html
+    assert "brand/spot-pass.svg" in how_html
+    assert "1. A company joins" in how_html
+
+
+def test_shared_footer_excludes_repeated_about_and_how_it_works_while_keeping_nav(client):
+    for path in PUBLIC_PAGES:
+        html = client.get(path).get_data(as_text=True)
+        nav_html = html.split('<nav id="site-nav"', 1)[1].split("</nav>", 1)[0]
+        assert 'href="/about"' in nav_html
+        assert 'href="/how-it-works"' in nav_html
+        footer_html = html.split('<footer class="site-footer">', 1)[1].split("</footer>", 1)[0]
+        assert 'href="/about"' not in footer_html
+        assert 'href="/how-it-works"' not in footer_html
+        assert "hostly-mark.svg" in footer_html
+        assert "&copy; Hostly" in footer_html

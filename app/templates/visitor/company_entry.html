@@ -31,7 +31,7 @@
     <section class="panel stack" aria-labelledby="visit-book-title">
       <div>
         <h2 id="visit-book-title">Request an appointment</h2>
-        <p class="muted">All times are shown in <strong>{{ company.timezone }}</strong>. Pending requests remain open for reception review for {{ company.pending_expiry_hours }} hours.</p>
+        <p class="muted">All times shown in <strong>{{ tz_short }}</strong>. Pending requests remain open for {{ company.pending_expiry_hours }} hours.</p>
       </div>
 
       {% if errors.get('_form') %}<div class="alert alert-error" role="alert">{{ errors.get('_form') }}</div>{% endif %}
@@ -45,14 +45,17 @@
         data-booking-wizard
         data-has-errors="{{ 'true' if errors else 'false' }}"
         data-slots-url="{{ url_for('visitor.company_slots', slug=company.slug) }}"
+        data-tz-short="{{ tz_short }}"
         novalidate
       >
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 
-        <div class="booking-steps-bar" aria-hidden="true">
+        <div class="booking-steps-bar booking-steps-5" aria-hidden="true">
           <div class="booking-step-pill is-active" data-step-bar>1. Company &amp; Department</div>
-          <div class="booking-step-pill" data-step-bar>2. Time Slot &amp; Purpose</div>
-          <div class="booking-step-pill" data-step-bar>3. Review &amp; Send</div>
+          <div class="booking-step-pill" data-step-bar>2. Date</div>
+          <div class="booking-step-pill" data-step-bar>3. Time</div>
+          <div class="booking-step-pill" data-step-bar>4. Purpose</div>
+          <div class="booking-step-pill" data-step-bar>5. Review &amp; Confirm</div>
         </div>
 
         <div class="step-panel stack" data-step-panel="0">
@@ -66,25 +69,57 @@
           <div class="field">
             <label for="scheduled_date">Visit date</label>
             <input class="input" id="scheduled_date" name="scheduled_date" type="date" min="{{ min_date }}" value="{{ selected_date }}" required{% if errors.get('scheduled_date') %} aria-invalid="true" aria-describedby="scheduled_date-error"{% endif %}>
+            <span class="hint">Closed days, holidays and the second Saturday cannot be selected.</span>
             {% if errors.get('scheduled_date') %}<span class="error" id="scheduled_date-error">{{ errors.get('scheduled_date') }}</span>{% endif %}
           </div>
 
-          <div class="row-actions">
-            <button class="btn btn-secondary btn-sm" type="submit" name="intent" value="check_slots">Check available slots</button>
-            <span class="muted" data-slot-status>{% if slot_msg %}{{ slot_msg }}{% else %}{{ slots|length }} time slot(s) available.{% endif %}</span>
+          <div class="alert alert-info" role="status" data-closed-banner{% if not is_closed_day %} hidden{% endif %}>
+            <span data-closed-text>{{ slot_msg or '' }}</span>
+            {% if is_closed_day and next_open_date %}
+            <div class="next-open-row">
+              <span>Next open day: <strong class="num">{{ next_open_label }}</strong></span>
+              <button class="btn btn-secondary btn-sm" type="button" data-use-next-date="{{ next_open_date }}">Use {{ next_open_label }}</button>
+            </div>
+            {% endif %}
           </div>
-
-          {{ select_field('Available time slot', 'slot_time', slot_options, selected_slot, error=errors.get('slot_time', ''), required=True) }}
-          {{ textarea_field('Purpose of visit', 'purpose', rows=3, value=purpose, hint='Briefly explain who or which team you are visiting and why (3 to 300 characters).', error=errors.get('purpose', ''), required=True) }}
         </div>
 
         <div class="step-panel stack" data-step-panel="2">
-          <h3>Check and send</h3>
+          <div class="row-actions" data-slots-check-row{% if is_closed_day %} hidden{% endif %}>
+            <button class="btn btn-secondary btn-sm" type="submit" name="intent" value="check_slots">Check available times</button>
+            <span class="muted" data-slot-status>{% if slot_msg %}{{ slot_msg }}{% else %}{{ slot_chips|length }} start time{{ '' if slot_chips|length == 1 else 's' }} available ({{ tz_short }}).{% endif %}</span>
+          </div>
+
+          <div class="field" data-slot-field-wrap{% if is_closed_day %} hidden{% endif %}>
+            <span class="label-text">Start time ({{ tz_short }})</span>
+            <div class="slot-chips-grid" data-slot-chips role="radiogroup" aria-label="Available start times">
+              {% for sc in slot_chips %}
+              <label class="slot-chip{% if sc.value == selected_slot %} is-selected{% endif %}">
+                <input type="radio" name="slot_time" value="{{ sc.value }}"{% if sc.value == selected_slot %} checked{% endif %}>
+                <span class="num">{{ sc.label }}</span>
+              </label>
+              {% endfor %}
+            </div>
+            <div class="next-open-row" data-no-slots-suggestion{% if is_closed_day or slot_chips or not next_open_date %} hidden{% endif %}>
+              <span>Next open day: <strong class="num" data-next-open-label>{{ next_open_label or '' }}</strong></span>
+              <button class="btn btn-secondary btn-sm" type="button" data-use-next-date="{{ next_open_date or '' }}">Use {{ next_open_label or 'next open day' }}</button>
+            </div>
+            {% if errors.get('slot_time') %}<span class="error" id="slot_time-error">{{ errors.get('slot_time') }}</span>{% endif %}
+          </div>
+        </div>
+
+        <div class="step-panel stack" data-step-panel="3">
+          {{ textarea_field('Purpose of visit', 'purpose', rows=3, value=purpose, hint='Briefly explain who or which team you are visiting and why (3 to 300 characters).', error=errors.get('purpose', ''), required=True) }}
+        </div>
+
+        <div class="step-panel stack" data-step-panel="4">
+          <h3>Review and confirm</h3>
+          <p class="muted">Check and send your visit details to {{ company.display_name }}.</p>
           <dl class="detail-list">
             <dt>Company</dt><dd>{{ company.display_name }}</dd>
             <dt>Department</dt><dd data-review-dept>{{ dept_options[0][1] if dept_options else '—' }}</dd>
             <dt>Date</dt><dd class="num" data-review-date>{{ selected_date }}</dd>
-            <dt>Slot ({{ company.timezone }})</dt><dd class="num" data-review-slot>{{ selected_slot or 'Select a slot' }}</dd>
+            <dt>Start time ({{ tz_short }})</dt><dd class="num" data-review-slot>{{ selected_slot or 'Select a time' }}</dd>
             <dt>Purpose</dt><dd data-review-purpose>{{ purpose or '—' }}</dd>
           </dl>
         </div>
@@ -102,14 +137,20 @@
     </section>
 
     <section class="panel stack" aria-labelledby="visit-hours-title">
-      <h2 id="visit-hours-title">Operating hours ({{ company.timezone }})</h2>
+      <h2 id="visit-hours-title">Operating hours ({{ tz_short }})</h2>
       <div class="table-wrap"><table class="table">
         <thead><tr><th>Day</th><th>Hours</th></tr></thead>
         <tbody>
         {% for day in details.hours_grid %}
           <tr>
             <td><strong>{{ day.label }}</strong></td>
-            <td class="num">{% if day.is_open %}{{ day.open_time }} – {{ day.close_time }}{% else %}Closed{% endif %}</td>
+            <td class="num">
+              {% if day.is_open %}
+                {{ day.open_time|fmt_time_12h }} – {{ day.close_time|fmt_time_12h }}
+              {% else %}
+                <span class="chip chip-cancelled">Closed</span>
+              {% endif %}
+            </td>
           </tr>
         {% endfor %}
         </tbody>

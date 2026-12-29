@@ -1,0 +1,13 @@
+{
+  "task": "sentiment",
+  "dataset_version": "1.0",
+  "source": "synthetic_hostly_curated_v1",
+  "is_synthetic": true,
+  "description": "Balanced synthetic visitor/service feedback statements across Positive, Neutral, and Negative.",
+  "language_coverage": ["en"],
+  "limitations": [
+    "Curated synthetic English utterances only; advisory signal for staff awareness only.",
+    "Never triggers automatic visitor rejection, appointment cancellation, account blocking, or employment/CV decisions.",
+    "Makes zero psychological or mental-health claims."
+  ]
+}

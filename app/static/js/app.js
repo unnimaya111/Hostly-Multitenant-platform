@@ -66,15 +66,67 @@ document.addEventListener("click", (event) => {
     return;
   }
 
+  const companySubTab = event.target.closest("[data-company-sub-tab]");
+  if (companySubTab) {
+    const subRoot = companySubTab.closest("[data-company-sub-root]");
+    if (!subRoot) return;
+    const picked = companySubTab.getAttribute("data-company-sub-tab");
+    subRoot.querySelectorAll("[data-company-sub-tab]").forEach((btn) => {
+      const active = btn.getAttribute("data-company-sub-tab") === picked;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-selected", String(active));
+    });
+    subRoot.querySelectorAll("[data-company-sub-panel]").forEach((panel) => {
+      panel.hidden = panel.getAttribute("data-company-sub-panel") !== picked;
+    });
+    return;
+  }
+
   const roleTab = event.target.closest("[data-role-tab]");
   if (roleTab) {
     const root = roleTab.closest("[data-role-root]");
     if (!root) return;
     activateRoleTab(root, roleTab.getAttribute("data-role-tab"));
+    return;
+  }
+
+  const openDetails = event.target.closest("[data-open-details]");
+  if (openDetails) {
+    const targetId = openDetails.getAttribute("data-open-details") || "";
+    const detailsEl = document.getElementById(targetId);
+    if (detailsEl && detailsEl.tagName === "DETAILS") {
+      detailsEl.open = true;
+    }
+  }
+
+  const bellBtn = document.getElementById("notif-bell-btn");
+  const bellPanel = document.getElementById("notif-bell-panel");
+  if (bellBtn && bellPanel) {
+    if (event.target.closest("#notif-bell-btn")) {
+      const opening = bellPanel.hidden;
+      bellPanel.hidden = !opening;
+      bellBtn.setAttribute("aria-expanded", String(opening));
+      return;
+    }
+    if (!bellPanel.hidden && !event.target.closest("#notif-bell-panel")) {
+      bellPanel.hidden = true;
+      bellBtn.setAttribute("aria-expanded", "false");
+    }
   }
 });
 
 document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    const bellBtn = document.getElementById("notif-bell-btn");
+    const bellPanel = document.getElementById("notif-bell-panel");
+    if (bellBtn && bellPanel && !bellPanel.hidden) {
+      bellPanel.hidden = true;
+      bellBtn.setAttribute("aria-expanded", "false");
+      bellBtn.focus();
+      return;
+    }
+  }
+
   const tab = event.target.closest("[data-portal-tab], [data-role-tab]");
   if (!tab) return;
   const isRole = tab.hasAttribute("data-role-tab");
@@ -98,6 +150,185 @@ document.addEventListener("keydown", (event) => {
 });
 
 document.addEventListener("DOMContentLoaded", () => {
+  const detectedBrowserTz = (() => {
+    try {
+      return (Intl.DateTimeFormat().resolvedOptions().timeZone || "").trim();
+    } catch (_err) {
+      return "";
+    }
+  })();
+  if (detectedBrowserTz) {
+    document.querySelectorAll("[data-browser-tz]").forEach((hiddenInput) => {
+      if (!hiddenInput.value) hiddenInput.value = detectedBrowserTz;
+    });
+  }
+
+  document.querySelectorAll("[data-use-device-tz]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const targetId = btn.getAttribute("data-use-device-tz") || "";
+      const selectEl = document.getElementById(targetId);
+      const statusEl = btn.parentElement ? btn.parentElement.querySelector("[data-device-tz-status]") : null;
+      if (!selectEl) return;
+      if (!detectedBrowserTz) {
+        if (statusEl) statusEl.textContent = "Could not detect device time zone in this browser.";
+        return;
+      }
+      let matched = Array.from(selectEl.options).find((o) => o.value === detectedBrowserTz);
+      if (!matched) {
+        matched = document.createElement("option");
+        matched.value = detectedBrowserTz;
+        matched.textContent = `${detectedBrowserTz} (Device time zone)`;
+        selectEl.prepend(matched);
+      }
+      selectEl.value = detectedBrowserTz;
+      if (statusEl) statusEl.textContent = `Selected device time zone: ${detectedBrowserTz}`;
+    });
+  });
+
+  document.querySelectorAll("[data-history-nav]").forEach((navWrap) => {
+    const backBtn = navWrap.querySelector("[data-nav-back]");
+    const fwdBtn = navWrap.querySelector("[data-nav-forward]");
+    if (!backBtn || !fwdBtn) return;
+
+    const navApi = window.navigation;
+    const hasNavApi = Boolean(navApi && typeof navApi.canGoBack === "boolean");
+    const syncNavButtons = () => {
+      if (hasNavApi) {
+        backBtn.disabled = !navApi.canGoBack;
+        fwdBtn.disabled = !navApi.canGoForward;
+      }
+      if (navWrap.getAttribute("data-hide-on-first") === "true") {
+        const atFirst = hasNavApi ? !navApi.canGoBack && !navApi.canGoForward : window.history.length <= 1;
+        navWrap.hidden = atFirst;
+      }
+    };
+    backBtn.addEventListener("click", () => window.history.back());
+    fwdBtn.addEventListener("click", () => window.history.forward());
+    if (hasNavApi && typeof navApi.addEventListener === "function") {
+      navApi.addEventListener("currententrychange", syncNavButtons);
+    }
+    syncNavButtons();
+  });
+
+  document.querySelectorAll("[data-select-filter]").forEach((searchInput) => {
+    const targetId = searchInput.getAttribute("data-select-filter") || "";
+    const selectEl = document.getElementById(targetId);
+    if (!selectEl) return;
+    const allOptions = Array.from(selectEl.options).map((opt) => ({
+      value: opt.value,
+      label: opt.textContent || "",
+    }));
+    searchInput.addEventListener("input", () => {
+      const q = searchInput.value.trim().toLowerCase();
+      const currentVal = selectEl.value;
+      const matches = q
+        ? allOptions.filter(
+            (o) =>
+              o.label.toLowerCase().includes(q) ||
+              o.value.toLowerCase().includes(q) ||
+              o.value === currentVal
+          )
+        : allOptions;
+      selectEl.innerHTML = "";
+      matches.forEach((o) => {
+        const opt = document.createElement("option");
+        opt.value = o.value;
+        opt.textContent = o.label;
+        if (o.value === currentVal) opt.selected = true;
+        selectEl.appendChild(opt);
+      });
+    });
+  });
+
+  document.querySelectorAll("[data-location-form]").forEach((section) => {
+    const url = section.getAttribute("data-locations-url") || "";
+    const countrySelect = section.querySelector('select[name="country"]');
+    const stateSelect = section.querySelector('select[name="state_region"]');
+    const citySelect = section.querySelector('select[name="city"]');
+    const errorBox = section.querySelector("[data-location-error]");
+    if (!url || !countrySelect || !stateSelect || !citySelect) return;
+
+    const showLocationError = (msg) => {
+      if (!errorBox) return;
+      if (msg) {
+        errorBox.textContent = msg;
+        errorBox.classList.remove("is-hidden");
+      } else {
+        errorBox.textContent = "";
+        errorBox.classList.add("is-hidden");
+      }
+    };
+
+    const setOptions = (selectEl, placeholder, items, selectedVal) => {
+      selectEl.innerHTML = "";
+      const firstOpt = document.createElement("option");
+      firstOpt.value = "";
+      firstOpt.textContent = placeholder;
+      selectEl.appendChild(firstOpt);
+      items.forEach((name) => {
+        const opt = document.createElement("option");
+        opt.value = name;
+        opt.textContent = name;
+        if (selectedVal && name === selectedVal) opt.selected = true;
+        selectEl.appendChild(opt);
+      });
+    };
+
+    countrySelect.addEventListener("change", async () => {
+      const country = (countrySelect.value || "").trim();
+      showLocationError("");
+      setOptions(stateSelect, country ? "Loading states…" : "Choose country first…", [], "");
+      setOptions(citySelect, "Choose state first…", [], "");
+      if (!country) {
+        setOptions(stateSelect, "Choose country first…", [], "");
+        return;
+      }
+      try {
+        const params = new URLSearchParams({ country });
+        const res = await fetch(`${url}?${params.toString()}`, {
+          headers: { Accept: "application/json" },
+        });
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data || !Array.isArray(data.states)) {
+          setOptions(stateSelect, "Unable to load states", [], "");
+          showLocationError((data && data.error) || "Unable to load states for that country.");
+          return;
+        }
+        setOptions(stateSelect, "Choose state or region…", data.states, "");
+      } catch (_err) {
+        setOptions(stateSelect, "Unable to load states", [], "");
+        showLocationError("Connection error while loading states for the selected country.");
+      }
+    });
+
+    stateSelect.addEventListener("change", async () => {
+      const country = (countrySelect.value || "").trim();
+      const state = (stateSelect.value || "").trim();
+      showLocationError("");
+      setOptions(citySelect, state ? "Loading cities…" : "Choose state first…", [], "");
+      if (!country || !state) {
+        setOptions(citySelect, "Choose state first…", [], "");
+        return;
+      }
+      try {
+        const params = new URLSearchParams({ country, state });
+        const res = await fetch(`${url}?${params.toString()}`, {
+          headers: { Accept: "application/json" },
+        });
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data || !Array.isArray(data.cities)) {
+          setOptions(citySelect, "Unable to load cities", [], "");
+          showLocationError((data && data.error) || "Unable to load cities for that state.");
+          return;
+        }
+        setOptions(citySelect, "Choose city…", data.cities, "");
+      } catch (_err) {
+        setOptions(citySelect, "Unable to load cities", [], "");
+        showLocationError("Connection error while loading cities for the selected state.");
+      }
+    });
+  });
+
   const root = document.querySelector("[data-portal-root]");
   if (root) {
     const serverTab = root.getAttribute("data-active-tab");
@@ -231,6 +462,11 @@ document.addEventListener("DOMContentLoaded", () => {
   document.querySelectorAll("[data-staffing-editor]").forEach((editor) => {
     const container = editor.querySelector("[data-staffing-rows]");
     const hint = editor.querySelector("[data-staffing-hint]");
+    const customBox = editor.querySelector("[data-custom-dept-box]");
+    const customInput = editor.querySelector("[data-custom-dept-input]");
+    const customAddBtn = editor.querySelector("[data-custom-dept-add]");
+    const customList = editor.querySelector("[data-custom-dept-list]");
+    const customError = editor.querySelector("[data-custom-dept-error]");
     if (!container) return;
 
     const clampCount = (val) => {
@@ -239,9 +475,105 @@ document.addEventListener("DOMContentLoaded", () => {
       return Math.min(10000, parsed);
     };
 
+    const normalizeDeptName = (raw) => String(raw || "").trim().replace(/\s+/g, " ");
+
+    const showCustomError = (msg) => {
+      if (!customError) return;
+      if (msg) {
+        customError.textContent = msg;
+        customError.classList.remove("is-hidden");
+        if (customInput) customInput.setAttribute("aria-invalid", "true");
+      } else {
+        customError.textContent = "";
+        customError.classList.add("is-hidden");
+        if (customInput) customInput.removeAttribute("aria-invalid");
+      }
+    };
+
+    const customKeysSet = () => {
+      const set = new Set();
+      if (!customList) return set;
+      customList.querySelectorAll("[data-custom-dept-value]").forEach((hidden) => {
+        const key = normalizeDeptName(hidden.value).toLowerCase();
+        if (key) set.add(key);
+      });
+      return set;
+    };
+
+    const predefinedKeysSet = () => {
+      const set = new Set();
+      container.querySelectorAll("[data-staffing-dept]").forEach((sel) => {
+        const key = normalizeDeptName(sel.value).toLowerCase();
+        if (key) set.add(key);
+      });
+      return set;
+    };
+
+    const syncCustomIndices = () => {
+      if (!customList) return;
+      customList.querySelectorAll("[data-custom-dept-item]").forEach((chip, idx) => {
+        const rm = chip.querySelector("[data-custom-dept-remove]");
+        if (rm) rm.value = `remove_custom:${idx}`;
+      });
+    };
+
+    const addCustomDepartment = () => {
+      if (!customInput || !customList) return;
+      const cleaned = normalizeDeptName(customInput.value);
+      if (!cleaned) {
+        showCustomError("Enter a department name.");
+        customInput.focus();
+        return;
+      }
+      if (cleaned.length > 100) {
+        showCustomError("Department name must be at most 100 characters.");
+        customInput.focus();
+        return;
+      }
+      if (cleaned.includes(",")) {
+        showCustomError("Enter one department per entry (commas are not allowed).");
+        customInput.focus();
+        return;
+      }
+      const key = cleaned.toLowerCase();
+      if (predefinedKeysSet().has(key) || customKeysSet().has(key)) {
+        showCustomError(`Department '${cleaned}' has already been added.`);
+        customInput.focus();
+        return;
+      }
+
+      const chip = document.createElement("span");
+      chip.className = "custom-dept-chip";
+      chip.setAttribute("data-custom-dept-item", "");
+
+      const hidden = document.createElement("input");
+      hidden.type = "hidden";
+      hidden.name = "custom_departments";
+      hidden.value = cleaned;
+      hidden.setAttribute("data-custom-dept-value", "");
+
+      const lbl = document.createElement("span");
+      lbl.textContent = cleaned;
+
+      const rmBtn = document.createElement("button");
+      rmBtn.type = "button";
+      rmBtn.className = "custom-dept-remove";
+      rmBtn.setAttribute("data-custom-dept-remove", "");
+      rmBtn.setAttribute("aria-label", `Remove custom department ${cleaned}`);
+      rmBtn.textContent = "×";
+
+      chip.append(hidden, lbl, rmBtn);
+      customList.appendChild(chip);
+      syncCustomIndices();
+      customInput.value = "";
+      showCustomError("");
+      customInput.focus();
+    };
+
     const syncEditor = () => {
       const rows = Array.from(container.querySelectorAll("[data-staffing-row]"));
       const counts = new Map();
+      const customKeys = customKeysSet();
       rows.forEach((row) => {
         const sel = row.querySelector("[data-staffing-dept]");
         const val = (sel ? sel.value : "").trim().toLowerCase();
@@ -259,7 +591,7 @@ document.addEventListener("DOMContentLoaded", () => {
           sel.id = newId;
           if (label) label.setAttribute("for", newId);
           const key = sel.value.trim().toLowerCase();
-          const dup = Boolean(key && counts.get(key) > 1);
+          const dup = Boolean(key && (counts.get(key) > 1 || customKeys.has(key)));
           sel.setAttribute("aria-invalid", dup ? "true" : "false");
           if (dup) hasDuplicate = true;
         }
@@ -297,7 +629,35 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     };
 
+    if (customBox && customInput) {
+      customInput.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          addCustomDepartment();
+          syncEditor();
+        }
+      });
+    }
+
     editor.addEventListener("click", (event) => {
+      if (customAddBtn && event.target.closest("[data-custom-dept-add]")) {
+        event.preventDefault();
+        addCustomDepartment();
+        syncEditor();
+        return;
+      }
+
+      const customRemoveBtn = event.target.closest("[data-custom-dept-remove]");
+      if (customRemoveBtn) {
+        event.preventDefault();
+        const chip = customRemoveBtn.closest("[data-custom-dept-item]");
+        if (chip) chip.remove();
+        syncCustomIndices();
+        showCustomError("");
+        syncEditor();
+        return;
+      }
+
       const stepBtn = event.target.closest("[data-step]");
       if (stepBtn) {
         const row = stepBtn.closest("[data-staffing-row]");
@@ -341,6 +701,7 @@ document.addEventListener("DOMContentLoaded", () => {
         event.target.value = String(clampCount(event.target.value));
       }
       if (event.target.matches("[data-staffing-dept]")) {
+        showCustomError("");
         syncEditor();
       }
     });
@@ -574,17 +935,153 @@ document.addEventListener("DOMContentLoaded", () => {
     const deptSelect = form.querySelector('select[name="department_id"]');
     const dateInput = form.querySelector('input[name="scheduled_date"]');
     const slotSelect = form.querySelector('select[name="slot_time"]');
+    const slotChipsWrap = form.querySelector("[data-slot-chips]");
     const statusBox = form.querySelector("[data-slot-status]");
+    const closedBanner = form.querySelector("[data-closed-banner]");
+    const closedText = form.querySelector("[data-closed-text]");
+    const noSlotsBox = form.querySelector("[data-no-slots-suggestion]");
+    const checkRow = form.querySelector("[data-slots-check-row]");
+    const slotWrap = form.querySelector("[data-slot-field-wrap]");
     const excludeInput = form.querySelector('input[name="exclude_id"]');
-    if (!slotsUrl || !deptSelect || !dateInput || !slotSelect) return;
+    const nextBtn = form.querySelector("[data-step-next]");
+    const submitBtn = form.querySelector('[data-step-submit], button[type="submit"][value="submit"]');
+    const tzShort = form.getAttribute("data-tz-short") || "";
+    if (!slotsUrl || !deptSelect || !dateInput || (!slotSelect && !slotChipsWrap)) return;
 
     let controller = null;
+    let wizardStep = 0;
+    let dateClosed = Boolean(closedBanner && !closedBanner.hidden);
+    const panels = Array.from(form.querySelectorAll("[data-step-panel]"));
+    const totalSteps = panels.length;
+    const hasWizard =
+      form.hasAttribute("data-booking-wizard") &&
+      form.getAttribute("data-has-errors") !== "true" &&
+      totalSteps >= 3 &&
+      Boolean(nextBtn);
+
+    const getSelectedSlotValue = () => {
+      if (slotChipsWrap) {
+        const checked = slotChipsWrap.querySelector('input[name="slot_time"]:checked');
+        return checked ? checked.value : "";
+      }
+      return slotSelect ? (slotSelect.value || "") : "";
+    };
+
+    const getSelectedSlotLabel = () => {
+      if (slotChipsWrap) {
+        const checked = slotChipsWrap.querySelector('input[name="slot_time"]:checked');
+        const label = checked ? checked.closest(".slot-chip") : null;
+        return label ? label.textContent.trim() : "";
+      }
+      if (slotSelect) {
+        const sOpt = slotSelect.options[slotSelect.selectedIndex];
+        return sOpt && sOpt.value ? sOpt.textContent : "";
+      }
+      return "";
+    };
+
+    const syncChipStates = () => {
+      if (!slotChipsWrap) return;
+      slotChipsWrap.querySelectorAll(".slot-chip").forEach((chip) => {
+        const radio = chip.querySelector('input[name="slot_time"]');
+        chip.classList.toggle("is-selected", Boolean(radio && radio.checked));
+      });
+    };
+
+    const syncClosedControls = (isClosed) => {
+      dateClosed = Boolean(isClosed);
+      if (submitBtn) submitBtn.disabled = dateClosed;
+      if (nextBtn) {
+        let blockNext = false;
+        if (hasWizard) {
+          if (dateClosed && wizardStep === 1) blockNext = true;
+          else if (wizardStep === 2 && totalSteps === 5 && (dateClosed || !getSelectedSlotValue())) blockNext = true;
+        } else {
+          blockNext = dateClosed;
+        }
+        nextBtn.disabled = blockNext;
+      }
+    };
+
+    const updateNextDateWidgets = (container, nextDate, nextLabel) => {
+      if (!container) return;
+      let row = container.querySelector(".next-open-row");
+      if (!nextDate || !nextLabel) {
+        if (row) row.hidden = true;
+        return;
+      }
+      if (!row) {
+        row = document.createElement("div");
+        row.className = "next-open-row";
+        const span = document.createElement("span");
+        span.textContent = "Next open day: ";
+        const strong = document.createElement("strong");
+        strong.className = "num";
+        span.appendChild(strong);
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn btn-secondary btn-sm";
+        row.appendChild(span);
+        row.appendChild(btn);
+        container.appendChild(row);
+      }
+      row.hidden = false;
+      const strong = row.querySelector("strong");
+      const btn = row.querySelector("button");
+      if (strong) strong.textContent = nextLabel;
+      if (btn) {
+        btn.setAttribute("data-use-next-date", nextDate);
+        btn.textContent = `Use ${nextLabel}`;
+      }
+    };
+
+    const renderSlotChips = (items, selectedVal) => {
+      if (!slotChipsWrap) return;
+      slotChipsWrap.innerHTML = "";
+      items.forEach((slot) => {
+        const label = document.createElement("label");
+        label.className = "slot-chip";
+        const radio = document.createElement("input");
+        radio.type = "radio";
+        radio.name = "slot_time";
+        radio.value = slot.value;
+        if (selectedVal && slot.value === selectedVal) {
+          radio.checked = true;
+          label.classList.add("is-selected");
+        }
+        const span = document.createElement("span");
+        span.className = "num";
+        span.textContent = slot.label;
+        label.appendChild(radio);
+        label.appendChild(span);
+        slotChipsWrap.appendChild(label);
+      });
+    };
+
+    if (slotChipsWrap) {
+      slotChipsWrap.addEventListener("change", () => {
+        syncChipStates();
+        syncClosedControls(dateClosed);
+      });
+      syncChipStates();
+    }
+
+    form.addEventListener("click", (event) => {
+      const btn = event.target.closest("[data-use-next-date]");
+      if (!btn) return;
+      const nextDate = btn.getAttribute("data-use-next-date");
+      if (!nextDate) return;
+      dateInput.value = nextDate;
+      refreshSlots();
+    });
+
     const refreshSlots = async () => {
       const deptId = (deptSelect.value || "").trim();
       const dateVal = (dateInput.value || "").trim();
       if (!deptId || !dateVal) return;
       if (controller) controller.abort();
       controller = new AbortController();
+      const prevVal = getSelectedSlotValue();
       const params = new URLSearchParams({ department_id: deptId, date: dateVal });
       if (excludeInput && excludeInput.value) params.set("exclude_id", excludeInput.value);
       try {
@@ -594,20 +1091,59 @@ document.addEventListener("DOMContentLoaded", () => {
         });
         const data = await res.json();
         const items = Array.isArray(data.slots) ? data.slots : [];
-        slotSelect.innerHTML = "";
-        const placeholder = document.createElement("option");
-        placeholder.value = "";
-        placeholder.textContent = items.length ? "Choose a time slot…" : "No available slots";
-        slotSelect.appendChild(placeholder);
-        items.forEach((slot) => {
-          const opt = document.createElement("option");
-          opt.value = slot.value;
-          opt.textContent = slot.label;
-          slotSelect.appendChild(opt);
-        });
-        if (statusBox) {
-          statusBox.textContent = data.message || (items.length ? `${items.length} time slot(s) available.` : "");
+        const isClosed = Boolean(data.is_closed);
+        const zone = data.tz_short || tzShort;
+        if (slotSelect) {
+          slotSelect.innerHTML = "";
+          const placeholder = document.createElement("option");
+          placeholder.value = "";
+          placeholder.textContent = items.length ? "Choose a time slot…" : "No available slots";
+          slotSelect.appendChild(placeholder);
+          items.forEach((slot) => {
+            const opt = document.createElement("option");
+            opt.value = slot.value;
+            opt.textContent = slot.label;
+            slotSelect.appendChild(opt);
+          });
+          slotSelect.disabled = isClosed || !items.length;
         }
+        if (slotChipsWrap) {
+          renderSlotChips(items, prevVal);
+        }
+        if (closedBanner) {
+          closedBanner.hidden = !isClosed;
+          const msg = isClosed ? (data.message || "The company is closed on the selected date.") : "";
+          if (closedText) {
+            closedText.textContent = msg;
+          } else {
+            closedBanner.textContent = msg;
+          }
+          if (isClosed) {
+            updateNextDateWidgets(closedBanner, data.next_open_date, data.next_open_label);
+          }
+        }
+        if (noSlotsBox) {
+          if (!isClosed && !items.length && data.next_open_date) {
+            noSlotsBox.hidden = false;
+            const nLabel = noSlotsBox.querySelector("[data-next-open-label]");
+            const nBtn = noSlotsBox.querySelector("[data-use-next-date]");
+            if (nLabel) nLabel.textContent = data.next_open_label || "";
+            if (nBtn) {
+              nBtn.setAttribute("data-use-next-date", data.next_open_date);
+              nBtn.textContent = `Use ${data.next_open_label || "next open day"}`;
+            }
+          } else {
+            noSlotsBox.hidden = true;
+          }
+        }
+        if (checkRow) checkRow.hidden = isClosed;
+        if (slotWrap) slotWrap.hidden = isClosed;
+        if (statusBox) {
+          statusBox.textContent = isClosed
+            ? ""
+            : (data.message || (items.length ? `${items.length} start time${items.length === 1 ? "" : "s"} available${zone ? ` (${zone})` : ""}.` : ""));
+        }
+        syncClosedControls(isClosed);
       } catch (err) {
         // Leave server-rendered slots intact on abort or transient failure
       }
@@ -615,20 +1151,19 @@ document.addEventListener("DOMContentLoaded", () => {
 
     deptSelect.addEventListener("change", refreshSlots);
     dateInput.addEventListener("change", refreshSlots);
+    syncClosedControls(dateClosed);
 
-    if (form.hasAttribute("data-booking-wizard") && form.getAttribute("data-has-errors") !== "true") {
-      const panels = Array.from(form.querySelectorAll("[data-step-panel]"));
+    if (hasWizard) {
       const pills = Array.from(form.querySelectorAll("[data-step-bar]"));
-      const nextBtn = form.querySelector("[data-step-next]");
       const prevBtn = form.querySelector("[data-step-prev]");
-      const submitBtn = form.querySelector("[data-step-submit]");
       const rDept = form.querySelector("[data-review-dept]");
       const rDate = form.querySelector("[data-review-date]");
       const rSlot = form.querySelector("[data-review-slot]");
       const rPurpose = form.querySelector("[data-review-purpose]");
       const purposeInput = form.querySelector('textarea[name="purpose"]');
-      if (panels.length === 3 && nextBtn && prevBtn && submitBtn) {
+      if (panels.length >= 3 && nextBtn && prevBtn && submitBtn) {
         let step = 0;
+        const lastStep = panels.length - 1;
         const syncReview = () => {
           if (rDept) {
             const opt = deptSelect.options[deptSelect.selectedIndex];
@@ -636,15 +1171,16 @@ document.addEventListener("DOMContentLoaded", () => {
           }
           if (rDate) rDate.textContent = dateInput.value || "Not selected";
           if (rSlot) {
-            const sOpt = slotSelect.options[slotSelect.selectedIndex];
-            rSlot.textContent = sOpt && sOpt.value ? sOpt.textContent : "Not selected";
+            const lbl = getSelectedSlotLabel();
+            rSlot.textContent = lbl ? (tzShort ? `${lbl} ${tzShort}` : lbl) : "Not selected";
           }
           if (rPurpose && purposeInput) {
             rPurpose.textContent = purposeInput.value.trim() || "Not entered";
           }
         };
         const showStep = (idx) => {
-          step = Math.max(0, Math.min(2, idx));
+          step = Math.max(0, Math.min(lastStep, idx));
+          wizardStep = step;
           panels.forEach((p, i) => {
             p.hidden = i !== step;
           });
@@ -652,22 +1188,67 @@ document.addEventListener("DOMContentLoaded", () => {
             pill.classList.toggle("is-active", i <= step);
           });
           prevBtn.hidden = step === 0;
-          nextBtn.hidden = step === 2;
-          submitBtn.hidden = step !== 2;
-          if (step === 2) syncReview();
+          nextBtn.hidden = step === lastStep;
+          submitBtn.hidden = step !== lastStep;
+          if (step === lastStep) syncReview();
+          syncClosedControls(dateClosed);
         };
-        nextBtn.addEventListener("click", () => showStep(step + 1));
+        nextBtn.addEventListener("click", () => {
+          if (dateClosed && step === 1) return;
+          if (step === 2 && totalSteps === 5 && (dateClosed || !getSelectedSlotValue())) return;
+          showStep(step + 1);
+        });
         prevBtn.addEventListener("click", () => showStep(step - 1));
         showStep(0);
       }
     }
+  });
+
+  document.querySelectorAll("[data-simple-hours-form]").forEach((formEl) => {
+    const startMain = formEl.querySelector("[data-hours-shared-start]");
+    const endMain = formEl.querySelector("[data-hours-shared-end]");
+    const toggles = Array.from(formEl.querySelectorAll("[data-hours-day-toggle]"));
+
+    toggles.forEach((btn) => {
+      const idx = btn.getAttribute("data-hours-day-toggle");
+      const dayChk = formEl.querySelector(`[data-day-open="${idx}"]`);
+      if (!dayChk) return;
+      btn.addEventListener("click", () => {
+        const nextOpen = !dayChk.checked;
+        dayChk.checked = nextOpen;
+        btn.classList.toggle("is-on", nextOpen);
+        btn.setAttribute("aria-pressed", String(nextOpen));
+      });
+      dayChk.addEventListener("change", () => {
+        btn.classList.toggle("is-on", dayChk.checked);
+        btn.setAttribute("aria-pressed", String(dayChk.checked));
+      });
+    });
+
+    const syncSharedTimes = () => {
+      formEl.querySelectorAll("[data-day-open]").forEach((chk) => {
+        const idx = chk.getAttribute("data-day-open");
+        const s = formEl.querySelector(`[data-day-start="${idx}"]`);
+        const e = formEl.querySelector(`[data-day-end="${idx}"]`);
+        if (chk.checked) {
+          if (s && startMain && startMain.value) s.value = startMain.value;
+          if (e && endMain && endMain.value) e.value = endMain.value;
+        }
+      });
+    };
+    if (startMain) startMain.addEventListener("change", syncSharedTimes);
+    if (endMain) endMain.addEventListener("change", syncSharedTimes);
   });
 });
 
 document.addEventListener("submit", (event) => {
   const form = event.target;
   if (!(form instanceof HTMLFormElement)) return;
-  const confirmMsg = form.getAttribute("data-confirm");
+  const submitterConfirm =
+    event.submitter && typeof event.submitter.getAttribute === "function"
+      ? event.submitter.getAttribute("data-confirm")
+      : null;
+  const confirmMsg = submitterConfirm || form.getAttribute("data-confirm");
   if (confirmMsg && !window.confirm(confirmMsg)) {
     event.preventDefault();
     return;
@@ -685,4 +1266,20 @@ window.addEventListener("pageshow", (event) => {
   document.querySelectorAll('form button[type="submit"][disabled]').forEach((btn) => {
     btn.disabled = false;
   });
+});
+
+document.addEventListener("click", (event) => {
+  const presetBtn = event.target.closest("[data-holiday-preset]");
+  if (!presetBtn) return;
+  const dateInput = document.getElementById("holiday_date");
+  const nameInput = document.getElementById("holiday_name");
+  const presetDate = presetBtn.getAttribute("data-preset-date") || "";
+  const presetName = presetBtn.getAttribute("data-preset-name") || "";
+  if (dateInput && presetDate) {
+    dateInput.value = presetDate;
+  }
+  if (nameInput && presetName && (!nameInput.value.trim() || nameInput.dataset.presetFilled === "1")) {
+    nameInput.value = presetName;
+    nameInput.dataset.presetFilled = "1";
+  }
 });

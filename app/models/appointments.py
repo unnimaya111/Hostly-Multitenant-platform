@@ -17,6 +17,7 @@ from sqlalchemy import (
     Uuid,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm.exc import DetachedInstanceError
 
 from app.extensions import db
 from app.models.base import TenantMixin, TimestampMixin, UUIDMixin, check_in, utcnow
@@ -93,6 +94,29 @@ class Appointment(UUIDMixin, TimestampMixin, TenantMixin, db.Model):
         ):
             return "Cancelled (expired)"
         return self.status
+
+    @property
+    def progress_status(self) -> str:
+        live = getattr(self, "_live_visit_status", None)
+        if self.status == AppointmentStatus.APPROVED.value:
+            if live == "checked_in":
+                return "Checked in"
+            if live == "meeting_started":
+                return "Meeting started"
+        return self.display_status
+
+    @property
+    def department_name(self) -> str:
+        cached = getattr(self, "_department_name", None)
+        if cached:
+            return str(cached)
+        try:
+            dept = self.department
+        except (DetachedInstanceError, AttributeError):
+            dept = None
+        if dept is not None and getattr(dept, "name", None):
+            return str(dept.name)
+        return "—"
 
 
 class AppointmentHistory(UUIDMixin, TenantMixin, db.Model):

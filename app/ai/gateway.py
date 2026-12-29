@@ -88,6 +88,12 @@ class AssistantTurn:
 
 
 @dataclass(frozen=True)
+class ActionProposal:
+    name: str
+    arguments: dict[str, object]
+
+
+@dataclass(frozen=True)
 class AssistantPrompt:
     system_instructions: str
     scope: str
@@ -95,6 +101,11 @@ class AssistantPrompt:
     user_message: str
     history: tuple[AssistantTurn, ...] = ()
     retrieved_passages: tuple[RetrievedPassage, ...] = ()
+    available_tools: tuple[dict[str, object], ...] = ()
+    company_departments: tuple[str, ...] = ()
+    company_slug: str | None = None
+    selected_language: str = "auto"
+    response_language: str = "en"
     max_input_tokens: int = 6000
     max_output_tokens: int = 500
 
@@ -103,6 +114,8 @@ class AssistantPrompt:
 class GatewayResponse:
     text: str
     sources: list[dict[str, str]] = field(default_factory=list)
+    tool_call: ActionProposal | None = None
+    response_language: str = "en"
     input_tokens: int = 0
     output_tokens: int = 0
     cost_inr: Decimal = Decimal("0.0000")
@@ -175,6 +188,7 @@ def estimate_max_cost_inr(
         + len(prompt.user_message)
         + sum(len(t.content) for t in prompt.history)
         + sum(len(p.title) + len(p.content) for p in prompt.retrieved_passages)
+        + (sum(len(str(tool)) for tool in prompt.available_tools) if prompt.available_tools else 0)
     )
     upper_in_tokens = max(prompt.max_input_tokens, (prompt_chars // 2) + 256)
     upper_out_tokens = max(1, int(prompt.max_output_tokens))

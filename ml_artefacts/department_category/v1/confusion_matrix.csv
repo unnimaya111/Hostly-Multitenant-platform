@@ -1,0 +1,6 @@
+actual\predicted,HR,Finance,IT,Administration,General
+HR,5,0,0,0,0
+Finance,1,2,0,0,1
+IT,0,1,3,0,1
+Administration,0,1,1,3,0
+General,0,0,0,1,4

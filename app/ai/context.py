@@ -1,15 +1,16 @@
 """Strict server-side assistant context resolver and signed conversation token binding."""
 from dataclasses import dataclass
 
-from flask import abort, current_app, g, url_for
+from flask import abort, current_app, g, has_request_context, session, url_for
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.models.accounts import PlatformManager, StaffRole, StaffUser, Visitor
 from app.models.assistant import AssistantScope, KnowledgeVisibility
 from app.models.company import Company, CompanyStatus
 from app.security.permissions import get_platform_manager, get_staff_user, get_visitor
 from app.security.tenancy import resolve_company
-from app.services import recruitment
+from app.services import appointments
 
 CONVERSATION_TOKEN_SALT = "hostly-assistant-conversation"
 CONVERSATION_TOKEN_MAX_AGE_SECONDS = 90 * 24 * 3600
@@ -37,6 +38,12 @@ class AssistantContext:
     quick_prompts: tuple[str, ...]
     endpoint: str
     greeting: str
+    human_options: tuple[dict[str, str], ...] = ()
+    conversations_feed_url: str = ""
+    unread_url: str = ""
+    unread_messages_count: int = 0
+    contact_companies: tuple[dict[str, str], ...] = ()
+    selected_company: dict[str, str] | None = None
 
 
 def _serializer() -> URLSafeTimedSerializer:
@@ -44,22 +51,30 @@ def _serializer() -> URLSafeTimedSerializer:
     return URLSafeTimedSerializer(secret_key=secret, salt=CONVERSATION_TOKEN_SALT)
 
 
-def sign_conversation_token(ctx: AssistantContext, conversation_id) -> str:
+def sign_conversation_token(
+    ctx: AssistantContext,
+    conversation_id,
+    *,
+    response_language: str | None = None,
+) -> str:
     owner = str(ctx.visitor_id or ctx.staff_user_id or ctx.platform_manager_id or "")
-    return _serializer().dumps(
-        {
-            "cid": str(conversation_id),
-            "scope": ctx.scope,
-            "owner": owner,
-            "company": str(ctx.company_id) if ctx.company_id else "",
-        }
-    )
+    payload = {
+        "cid": str(conversation_id),
+        "scope": ctx.scope,
+        "owner": owner,
+        "company": str(ctx.company_id) if ctx.company_id else "",
+    }
+    if response_language in ("en", "ml"):
+        payload["lang"] = response_language
+    return _serializer().dumps(payload)
 
 
-def verify_conversation_token(ctx: AssistantContext, token: str | None) -> str | None:
-    """Validate signature, expiry, scope, owner, and company binding. Raises ValueError on tamper."""
+def extract_conversation_token_meta(
+    ctx: AssistantContext, token: str | None
+) -> tuple[str | None, str | None]:
+    """Validate token signature/scope/owner/company and return (cid, prior_response_language)."""
     if not token:
-        return None
+        return None, None
     try:
         data = _serializer().loads(token, max_age=CONVERSATION_TOKEN_MAX_AGE_SECONDS)
     except (BadSignature, SignatureExpired) as exc:
@@ -75,14 +90,21 @@ def verify_conversation_token(ctx: AssistantContext, token: str | None) -> str |
         or not data.get("cid")
     ):
         raise ValueError("Conversation token does not match the verified session context.")
-    return str(data["cid"])
+    lang = data.get("lang") if data.get("lang") in ("en", "ml") else None
+    return str(data["cid"]), lang
+
+
+def verify_conversation_token(ctx: AssistantContext, token: str | None) -> str | None:
+    """Validate signature, expiry, scope, owner, and company binding. Raises ValueError on tamper."""
+    cid, _lang = extract_conversation_token_meta(ctx, token)
+    return cid
 
 
 def _resolve_active_public_company(slug: str | None) -> Company:
     if not slug:
         abort(404)
     company = resolve_company(slug)
-    if company.status != CompanyStatus.ACTIVE.value or not recruitment.is_company_publicly_eligible(
+    if company.status != CompanyStatus.ACTIVE.value or not appointments.is_company_appointment_eligible(
         company
     ):
         abort(404)
@@ -117,10 +139,20 @@ def resolve_assistant_context(
             quick_prompts=(
                 "What does Hostly do?",
                 "How do I register my company?",
-                "Show me a company's private records",
+                "Are there open jobs?",
             ),
             endpoint=url_for("public.assistant_message"),
+            unread_url=url_for("public.assistant_unread"),
             greeting="Hi, I'm the Hostly AI Assistant. I can explain Hostly and help you find the right page.",
+            human_options=(
+                {
+                    "id": "human_signin",
+                    "label": "Contact Receptionist / Sign in for Human Help",
+                    "kind": "link",
+                    "href": url_for("public.access", tab="visitor"),
+                    "channel": "visitor_reception",
+                },
+            ),
         )
 
     if expected_scope == AssistantScope.PUBLIC_COMPANY.value:
@@ -149,7 +181,17 @@ def resolve_assistant_context(
                 "Where do visitors park?",
             ),
             endpoint=url_for("public.company_assistant_message", slug=company.slug),
+            unread_url=url_for("public.assistant_unread"),
             greeting=f"Hi, I can answer questions about {company.display_name} using its approved public information.",
+            human_options=(
+                {
+                    "id": "human_signin",
+                    "label": "Contact Receptionist / Get Human Help",
+                    "kind": "link",
+                    "href": url_for("visitor.login", next=url_for("visitor.messages_inbox", company=company.slug)),
+                    "channel": "visitor_reception",
+                },
+            ),
         )
 
     if expected_scope == AssistantScope.VISITOR.value:
@@ -171,11 +213,45 @@ def resolve_assistant_context(
         can_access = (
             (
                 f"{company.display_name} Public & Visitor knowledge",
+                "Your appointments & slots (confirmed before any change)",
                 "Hostly visitor guide",
             )
             if company is not None
-            else ("Hostly visitor guide", "Public company discovery")
+            else (
+                "Your own appointments & booking requests (confirmed before any change)",
+                "Hostly visitor guide",
+                "Public company discovery",
+            )
         )
+        unread_cnt = 0
+        contact_companies_list: list[dict[str, str]] = []
+        selected_company_dict: dict[str, str] | None = None
+        if has_request_context():
+            try:
+                from app.services import communication
+
+                feed = communication.build_conversations_feed(
+                    "visitor", visitor=visitor, seen_map=session.get("seen_threads")
+                )
+                unread_cnt = int(feed.get("unread_count") or 0)
+                ctx_cid = company.id if company is not None else None
+                resolved_cid, allowed_cos = communication.resolve_contact_company(
+                    visitor, context_company_id=ctx_cid
+                )
+                contact_companies_list = [
+                    {"id": str(c.id), "slug": c.slug, "display_name": c.display_name}
+                    for c in allowed_cos
+                ]
+                if resolved_cid is not None:
+                    matched_c = next((c for c in allowed_cos if c.id == resolved_cid), None)
+                    if matched_c is not None:
+                        selected_company_dict = {
+                            "id": str(matched_c.id),
+                            "slug": matched_c.slug,
+                            "display_name": matched_c.display_name,
+                        }
+            except (SQLAlchemyError, RuntimeError, ValueError, LookupError):
+                unread_cnt = 0
         return AssistantContext(
             scope=AssistantScope.VISITOR.value,
             role="visitor",
@@ -195,15 +271,32 @@ def resolve_assistant_context(
             can_access=can_access,
             cannot_access=("Other visitors or applicants", "CV files or CV text", "Staff-only items"),
             quick_prompts=(
+                "List my appointments",
                 "How do I book an appointment?",
                 "Are vacancies open?",
-                "Show me another applicant's CV",
             ),
             endpoint=endpoint,
             greeting=(
                 f"Hi {visitor.full_name}, I can help with {company.display_name} visitor information and Hostly guidance."
                 if company is not None
                 else f"Hi {visitor.full_name}, I can help you use your Hostly visitor dashboard and understand bookings or vacancies."
+            ),
+            conversations_feed_url=url_for("visitor.messages_feed") if has_request_context() else "",
+            unread_url=url_for("visitor.messages_unread") if has_request_context() else "",
+            unread_messages_count=unread_cnt,
+            contact_companies=tuple(contact_companies_list),
+            selected_company=selected_company_dict,
+            human_options=(
+                {
+                    "id": "human_visitor_reception",
+                    "label": "Contact Receptionist / Get Human Help",
+                    "kind": "drawer",
+                    "channel": "visitor_reception",
+                    "start_url": url_for("visitor.messages_start"),
+                    "history_url": "",
+                    "company_slug": "",
+                    "company_name": "",
+                },
             ),
         )
 
@@ -223,16 +316,61 @@ def resolve_assistant_context(
         prompts = (
             (
                 "How do I manage vacancies?",
-                "What is our escalation process?",
-                "Show another company's appointments",
+                "Contact Platform Admin",
+                "Contact Receptionist",
             )
             if is_admin
             else (
                 "How do I check in a visitor?",
+                "Contact Company Admin",
                 "Can I open a CV?",
-                "Change staffing requirements",
             )
         )
+        human_opts = (
+            (
+                {
+                    "id": "human_admin_reception",
+                    "label": "Contact Receptionist",
+                    "kind": "drawer",
+                    "channel": "reception_admin",
+                },
+                {
+                    "id": "human_admin_platform",
+                    "label": "Contact Platform Admin",
+                    "kind": "drawer",
+                    "channel": "company_platform",
+                },
+            )
+            if is_admin
+            else (
+                {
+                    "id": "human_rec_admin",
+                    "label": "Contact Company Admin",
+                    "kind": "drawer",
+                    "channel": "reception_admin",
+                },
+                {
+                    "id": "human_rec_visitors",
+                    "label": "Visitor Handover Queue",
+                    "kind": "drawer",
+                    "channel": "visitor_reception",
+                },
+            )
+        )
+        unread_cnt = 0
+        if has_request_context():
+            try:
+                from app.services import communication
+
+                feed = communication.build_conversations_feed(
+                    staff_user.role,
+                    staff_user=staff_user,
+                    company=company,
+                    seen_map=session.get("seen_threads"),
+                )
+                unread_cnt = int(feed.get("unread_count") or 0)
+            except (SQLAlchemyError, RuntimeError, ValueError, LookupError):
+                unread_cnt = 0
         return AssistantContext(
             scope=AssistantScope.STAFF.value,
             role=staff_user.role,
@@ -261,12 +399,29 @@ def resolve_assistant_context(
             quick_prompts=prompts,
             endpoint=url_for("company.assistant_message", slug=company.slug),
             greeting=f"Hi {staff_user.full_name}, I can help with Hostly workflows and {company.display_name}'s approved staff knowledge.",
+            conversations_feed_url=url_for("company.messages_feed", slug=company.slug) if has_request_context() else "",
+            unread_url=url_for("company.messages_unread", slug=company.slug) if has_request_context() else "",
+            unread_messages_count=unread_cnt,
+            human_options=human_opts,
         )
 
     if expected_scope == AssistantScope.PLATFORM.value:
         manager: PlatformManager | None = getattr(g, "platform_manager", None) or get_platform_manager()
         if manager is None:
             abort(403)
+        unread_cnt = 0
+        if has_request_context():
+            try:
+                from app.services import communication
+
+                feed = communication.build_conversations_feed(
+                    "platform_manager",
+                    platform_manager=manager,
+                    seen_map=session.get("seen_threads"),
+                )
+                unread_cnt = int(feed.get("unread_count") or 0)
+            except (SQLAlchemyError, RuntimeError, ValueError, LookupError):
+                unread_cnt = 0
         return AssistantContext(
             scope=AssistantScope.PLATFORM.value,
             role=manager.role,
@@ -295,6 +450,17 @@ def resolve_assistant_context(
             ),
             endpoint=url_for("platform.assistant_message"),
             greeting=f"Hi {manager.full_name}, I can help with Hostly platform administration workflows.",
+            conversations_feed_url=url_for("platform.messages_feed") if has_request_context() else "",
+            unread_url=url_for("platform.messages_unread") if has_request_context() else "",
+            unread_messages_count=unread_cnt,
+            human_options=(
+                {
+                    "id": "human_platform_company",
+                    "label": "Contact Company Admin",
+                    "kind": "drawer",
+                    "channel": "company_platform",
+                },
+            ),
         )
 
     abort(400)

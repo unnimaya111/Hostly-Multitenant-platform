@@ -1,0 +1,136 @@
+{
+  "task": "sentiment",
+  "display_name": "Sentiment analysis",
+  "description": "Classifies message tone into Positive, Neutral, or Negative.",
+  "advisory_note": "Advisory staff signal only; never auto-rejects visitors, appointments, or applications.",
+  "algorithm": "MultinomialNB",
+  "version": "v1",
+  "trained_at": "2026-12-22T08:38:18.869625+00:00",
+  "dataset_source": "synthetic_hostly_curated_v1",
+  "dataset_version": "1.0",
+  "is_synthetic": true,
+  "dataset_size": 120,
+  "class_labels": [
+    "Positive",
+    "Neutral",
+    "Negative"
+  ],
+  "class_distribution": {
+    "Positive": 40,
+    "Neutral": 40,
+    "Negative": 40
+  },
+  "split": {
+    "train_size": 96,
+    "test_size": 24,
+    "test_ratio": 0.2,
+    "stratified": true,
+    "random_seed": 42
+  },
+  "cv_method": "5-fold StratifiedKFold on training split (macro averaging)",
+  "cv_comparison": {
+    "LogisticRegression": {
+      "accuracy_mean": 0.6989,
+      "accuracy_std": 0.0713,
+      "precision_macro_mean": 0.7465,
+      "recall_macro_mean": 0.7032,
+      "f1_macro_mean": 0.6915,
+      "f1_macro_std": 0.0821,
+      "f1_weighted_mean": 0.6915
+    },
+    "MultinomialNB": {
+      "accuracy_mean": 0.7184,
+      "accuracy_std": 0.0437,
+      "precision_macro_mean": 0.7382,
+      "recall_macro_mean": 0.7222,
+      "f1_macro_mean": 0.7185,
+      "f1_macro_std": 0.0425,
+      "f1_weighted_mean": 0.7183
+    },
+    "LinearSVC": {
+      "accuracy_mean": 0.6884,
+      "accuracy_std": 0.0687,
+      "precision_macro_mean": 0.7191,
+      "recall_macro_mean": 0.6921,
+      "f1_macro_mean": 0.6815,
+      "f1_macro_std": 0.0768,
+      "f1_weighted_mean": 0.681
+    }
+  },
+  "held_out_metrics": {
+    "averaging": "macro (primary multiclass metric; equal weight per class) and weighted",
+    "accuracy": 0.5833,
+    "precision_macro": 0.5866,
+    "recall_macro": 0.5833,
+    "f1_macro": 0.5756,
+    "precision_weighted": 0.5866,
+    "recall_weighted": 0.5833,
+    "f1_weighted": 0.5756
+  },
+  "classification_report": {
+    "Positive": {
+      "precision": 0.5,
+      "recall": 0.375,
+      "f1-score": 0.42857142857142855,
+      "support": 8.0
+    },
+    "Neutral": {
+      "precision": 0.5454545454545454,
+      "recall": 0.75,
+      "f1-score": 0.631578947368421,
+      "support": 8.0
+    },
+    "Negative": {
+      "precision": 0.7142857142857143,
+      "recall": 0.625,
+      "f1-score": 0.6666666666666666,
+      "support": 8.0
+    },
+    "accuracy": 0.5833333333333334,
+    "macro avg": {
+      "precision": 0.5865800865800866,
+      "recall": 0.5833333333333334,
+      "f1-score": 0.5756056808688387,
+      "support": 24.0
+    },
+    "weighted avg": {
+      "precision": 0.5865800865800866,
+      "recall": 0.5833333333333334,
+      "f1-score": 0.5756056808688387,
+      "support": 24.0
+    }
+  },
+  "confusion_matrix": {
+    "labels": [
+      "Positive",
+      "Neutral",
+      "Negative"
+    ],
+    "matrix": [
+      [
+        3,
+        4,
+        1
+      ],
+      [
+        1,
+        6,
+        1
+      ],
+      [
+        2,
+        1,
+        5
+      ]
+    ]
+  },
+  "limitations": [
+    "Curated synthetic English utterances only; advisory signal for staff awareness only.",
+    "Never triggers automatic visitor rejection, appointment cancellation, account blocking, or employment/CV decisions.",
+    "Makes zero psychological or mental-health claims."
+  ],
+  "language_coverage": [
+    "en"
+  ],
+  "sha256": "f2db56073a9433b6fe519f255e8d6c54ee291f2928e4eefba27b29a007d43c06"
+}

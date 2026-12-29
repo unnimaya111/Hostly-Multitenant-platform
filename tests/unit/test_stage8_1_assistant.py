@@ -808,3 +808,257 @@ def test_knowledge_crud_cross_company_isolation_and_inactive_toggle(app, client,
     after_off = client.post("/c/know-a/public/assistant/message", json={"message": "shuttle"})
     assert "Vyttila Hub" not in after_off.get_json()["reply"]
     assert co_a != co_b
+
+
+def test_guide_ranking_for_vacancy_directory_and_appointment_intents(app, client, seed):
+    from flask import g
+
+    from app.ai.context import resolve_assistant_context
+    from app.ai.retrieval import retrieve_passages
+    from app.models import AssistantScope, Visitor
+
+    co = seed.company("rank-co", name="Rank Co")
+    seed.application(co, "approved")
+    vid = seed.visitor("vrank@example.test", full_name="Rank Visitor")
+
+    v_client = app.test_client()
+    assert login_visitor(v_client, "vrank@example.test", PASSWORD).status_code == 302
+
+    with app.app_context(), app.test_request_context("/"):
+        pub_ctx = resolve_assistant_context(AssistantScope.PUBLIC_SITE.value)
+        pub_co_ctx = resolve_assistant_context(
+            AssistantScope.PUBLIC_COMPANY.value, company_slug="rank-co"
+        )
+        g.visitor = db.session.get(Visitor, vid)
+        vis_ctx = resolve_assistant_context(AssistantScope.VISITOR.value)
+
+        # Direct retrieve_passages ranking across visitor & public contexts
+        for query in (
+            "how to apply",
+            "How do I apply for a job?",
+            "Can I apply without registering?",
+            "Are vacancies open?",
+        ):
+            for ctx in (pub_ctx, pub_co_ctx, vis_ctx):
+                passages = retrieve_passages(ctx, query)
+                assert passages, f"Expected passages for {query!r} in {ctx.scope}"
+                assert passages[0].title == "Hostly guide: Vacancies & CVs"
+                assert passages[0].source_kind == "guide"
+
+        for ctx in (pub_ctx, pub_co_ctx, vis_ctx):
+            dir_passages = retrieve_passages(ctx, "Where can I find companies?")
+            assert dir_passages
+            assert dir_passages[0].title == "Hostly guide"
+            assert "/companies" in dir_passages[0].content
+
+        for appt_q in (
+            "How do I book an appointment?",
+            "How do I reschedule my visit?",
+        ):
+            appt_passages = retrieve_passages(vis_ctx, appt_q)
+            assert appt_passages
+            assert appt_passages[0].title == "Hostly guide: Visitor"
+
+    # End-to-end FakeAIProvider uses the top-ranked passage cleanly without mixing directory guidance
+    for query in (
+        "how to apply",
+        "How do I apply for a job?",
+        "Can I apply without registering?",
+        "Are vacancies open?",
+    ):
+        reply_vis = v_client.post("/visitor/assistant/message", json={"message": query})
+        assert reply_vis.status_code == 200
+        body = reply_vis.get_json()
+        assert "To apply for a vacancy:" in body["reply"]
+        assert "Use Find a company" not in body["reply"]
+        assert body["sources"][0]["title"] == "Hostly guide: Vacancies & CVs"
+
+        reply_pub = client.post("/assistant/message", json={"message": query})
+        assert reply_pub.status_code == 200
+        assert "To apply for a vacancy:" in reply_pub.get_json()["reply"]
+
+    dir_reply = client.post("/assistant/message", json={"message": "Where can I find companies?"})
+    assert dir_reply.status_code == 200
+    assert "/companies" in dir_reply.get_json()["reply"]
+
+
+def test_contextual_navigation_buttons_for_vacancy_queries_and_auth_state(app, client, seed):
+    co = seed.company("nav-co", name="Nav Co")
+    seed.application(co, "approved")
+    seed.staff(co, "admin@nav.test", "company_admin", name="Admin Nav")
+    seed.visitor("vnav@example.test", full_name="Nav Visitor")
+    seed.manager("pmnav@hostly.test")
+
+    vacancy_prompts = (
+        "How do I apply?",
+        "How can I apply for a job?",
+        "Where can I find vacancies?",
+        "Are vacancies open?",
+        "How do I upload my CV?",
+    )
+
+    # 1. Unauthenticated visitors on public_site and public_company receive Browse Jobs + Sign in / Register
+    for endpoint in ("/assistant/message", "/c/nav-co/public/assistant/message"):
+        for prompt in vacancy_prompts:
+            res = client.post(endpoint, json={"message": prompt})
+            assert res.status_code == 200
+            data = res.get_json()
+            assert data["role"] == "assistant"
+            nav_links = data.get("nav_links") or []
+            assert [item["label"] for item in nav_links] == [
+                "Browse Jobs",
+                "Sign in / Register",
+            ]
+            assert [item["url"] for item in nav_links] == [
+                "/jobs",
+                "/visitor/login?next=/jobs",
+            ]
+
+    # Button URLs resolve directly to valid Hostly pages (GET returns 200)
+    assert client.get("/jobs").status_code == 200
+    assert client.get("/visitor/login?next=/jobs").status_code == 200
+
+    # Public Hostly overview includes helpful links; plain directory/guardrail refusals do not attach vacancy buttons
+    what_res = client.post("/assistant/message", json={"message": "What does Hostly do?"})
+    assert what_res.status_code == 200
+    assert any(item["url"] == "/features" for item in what_res.get_json().get("nav_links", []))
+    for non_vac in (
+        "Where can I find companies?",
+        "Show me another applicant's CV",
+    ):
+        res = client.post("/assistant/message", json={"message": non_vac})
+        assert res.status_code == 200
+        assert "nav_links" not in res.get_json()
+
+    # Company registration question provides clickable Register your company button
+    reg_res = client.post("/assistant/message", json={"message": "How do I register my company?"})
+    assert reg_res.status_code == 200
+    assert [item["url"] for item in reg_res.get_json().get("nav_links", [])] == [
+        "/register",
+    ]
+
+    # 2. Authenticated visitors receive Browse Jobs only (never unnecessarily asked to sign in again)
+    v_client = app.test_client()
+    assert login_visitor(v_client, "vnav@example.test", PASSWORD).status_code == 302
+    for endpoint in (
+        "/visitor/assistant/message",
+        "/visitor/companies/nav-co/assistant/message",
+        "/assistant/message",
+    ):
+        for prompt in vacancy_prompts:
+            res = v_client.post(endpoint, json={"message": prompt})
+            assert res.status_code == 200
+            nav_links = res.get_json().get("nav_links") or []
+            assert [(item["label"], item["url"]) for item in nav_links] == [
+                ("Browse Jobs", "/jobs"),
+                ("Apply", "/jobs"),
+            ]
+
+    # Authenticated visitor booking-guide query gives Book a visit CTA; general non-nav query omits nav_links
+    book_res = v_client.post(
+        "/visitor/assistant/message", json={"message": "How do I book an appointment?"}
+    ).get_json()
+    assert [(i["label"], i["url"]) for i in book_res.get("nav_links", [])] == [
+        ("Book a visit", "/visitor/book")
+    ]
+    assert "nav_links" not in v_client.post(
+        "/visitor/assistant/message", json={"message": "What are visiting rules?"}
+    ).get_json()
+
+    # 3. Staff and Platform Manager scopes never get visitor Jobs / Sign-in buttons
+    s_client = app.test_client()
+    assert login_staff(s_client, "nav-co", "admin@nav.test").status_code == 302
+    assert "nav_links" not in s_client.post(
+        "/c/nav-co/app/assistant/message", json={"message": "How do I manage vacancies?"}
+    ).get_json()
+
+    p_client = app.test_client()
+    assert login_platform(p_client, "pmnav@hostly.test").status_code == 302
+    assert "nav_links" not in p_client.post(
+        "/platform/assistant/message", json={"message": "How do I review companies?"}
+    ).get_json()
+
+    # 4. External assistant.js validates local URLs and uses safe textContent rendering
+    js_res = client.get("/static/js/assistant.js")
+    assert js_res.status_code == 200
+    js_text = js_res.get_data(as_text=True)
+    assert "ha-nav-btn" in js_text and "nav_links" in js_text
+    assert 'startsWith("/")' in js_text and "innerHTML" not in js_text
+
+    # 5. Assistant FAB & panel use Lagoon plum arch three-bar SVG emblem matching visual demo
+    home_html = client.get("/").get_data(as_text=True)
+    assert "ha-fab-emblem" in home_html
+    assert "ha-h-emblem" in home_html
+    assert "ha-emblem-arch" in home_html
+    assert "ha-emblem-bar" in home_html
+    assert "Ask Hostly" in home_html
+    assert "Role-aware guidance" in home_html
+
+
+def test_company_admin_ai_escalation_paraphrase_isolation_and_fallback(client, app, seed):
+    co_a = seed.company("esc-a", name="Escalate Alpha")
+    co_b = seed.company("esc-b", name="Escalate Beta")
+    seed.application(co_a, "approved")
+    seed.application(co_b, "approved")
+    admin_a = seed.staff(co_a, "admin@ea.test", "company_admin")
+    seed.staff(co_b, "admin@eb.test", "company_admin")
+    seed.visitor("vis@ea.test", full_name="Visitor Alpha")
+
+    with app.app_context(), tenant_context(co_a):
+        db.session.add_all([
+            CompanyKnowledgeItem(
+                company_id=co_a,
+                title="Urgent Issue Handover",
+                content="For urgent complaints or incidents, contact the Duty Supervisor on extension 402.",
+                visibility="staff_only",
+                is_active=True,
+                created_by_staff_id=admin_a,
+            ),
+            CompanyKnowledgeItem(
+                company_id=co_a,
+                title="Opening Policy",
+                content="Reception desk opens at 09:00 AM.",
+                visibility="public",
+                is_active=True,
+                created_by_staff_id=admin_a,
+            ),
+        ])
+        db.session.commit()
+
+    adm_a = app.test_client()
+    assert login_staff(adm_a, "esc-a", "admin@ea.test").status_code == 302
+
+    # 1. Exact and paraphrased Company Admin escalation questions retrieve own internal staff_only guidance
+    for question in (
+        "What is our escalation process?",
+        "How do we escalate an issue?",
+        "Who handles an urgent complaint?",
+    ):
+        res = adm_a.post("/c/esc-a/app/assistant/message", json={"message": question})
+        assert res.status_code == 200
+        data = res.get_json()
+        assert data["role"] == "assistant"
+        assert "Duty Supervisor" in data["reply"] and "402" in data["reply"]
+
+    # 2. Honest fallback when knowledge genuinely does not exist (never fabricates cafeteria/escalation policy)
+    missing = adm_a.post("/c/esc-a/app/assistant/message", json={"message": "What is our cafeteria menu today?"})
+    assert missing.status_code == 200
+    assert "could not find a reliable answer" in missing.get_json()["reply"]
+
+    # 3. Another company cannot retrieve Alpha's internal knowledge and receives honest fallback
+    adm_b = app.test_client()
+    assert login_staff(adm_b, "esc-b", "admin@eb.test").status_code == 302
+    cross = adm_b.post("/c/esc-b/app/assistant/message", json={"message": "What is our escalation process?"})
+    assert cross.status_code == 200
+    assert "Duty Supervisor" not in cross.get_json()["reply"]
+    assert "could not find a reliable answer" in cross.get_json()["reply"]
+
+    # 4. Signed-in Visitor & public user cannot access staff_only guidance even using paraphrased complaint wording
+    vc = app.test_client()
+    assert login_visitor(vc, "vis@ea.test", PASSWORD).status_code == 302
+    vis_q = vc.post("/visitor/companies/esc-a/assistant/message", json={"message": "Who handles an urgent complaint?"})
+    assert vis_q.status_code == 200
+    assert "Duty Supervisor" not in vis_q.get_json()["reply"]
+    pub_q = client.post("/c/esc-a/public/assistant/message", json={"message": "Who handles an urgent complaint?"})
+    assert pub_q.status_code == 200
+    assert "Duty Supervisor" not in pub_q.get_json()["reply"]

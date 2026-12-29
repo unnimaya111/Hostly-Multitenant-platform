@@ -11,6 +11,7 @@ from flask import (
     render_template,
     request,
     send_file,
+    session,
     url_for,
 )
 from sqlalchemy import func, or_, select
@@ -22,7 +23,7 @@ from app.models.assistant import AssistantScope
 from app.models.company import ApplicationStatus, Company, CompanyApplication, CompanyStatus
 from app.security.permissions import get_visitor
 from app.security.tenancy import resolve_company, tenant_context
-from app.services import onboarding, recruitment
+from app.services import locations, onboarding, recruitment
 from app.services.directory import like_pattern
 from app.services.staff_accounts import no_store
 
@@ -184,12 +185,30 @@ def jobs():
         query_text=q or None,
         company_slug=company_slug or None,
     )
+    visitor = get_visitor()
+    applied_map = (
+        recruitment.visitor_applied_vacancies_map(visitor.id)
+        if visitor is not None
+        else {}
+    )
+    extra_ctx: dict = {"is_visitor_shell": False}
+    if visitor is not None:
+        from flask import g
+
+        from app.security.tenancy import set_visitor
+        from app.web.visitor import _visitor_workspace_context
+
+        g.visitor = visitor
+        set_visitor(visitor.id)
+        extra_ctx = {"is_visitor_shell": True, **_visitor_workspace_context("jobs")}
     return render_template(
         "public/jobs.html",
         q=q,
         company_slug=company_slug,
         vacancies=vacancies,
-        visitor=get_visitor(),
+        visitor=visitor,
+        applied_map=applied_map,
+        **extra_ctx,
     )
 
 
@@ -201,16 +220,29 @@ def job_detail(vacancy_id):
         abort(404)
     visitor = get_visitor()
     active_application = (
-        recruitment.visitor_has_active_vacancy_application(company.id, vacancy.id, visitor.id)
+        recruitment.visitor_vacancy_application(company.id, vacancy.id, visitor.id)
         if visitor is not None
         else None
     )
+    capacity = recruitment.vacancy_capacity_summary(company.id, vacancy)
+    extra_ctx: dict = {"is_visitor_shell": False}
+    if visitor is not None:
+        from flask import g
+
+        from app.security.tenancy import set_visitor
+        from app.web.visitor import _visitor_workspace_context
+
+        g.visitor = visitor
+        set_visitor(visitor.id)
+        extra_ctx = {"is_visitor_shell": True, **_visitor_workspace_context("jobs")}
     return render_template(
         "public/job_detail.html",
         company=company,
         vacancy=vacancy,
         visitor=visitor,
         active_application=active_application,
+        capacity=capacity,
+        **extra_ctx,
     )
 
 
@@ -262,6 +294,25 @@ def register():
     if request.method == "POST":
         no_store(response)
     return response
+
+
+@bp.get("/locations/options")
+@limiter.limit("60 per minute")
+def location_options():
+    """Return dependent states and cities from the curated geographical catalog."""
+    raw_country = request.args.get("country", "")
+    raw_state = request.args.get("state", "")
+    clean_country = raw_country.strip()
+    clean_state = raw_state.strip()
+    if not clean_country:
+        return jsonify({"country": "", "states": [], "cities": []})
+    if clean_country not in locations.LOCATION_HIERARCHY:
+        return jsonify({"error": "Selected country could not be found."}), 400
+    states = locations.states_for_country(clean_country)
+    cities = locations.cities_for_state(clean_country, clean_state) if clean_state else []
+    if clean_state and clean_state not in states:
+        return jsonify({"error": "Selected state does not belong to the chosen country."}), 400
+    return jsonify({"country": clean_country, "states": states, "cities": cities})
 
 
 @bp.route("/register/respond/<token>", methods=["GET", "POST"])
@@ -387,6 +438,33 @@ def design_preview():
     if not (current_app.debug or current_app.testing):
         abort(404)
     return render_template("dev/design.html")
+
+
+@bp.get("/assistant/unread")
+def assistant_unread():
+    """Return unread message count for any active signed-in session (0 for anonymous)."""
+    from app.security.permissions import get_platform_manager, get_staff_user, get_visitor
+    from app.services import communication
+
+    visitor = get_visitor()
+    if visitor is not None:
+        unread = communication.count_unread_for_actor(
+            "visitor", visitor=visitor, seen_map=session.get("seen_threads")
+        )
+        return jsonify(unread=unread), 200
+    staff = get_staff_user()
+    if staff is not None and getattr(staff, "company", None) is not None:
+        unread = communication.count_unread_for_actor(
+            staff.role, staff_user=staff, company=staff.company, seen_map=session.get("seen_threads")
+        )
+        return jsonify(unread=unread), 200
+    pm = get_platform_manager()
+    if pm is not None:
+        unread = communication.count_unread_for_actor(
+            "platform_manager", platform_manager=pm, seen_map=session.get("seen_threads")
+        )
+        return jsonify(unread=unread), 200
+    return jsonify(unread=0), 200
 
 
 @bp.post("/assistant/message")

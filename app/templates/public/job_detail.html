@@ -1,4 +1,4 @@
-{% extends "layouts/public.html" %}
+{% extends "layouts/workspace.html" if is_visitor_shell else "layouts/public.html" %}
 {% from "components/macros.html" import status_chip %}
 {% block title %}{{ vacancy.title }} | {{ company.display_name }} | {{ config.PRODUCT_NAME }}{% endblock %}
 {% block content %}
@@ -10,7 +10,11 @@
   <div class="g g-2">
     <section class="panel panel-glass stack" aria-labelledby="vacancy-title">
       <div class="feature-card-head">
+        {% if capacity.is_filled %}
+        <span class="chip chip-cancelled">Filled</span>
+        {% else %}
         <span class="chip chip-approved">Published</span>
+        {% endif %}
         <span class="pill">{{ vacancy.employment_type }}</span>
       </div>
       <h1 id="vacancy-title">{{ vacancy.title }}</h1>
@@ -19,6 +23,9 @@
         {% if vacancy.department %}<dt>Department</dt><dd>{{ vacancy.department.name }}</dd>{% endif %}
         {% if vacancy.location %}<dt>Location</dt><dd>{{ vacancy.location }}</dd>{% endif %}
         <dt>Employment type</dt><dd>{{ vacancy.employment_type }}</dd>
+        <dt>Total positions</dt><dd class="num">{{ capacity.positions_needed }}</dd>
+        <dt>Employees hired</dt><dd class="num">{{ capacity.hired_count }}</dd>
+        <dt>Remaining positions</dt><dd class="num">{% if capacity.is_filled %}0 (Filled){% else %}{{ capacity.remaining_positions }}{% endif %}</dd>
       </dl>
       <div>
         <h2>Role details</h2>
@@ -30,7 +37,7 @@
       <h2 id="vacancy-apply-title">Apply for this vacancy</h2>
       {% if visitor %}
         {% if active_application %}
-          <p class="muted">You already have an active application for this role.</p>
+          <p class="alert alert-info" role="status">You have already applied for this job at this company.</p>
           <div class="token-box">
             <div class="feature-card-head">
               <strong>Reference <span class="num">{{ active_application.reference }}</span></strong>
@@ -41,6 +48,8 @@
           <div class="row-actions">
             <a class="btn btn-primary" href="{{ url_for('visitor.application_detail', application_id=active_application.id) }}">View application</a>
           </div>
+        {% elif capacity.is_filled %}
+          <div class="alert alert-info" role="status">All positions for this vacancy have been filled.</div>
         {% else %}
           <p class="muted">Signed in as <strong>{{ visitor.full_name }}</strong> ({{ visitor.email }}). Upload your PDF or DOCX CV (up to 5 MB) to apply.</p>
           <div class="row-actions">
@@ -48,11 +57,15 @@
           </div>
         {% endif %}
       {% else %}
-        <p class="muted">Visitor sign-in or registration is required before applying for a vacancy. Guest applications are not accepted.</p>
-        <div class="row-actions">
-          <a class="btn btn-primary" href="{{ url_for('visitor.login', next=url_for('visitor.apply_vacancy', vacancy_id=vacancy.id)) }}">Sign in to apply</a>
-          <a class="btn btn-secondary" href="{{ url_for('visitor.register', next=url_for('visitor.apply_vacancy', vacancy_id=vacancy.id)) }}">Create visitor account</a>
-        </div>
+        {% if capacity.is_filled %}
+          <div class="alert alert-info" role="status">All positions for this vacancy have been filled.</div>
+        {% else %}
+          <p class="muted">Visitor sign-in or registration is required before applying for a vacancy. Guest applications are not accepted.</p>
+          <div class="row-actions">
+            <a class="btn btn-primary" href="{{ url_for('visitor.login', next=url_for('visitor.apply_vacancy', vacancy_id=vacancy.id)) }}">Sign in to apply</a>
+            <a class="btn btn-secondary" href="{{ url_for('visitor.register', next=url_for('visitor.apply_vacancy', vacancy_id=vacancy.id)) }}">Create visitor account</a>
+          </div>
+        {% endif %}
       {% endif %}
     </section>
   </div>

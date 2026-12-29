@@ -47,9 +47,11 @@
   --role-platform-soft: #dfe9ec;
   --role-company: #0b5f58;
   --role-company-soft: #e0f0ee;
-  --role-visitor: #c96f52;
-  --role-visitor-ink: #8f3d23;
-  --role-visitor-soft: #f8e4da;
+  --role-visitor: #16756e;
+  --role-visitor-hover: #0e5a54;
+  --role-visitor-on: #ffffff;
+  --role-visitor-ink: #0e5a54;
+  --role-visitor-soft: #dff1ef;
   --role-assistant: #5b4b8a;
   --role-assistant-soft: #ece8f5;
   --success: #1d7a45;
@@ -65,11 +67,20 @@
   --font-display: "Sora", "Noto Sans Malayalam", system-ui, sans-serif;
   --font-ui: "Source Sans 3", "Noto Sans Malayalam", system-ui, -apple-system, "Segoe UI", sans-serif;
   --text-xs: 0.78rem;
-  --text-sm: 0.92rem;
+  --text-sm: 0.94rem;
   --text-md: 1rem;
   --text-lg: 1.25rem;
   --text-xl: 1.75rem;
   --text-2xl: 2.5rem;
+
+  /* Spacing & density tokens */
+  --gap-section: 34px;
+  --pad-card: 26px;
+  --gap-heading: 14px;
+  --gap-field: 18px;
+  --gap-actions: 12px;
+  --pad-table-y: 15px;
+  --pad-table-x: 10px;
 
   /* Type scale: hero > h1 > h2 > header brand > footer brand > h3 > body. */
   --fs-hero: clamp(2.25rem, 4.2vw, 3.5rem);       /* homepage headline */
@@ -154,9 +165,11 @@
     --role-platform-soft: #152b33;
     --role-company: #3fb3a8;
     --role-company-soft: #13312d;
-    --role-visitor: #e58e72;
-    --role-visitor-ink: #f2ae96;
-    --role-visitor-soft: #351f19;
+    --role-visitor: #2ea69d;
+    --role-visitor-hover: #3fb3a8;
+    --role-visitor-on: #071917;
+    --role-visitor-ink: #73dad0;
+    --role-visitor-soft: #13312d;
     --role-assistant: #b7a8e6;
     --role-assistant-soft: #241f37;
     --success: #66cf93;

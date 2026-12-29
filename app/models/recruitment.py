@@ -11,6 +11,7 @@ from sqlalchemy import (
     ForeignKey,
     ForeignKeyConstraint,
     Index,
+    Integer,
     String,
     Text,
     UniqueConstraint,
@@ -37,13 +38,25 @@ class RecruitmentApplicationStatus(str, enum.Enum):
     RECEIVED = "Received"
     IN_REVIEW = "In review"
     SHORTLISTED = "Shortlisted"
+    OFFER_SENT = "Offer sent"
+    OFFER_ACCEPTED = "Offer accepted"
+    OFFER_DECLINED = "Offer declined"
+    HIRED = "Hired"
     NOT_SELECTED = "Not selected"
 
+
+CLOSED_RECRUITMENT_STATUSES = (
+    RecruitmentApplicationStatus.NOT_SELECTED.value,
+    RecruitmentApplicationStatus.OFFER_DECLINED.value,
+    RecruitmentApplicationStatus.HIRED.value,
+)
 
 ACTIVE_RECRUITMENT_STATUSES = (
     RecruitmentApplicationStatus.RECEIVED.value,
     RecruitmentApplicationStatus.IN_REVIEW.value,
     RecruitmentApplicationStatus.SHORTLISTED.value,
+    RecruitmentApplicationStatus.OFFER_SENT.value,
+    RecruitmentApplicationStatus.OFFER_ACCEPTED.value,
 )
 
 
@@ -63,6 +76,9 @@ class JobVacancy(UUIDMixin, TimestampMixin, TenantMixin, db.Model):
     location: Mapped[str | None] = mapped_column(String(120))
     employment_type: Mapped[str] = mapped_column(
         String(40), nullable=False, default="Full-time"
+    )
+    positions_needed: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default=text("1")
     )
     description: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(
@@ -94,6 +110,10 @@ class JobVacancy(UUIDMixin, TimestampMixin, TenantMixin, db.Model):
         CheckConstraint(
             "length(btrim(employment_type)) > 0",
             name="ck_job_vacancies_employment_type_not_blank",
+        ),
+        CheckConstraint(
+            "positions_needed >= 1 AND positions_needed <= 1000",
+            name="ck_job_vacancies_positions_needed",
         ),
         CheckConstraint(
             "length(btrim(description)) > 0", name="ck_job_vacancies_description_not_blank"
@@ -130,12 +150,29 @@ class JobApplication(UUIDMixin, TimestampMixin, TenantMixin, db.Model):
         index=True,
     )
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    offer_message: Mapped[str | None] = mapped_column(Text)
+    offer_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    offer_responded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    hired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    hired_department_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, index=True)
     reviewed_by_staff_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     company = relationship("Company")
     vacancy = relationship("JobVacancy", overlaps="company")
     visitor = relationship("Visitor")
+    hired_department = relationship(
+        "Department",
+        foreign_keys=[hired_department_id],
+        overlaps="company,vacancy",
+    )
+    hired_employee = relationship(
+        "Employee",
+        primaryjoin="and_(JobApplication.company_id==Employee.company_id, JobApplication.id==Employee.job_application_id)",
+        foreign_keys="[Employee.job_application_id]",
+        uselist=False,
+        viewonly=True,
+    )
     cv_file: Mapped["JobApplicationFile | None"] = relationship(
         back_populates="application", uselist=False, overlaps="company,visitor"
     )
@@ -147,6 +184,12 @@ class JobApplication(UUIDMixin, TimestampMixin, TenantMixin, db.Model):
 
     __table_args__ = (
         UniqueConstraint("company_id", "id", name="uq_job_applications_company_id_id"),
+        ForeignKeyConstraint(
+            ["company_id", "hired_department_id"],
+            ["departments.company_id", "departments.id"],
+            name="fk_job_applications_hired_department",
+            ondelete="RESTRICT",
+        ),
         ForeignKeyConstraint(
             ["company_id", "vacancy_id"],
             ["job_vacancies.company_id", "job_vacancies.id"],
@@ -168,7 +211,7 @@ class JobApplication(UUIDMixin, TimestampMixin, TenantMixin, db.Model):
             name="ck_job_applications_kind_pair",
         ),
         CheckConstraint(
-            "(status = 'Not selected') = (closed_at IS NOT NULL)",
+            "(status IN ('Not selected', 'Offer declined', 'Hired')) = (closed_at IS NOT NULL)",
             name="ck_job_applications_closed_pair",
         ),
         CheckConstraint("consent_acknowledged IS TRUE", name="ck_job_applications_consent"),
@@ -181,19 +224,21 @@ class JobApplication(UUIDMixin, TimestampMixin, TenantMixin, db.Model):
             name="ck_job_applications_email_not_blank",
         ),
         Index(
-            "uq_job_applications_active_vacancy",
+            "uq_job_applications_vacancy_once",
             "company_id",
             "vacancy_id",
             "visitor_id",
             unique=True,
-            postgresql_where=text("vacancy_id IS NOT NULL AND status <> 'Not selected'"),
+            postgresql_where=text("vacancy_id IS NOT NULL"),
         ),
         Index(
             "uq_job_applications_active_general",
             "company_id",
             "visitor_id",
             unique=True,
-            postgresql_where=text("is_general_interest IS TRUE AND status <> 'Not selected'"),
+            postgresql_where=text(
+                "is_general_interest IS TRUE AND status NOT IN ('Not selected', 'Offer declined', 'Hired')"
+            ),
         ),
     )
 

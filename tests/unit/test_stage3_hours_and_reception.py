@@ -1,10 +1,10 @@
-from datetime import date, time
+from datetime import date, time, timedelta
 
 from sqlalchemy import select
 
 from app.extensions import db
 from app.models import AuditLog, Company, CompanyHoliday, CompanyHour, Department
-from tests.conftest import login_staff
+from tests.conftest import login_platform, login_staff
 
 BASE = "/c/acme/app"
 
@@ -37,16 +37,26 @@ def test_company_admin_configures_hours_capacity_and_holidays(client, seed):
     login_staff(client, "acme", "admin@acme.test")
 
     overview_html = client.get(f"{BASE}/overview").get_data(as_text=True)
-    assert '<div class="scope-row"><span>Hours, availability &amp; holidays</span><span class="chip chip-approved">Available</span></div>' in overview_html or '<div class="scope-row"><span>Hours, availability & holidays</span><span class="chip chip-approved">Available</span></div>' in overview_html
+    assert "Manage hours &amp; holidays" in overview_html
+    assert "Account &amp; workspace scope" not in overview_html
 
-    # GET renders weekly schedule, tzdata option, and D5 department capacity
+    # GET renders weekly schedule, searchable canonical tzdata options, slot duration, and expiry without capacity table
     get_res = client.get(f"{BASE}/hours")
     assert get_res.status_code == 200
     body = get_res.get_data(as_text=True)
-    assert "Hours, capacity &amp; holidays" in body
-    assert "Asia/Kolkata" in body
-    assert "Department slot capacity (D5)" in body
-    assert f'name="cap_{sales}"' in body
+    assert "Hours &amp; holidays" in body
+    assert 'data-select-filter="timezone"' in body
+    assert 'data-use-device-tz="timezone"' in body
+    assert "India Standard Time (IST, UTC+05:30) — Asia/Kolkata" in body
+    assert 'value="Asia/Kolkata"' in body
+    assert "15 minutes" in body and "60 minutes" in body
+    assert "1 to 336 hours" in body
+    assert 'name="close_second_saturdays"' in body
+    assert "Save hours" in body
+    assert "Concurrent appointments per slot" not in body
+    assert "Save hours &amp; capacity" not in body
+    assert "Department slot capacity (D5)" not in body
+    assert f'name="cap_{sales}"' not in body
 
     # Validation errors return 422 without modifying database
     bad_tz = client.post(f"{BASE}/hours", data=_hours_payload(timezone="Mars/Olympus_Mons", **{f"cap_{sales}": "2", f"cap_{support}": "1"}))
@@ -72,14 +82,21 @@ def test_company_admin_configures_hours_capacity_and_holidays(client, seed):
     )
     assert bad_cap.status_code == 422
 
-    # Valid save updates Company settings, 7 CompanyHour rows, and own Department.slot_capacity only
+    # Valid UI save without capacity fields updates hours settings while leaving existing slot_capacity untouched
+    with client.application.app_context():
+        from app.security.tenancy import tenant_context
+
+        with tenant_context(acme_id):
+            db.session.get(Department, sales).slot_capacity = 4
+            db.session.commit()
+
     saved = client.post(
         f"{BASE}/hours",
         data=_hours_payload(
             timezone="Asia/Kolkata",
             slot_duration_minutes="45",
             pending_expiry_hours="72",
-            **{f"cap_{sales}": "4", f"cap_{support}": "2", f"cap_{beta_dept}": "50"},
+            close_second_saturdays="on",
         ),
     )
     assert saved.status_code == 302
@@ -88,6 +105,7 @@ def test_company_admin_configures_hours_capacity_and_holidays(client, seed):
     assert company.timezone == "Asia/Kolkata"
     assert company.slot_duration_minutes == 45
     assert company.pending_expiry_hours == 72
+    assert company.close_second_saturdays is True
 
     hours = seed.read(
         lambda: db.session.scalars(select(CompanyHour).order_by(CompanyHour.day_of_week)).all(),
@@ -98,7 +116,7 @@ def test_company_admin_configures_hours_capacity_and_holidays(client, seed):
     assert hours[5].is_open is False
 
     assert seed.read(lambda: db.session.get(Department, sales), company_id=acme_id).slot_capacity == 4
-    assert seed.read(lambda: db.session.get(Department, support), company_id=acme_id).slot_capacity == 2
+    assert seed.read(lambda: db.session.get(Department, support), company_id=acme_id).slot_capacity == 1
     assert seed.read(lambda: db.session.get(Department, beta_dept), company_id=beta_id).slot_capacity == 1
 
     # Add, deduplicate, and delete holidays
@@ -147,10 +165,31 @@ def test_receptionist_has_read_only_departments_employees_and_hours_summary(clie
     beta_dept = seed.department(beta_id, "Beta Secret")
     seed.employee(beta_id, beta_dept, "Beta Person")
 
+    upcoming_holiday_date = (date.today() + timedelta(days=5)).isoformat()
+    beta_holiday_date = (date.today() + timedelta(days=6)).isoformat()
+
+    # Seed an upcoming holiday in beta too to verify tenant isolation on receptionist Office Schedule
+    with client.application.app_context():
+        from app.security.tenancy import tenant_context
+
+        with tenant_context(beta_id):
+            db.session.add(CompanyHoliday(company_id=beta_id, holiday_date=date.fromisoformat(beta_holiday_date), name="Beta Secret Holiday"))
+            db.session.commit()
+
     assert login_staff(client, "acme", "admin@acme.test").status_code == 302
     assert client.post(f"{BASE}/employees/staffing", data={f"needed_{sales}": "6"}).status_code == 302
-    assert client.post(f"{BASE}/hours", data=_hours_payload(timezone="Asia/Kolkata", **{f"cap_{sales}": "3"})).status_code == 302
-    assert client.post(f"{BASE}/hours/holidays", data={"holiday_date": "2026-11-01", "holiday_name": "Kerala Piravi"}).status_code == 302
+    assert client.post(
+        f"{BASE}/hours",
+        data=_hours_payload(timezone="Asia/Kolkata", close_second_saturdays="on", **{f"cap_{sales}": "3"}),
+    ).status_code == 302
+    assert client.post(f"{BASE}/hours/holidays", data={"holiday_date": upcoming_holiday_date, "holiday_name": "Founder Closure"}).status_code == 302
+
+    # 1. Company Admin overview shows shared upcoming holiday and Second Saturday closure
+    admin_overview = client.get(f"{BASE}/overview").get_data(as_text=True)
+    assert "Holidays &amp; office schedule" in admin_overview or "Holidays & office schedule" in admin_overview
+    assert upcoming_holiday_date in admin_overview and "Founder Closure" in admin_overview
+    assert "Second Saturdays closed" in admin_overview
+    assert "Beta Secret Holiday" not in admin_overview
     assert client.post("/c/acme/logout").status_code == 302
 
     # Receptionist cannot configure hours/holidays, and admin cannot open receptionist-only paths
@@ -162,8 +201,29 @@ def test_receptionist_has_read_only_departments_employees_and_hours_summary(clie
     today_html = client.get(f"{BASE}/today").get_data(as_text=True)
     assert "Acme Corp" in today_html
     assert "Asia/Kolkata" in today_html
+    assert "Office schedule" in today_html
+    assert "9:00 AM – 5:00 PM" in today_html
+    assert "Sundays closed" in today_html
+    assert "Second Saturdays closed" in today_html
+    assert upcoming_holiday_date in today_html
+    assert "Founder Closure" in today_html
+    assert "Beta Secret Holiday" not in today_html
+    assert "Office schedule" in today_html and "Managed by Company Admin" in today_html
     assert "/c/acme/app/reception/departments" in today_html
-    assert "/c/acme/app/reception/employees" in today_html
+    assert "/c/acme/app/reception/employees" not in today_html
+    assert "View employees" not in today_html
+    assert f"{BASE}/employees" not in today_html
+
+    # Platform Manager inspects Acme's saved office schedule & holidays (read-only) without seeing Beta's
+    seed.manager("pm_sched@hostly.test")
+    pm_c = client.application.test_client()
+    assert login_platform(pm_c, "pm_sched@hostly.test").status_code == 302
+    pm_html = pm_c.get(f"/platform/companies/{acme_id}").get_data(as_text=True)
+    assert "Office schedule &amp; holidays (read-only)" in pm_html or "Office schedule & holidays (read-only)" in pm_html
+    assert "Founder Closure" in pm_html and upcoming_holiday_date in pm_html
+    assert "Second Saturdays closed" in pm_html
+    assert "Beta Secret Holiday" not in pm_html
+    assert f"{BASE}/hours" not in pm_html
 
     dept_html = client.get(f"{BASE}/reception/departments").get_data(as_text=True)
     assert "Sales" in dept_html and "Frontline sales" in dept_html
@@ -172,27 +232,18 @@ def test_receptionist_has_read_only_departments_employees_and_hours_summary(clie
     assert "Beta Secret" not in dept_html
     assert "<form" not in dept_html.split("<main", 1)[1]  # strictly read-only main content
 
-    emp_html = client.get(f"{BASE}/reception/employees").get_data(as_text=True)
-    assert "Active employees: <strong class=\"num\">1</strong>" in emp_html
-    assert "Total employees" not in emp_html
-    assert "Alice Host" in emp_html and "alice@acme.test" in emp_html
-    assert "Bob Inactive" not in emp_html  # default filter shows active only
-    assert "Beta Person" not in emp_html
-    assert "password_hash" not in emp_html and "scrypt:" not in emp_html
-    assert 'id="reception-employee-search-hint"' in emp_html
-
-    inactive_html = client.get(f"{BASE}/reception/employees?status=inactive").get_data(as_text=True)
-    assert "Bob Inactive" in inactive_html and "Alice Host" not in inactive_html
+    # Receptionist portal no longer exposes an Employees directory/management page
+    assert client.get(f"{BASE}/reception/employees").status_code == 404
+    assert client.get(f"{BASE}/employees").status_code == 403
+    assert client.get(f"{BASE}/employees/new").status_code == 403
 
     # Cross-tenant receptionist access blocked
     assert client.get("/c/beta/app/reception/departments").status_code == 403
-    assert client.get("/c/beta/app/reception/employees").status_code == 403
 
     # Company Admin gets 403 on receptionist workspace routes
     assert client.post("/c/acme/logout").status_code == 302
     assert login_staff(client, "acme", "admin@acme.test").status_code == 302
     assert client.get(f"{BASE}/reception/departments").status_code == 403
-    assert client.get(f"{BASE}/reception/employees").status_code == 403
 
 
 def test_hours_post_requires_csrf_when_enabled(app, client, seed):
@@ -207,3 +258,64 @@ def test_hours_post_requires_csrf_when_enabled(app, client, seed):
         assert client.post(f"{BASE}/hours/holidays", data={"holiday_date": "2026-08-15", "holiday_name": "Test"}).status_code == 400
     finally:
         app.config["WTF_CSRF_ENABLED"] = prev
+
+
+def test_standardized_canonical_timezones_dst_offsets_and_legacy_preservation(client, seed):
+    from datetime import UTC, datetime
+
+    from app.services import scheduling
+
+    opts = scheduling.timezone_options()
+    ids = [tz_id for tz_id, _label in opts]
+    assert len(ids) == len(set(ids))
+    for canonical in (
+        "Asia/Kolkata",
+        "Asia/Dubai",
+        "Asia/Singapore",
+        "Europe/London",
+        "Europe/Paris",
+        "America/New_York",
+        "America/Los_Angeles",
+        "Australia/Sydney",
+        "UTC",
+    ):
+        assert canonical in ids
+    for excluded in ("Etc/GMT+5", "Etc/GMT-5", "Asia/Calcutta", "US/Eastern", "EST5EDT", "Factory"):
+        assert excluded not in ids
+
+    # ZoneInfo dynamically computes seasonal DST offsets for the target date
+    ny_winter = scheduling.format_timezone_label("America/New_York", datetime(2026, 1, 15, 12, 0, tzinfo=UTC))
+    ny_summer = scheduling.format_timezone_label("America/New_York", datetime(2026, 7, 15, 12, 0, tzinfo=UTC))
+    assert "UTC-05:00" in ny_winter and "EST" in ny_winter
+    assert "UTC-04:00" in ny_summer and "EDT" in ny_summer
+
+    uk_winter = scheduling.format_timezone_label("Europe/London", datetime(2026, 1, 15, 12, 0, tzinfo=UTC))
+    uk_summer = scheduling.format_timezone_label("Europe/London", datetime(2026, 7, 15, 12, 0, tzinfo=UTC))
+    assert "UTC+00:00" in uk_winter and "GMT" in uk_winter
+    assert "UTC+01:00" in uk_summer and "BST" in uk_summer
+
+    # Dubai numeric (+04) does not duplicate "+04" in the readable label
+    dubai = scheduling.format_timezone_label("Asia/Dubai")
+    assert "(+04)" not in dubai and "UTC+04:00" in dubai and "Asia/Dubai" in dubai
+
+    # Reject Etc/GMT+5 and legacy alias for new selection, while preserving an existing stored alias
+    acme_id = seed.company("acme")
+    seed.staff(acme_id, "admin@acme.test", "company_admin")
+    login_staff(client, "acme", "admin@acme.test")
+
+    for bad_tz in ("Etc/GMT+5", "Asia/Calcutta", "US/Eastern"):
+        res = client.post(f"{BASE}/hours", data=_hours_payload(timezone=bad_tz))
+        assert res.status_code == 422
+        assert "Select a valid IANA timezone." in res.get_data(as_text=True)
+
+    # Simulate pre-existing company already storing legacy alias Asia/Calcutta
+    with client.application.app_context():
+        co = db.session.get(Company, acme_id)
+        co.timezone = "Asia/Calcutta"
+        db.session.commit()
+
+    hours_html = client.get(f"{BASE}/hours").get_data(as_text=True)
+    assert 'value="Asia/Calcutta"' in hours_html and "UTC+05:30" in hours_html
+    keep_res = client.post(f"{BASE}/hours", data=_hours_payload(timezone="Asia/Calcutta"))
+    assert keep_res.status_code == 302
+    assert seed.read(lambda: db.session.get(Company, acme_id).timezone) == "Asia/Calcutta"

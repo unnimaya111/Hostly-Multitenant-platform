@@ -1,0 +1,4 @@
+actual\predicted,Positive,Neutral,Negative
+Positive,3,4,1
+Neutral,1,6,1
+Negative,2,1,5

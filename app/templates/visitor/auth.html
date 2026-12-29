@@ -3,41 +3,48 @@
 {% block title %}{{ 'Visitor sign in' if mode == 'login' else 'Create visitor account' }} | {{ config.PRODUCT_NAME }}{% endblock %}
 {% block content %}
 <div class="portal-panel-head">
-  <h1>Visitor account</h1>
-  <span class="pill pill-visitor">Global Visitor</span>
+  <h1>{{ 'Visitor sign in' if mode == 'login' else 'Create visitor account' }}</h1>
 </div>
-<p class="muted">Sign in once with your email and password to use your visitor account across approved companies on {{ config.PRODUCT_NAME }}.</p>
+<p class="portal-panel-desc">{{ 'Sign in to request visits and see your own records.' if mode == 'login' else 'Create one visitor account to book appointments and apply for jobs across approved companies.' }}</p>
 {{ flash_messages() }}
 {% if error %}<div class="alert alert-error" role="alert">{{ error }}</div>{% endif %}
 
-<div class="login-role-wrap">
-  <div class="login-tabs" role="navigation" aria-label="Visitor account options">
-    <a class="login-tab{% if mode == 'login' %} is-active{% endif %}" href="{{ url_for('visitor.login', next=next_url) }}"{% if mode == 'login' %} aria-current="page"{% endif %}>Sign in</a>
-    <a class="login-tab{% if mode == 'register' %} is-active{% endif %}" href="{{ url_for('visitor.register', next=next_url) }}"{% if mode == 'register' %} aria-current="page"{% endif %}>Create account</a>
+<div class="login-role-wrap visitor-auth">
+  <div class="portal-lk" role="navigation" aria-label="Visitor account options">
+    <a class="portal-lk-item{% if mode == 'login' %} is-active{% endif %}" href="{{ url_for('visitor.login', next=next_url) }}"{% if mode == 'login' %} aria-current="page"{% endif %}>Sign in</a>
+    <a class="portal-lk-item{% if mode == 'register' %} is-active{% endif %}" href="{{ url_for('visitor.register', next=next_url) }}"{% if mode == 'register' %} aria-current="page"{% endif %}>Create account</a>
   </div>
 
   {% if mode == 'login' %}
   <form method="post" action="{{ url_for('visitor.login') }}" class="form" novalidate>
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}">{% endif %}
-    {{ field('Email', 'email', 'email', value=email, autocomplete='username', required=True) }}
-    {{ field('Password', 'password', 'password', autocomplete='current-password', required=True, password_toggle=True) }}
-    <button class="btn btn-primary btn-lg" type="submit">Sign in</button>
+    {{ field('Email', 'email', 'email', value=email, autocomplete='username', required=True, icon='mail') }}
+    {{ field('Password', 'password', 'password', autocomplete='current-password', required=True, password_toggle=True, icon='lock') }}
+    <div class="portal-form-actions">
+      <button class="btn btn-visitor btn-lg" type="submit">Sign in</button>
+    </div>
   </form>
+  <div class="portal-tl" aria-label="Visitor portal actions">
+    <a href="{{ url_for('visitor.register', next=next_url) }}">New here? Create a visitor account</a>
+    <a href="{{ url_for('public.companies') }}">Find a company</a>
+  </div>
   {% else %}
   <form method="post" action="{{ url_for('visitor.register') }}" class="form" novalidate>
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}">{% endif %}
-    {{ field('Full name', 'full_name', value=form.get('full_name', ''), error=errors.get('full_name', ''), autocomplete='name', required=True) }}
-    {{ field('Email', 'email', 'email', value=form.get('email', ''), error=errors.get('email', ''), autocomplete='email', required=True) }}
+    {{ field('Full name', 'full_name', value=form.get('full_name', ''), error=errors.get('full_name', ''), autocomplete='name', required=True, icon='user') }}
+    {{ field('Email', 'email', 'email', value=form.get('email', ''), error=errors.get('email', ''), autocomplete='email', required=True, icon='mail') }}
     {{ field('Phone (optional)', 'phone', 'tel', value=form.get('phone', ''), error=errors.get('phone', ''), autocomplete='tel') }}
-    {{ field('Password', 'password', 'password', error=errors.get('password', ''), hint='At least 12 characters.', autocomplete='new-password', required=True, password_toggle=True) }}
-    {{ field('Confirm password', 'confirm_password', 'password', error=errors.get('confirm_password', ''), autocomplete='new-password', required=True, password_toggle=True) }}
-    <button class="btn btn-primary btn-lg" type="submit">Create visitor account</button>
+    {{ field('Password', 'password', 'password', error=errors.get('password', ''), hint='At least 12 characters.', autocomplete='new-password', required=True, password_toggle=True, icon='lock') }}
+    {{ field('Confirm password', 'confirm_password', 'password', error=errors.get('confirm_password', ''), autocomplete='new-password', required=True, password_toggle=True, icon='lock') }}
+    <div class="portal-form-actions">
+      <button class="btn btn-visitor btn-lg" type="submit">Create visitor account</button>
+    </div>
   </form>
   {% endif %}
 </div>
-<p class="portal-note">A global visitor account never gives access to company staff workspaces or internal records.</p>
+<p class="portal-note">A visitor account never gives access to company or platform areas.</p>
 {% endblock %}
 {% block below %}
 <p class="muted"><a href="{{ url_for('public.access', tab='visitor') }}">Back to Access Portal</a></p>

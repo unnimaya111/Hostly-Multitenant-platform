@@ -16,7 +16,7 @@
     <form method="post" action="{{ url_for('directory.employee_update', employee_id=employee.id) if employee else url_for('directory.employee_create') }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       {{ field('Full name', 'full_name', value=form.full_name, error=errors.get('full_name', ''), required=True) }}
-      {{ field('Employee ID (optional)', 'employee_code', value=form.employee_code, error=errors.get('employee_code', ''), hint='Must be unique in your company when given.') }}
+      {{ field('Employee ID / Number (optional)', 'employee_code', value=form.employee_code, error=errors.get('employee_code', ''), hint='Must be unique in your company when given.') }}
       {{ field('Job title (optional)', 'job_title', value=form.job_title, error=errors.get('job_title', '')) }}
       {{ select_field('Department', 'department_id', department_options, form.department_id, errors.get('department_id', ''), required=True, hint='Only active departments can be chosen.') }}
       {{ field('Work email (optional)', 'work_email', 'email', value=form.work_email, error=errors.get('work_email', ''), autocomplete='off') }}

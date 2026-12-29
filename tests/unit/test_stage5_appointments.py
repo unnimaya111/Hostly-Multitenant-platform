@@ -176,8 +176,14 @@ def test_receptionist_decisions_week_schedule_and_admin_read_only_oversight(clie
     assert "Appointments" in admin_overview and "2 pending" in admin_overview and "2 recorded" in admin_overview
     admin_list = client.get("/c/acme/app/appointments").get_data(as_text=True)
     assert "Vendor onboarding" in admin_list and "Read-only oversight view." in admin_list
-    assert 'class="tr-selected"' in admin_list
+    assert 'class="tr-selected"' in admin_list and "Selected appointment" in admin_list
+    assert 'View details' in admin_list and 'action-pair' in admin_list
     assert "/approve" not in admin_list and "/reject" not in admin_list
+
+    # Selecting another appointment highlights that row and updates the details panel
+    admin_sel1 = client.get(f"/c/acme/app/appointments?selected={appt1_id}").get_data(as_text=True)
+    assert "Contract briefing" in admin_sel1
+    assert f"selected={appt1_id}" in admin_sel1 and 'aria-pressed="true"' in admin_sel1
 
     admin_week = client.get(f"/c/acme/app/appointments?view=week&week={book_day.isoformat()}").get_data(as_text=True)
     assert "Alice Visitor" in admin_week and "Sales" in admin_week
@@ -322,3 +328,134 @@ def test_stage5_csrf_enforced(app, seed):
         assert vc.post("/visitor/notifications/read-all").status_code == 400
     finally:
         app.config["WTF_CSRF_ENABLED"] = prev
+
+
+def test_slot_capacity_sunday_closure_and_holiday_approval_guard(app, seed):
+    acme = seed.company("acme", status="active", name="Acme Corp")
+    seed.application(acme, "approved")
+    sales = seed.department(acme, "Sales")
+    seed.staff(acme, None, "receptionist", login_id="desk_acme")
+    _setup_company_schedule(app, acme, slot_capacity=2, expiry_hours=48)
+
+    # Set manual_employee_count to 10; verify slot_capacity (2) controls slots independently of headcount
+    with app.app_context(), tenant_context(acme):
+        dept = db.session.get(Department, sales)
+        dept.manual_employee_count = 10
+        db.session.commit()
+
+    seed.visitor("u1@hostly.test", full_name="User One")
+    seed.visitor("u2@hostly.test", full_name="User Two")
+    seed.visitor("u3@hostly.test", full_name="User Three")
+
+    book_day = _next_weekday(7)
+    sunday = book_day + timedelta(days=(6 - book_day.weekday()))
+
+    c1, c2, c3 = app.test_client(), app.test_client(), app.test_client()
+    assert login_visitor(c1, "u1@hostly.test", PASSWORD).status_code == 302
+    assert login_visitor(c2, "u2@hostly.test", PASSWORD).status_code == 302
+    assert login_visitor(c3, "u3@hostly.test", PASSWORD).status_code == 302
+
+    # Closed Sunday returns empty slots and rejects direct booking POST
+    sun_slots = c1.get(f"/visitor/companies/acme/slots?department_id={sales}&date={sunday.isoformat()}").get_json()
+    assert sun_slots["slots"] == [] and "closed" in sun_slots["message"].lower()
+    assert c1.post(
+        "/visitor/companies/acme",
+        data={"department_id": str(sales), "scheduled_date": sunday.isoformat(), "slot_time": "09:00", "purpose": "Sunday test"},
+    ).status_code == 422
+
+    # Capacity=2 allows two bookings in 09:00 and blocks the third even though manual_employee_count is 10
+    r1 = c1.post(
+        "/visitor/companies/acme",
+        data={"department_id": str(sales), "scheduled_date": book_day.isoformat(), "slot_time": "09:00", "purpose": "Slot check 1"},
+    )
+    assert r1.status_code == 302
+    appt1_id = r1.headers["Location"].rsplit("/", 1)[-1]
+    assert c2.post(
+        "/visitor/companies/acme",
+        data={"department_id": str(sales), "scheduled_date": book_day.isoformat(), "slot_time": "09:00", "purpose": "Slot check 2"},
+    ).status_code == 302
+    r3 = c3.post(
+        "/visitor/companies/acme",
+        data={"department_id": str(sales), "scheduled_date": book_day.isoformat(), "slot_time": "09:00", "purpose": "Slot check 3"},
+    )
+    assert r3.status_code == 422 and "That time slot is full" in r3.get_data(as_text=True)
+
+    # If book_day is subsequently declared a CompanyHoliday, receptionist cannot approve pending appt1
+    with app.app_context(), tenant_context(acme):
+        db.session.add(CompanyHoliday(company_id=acme, holiday_date=book_day, name="Special Closure"))
+        db.session.commit()
+
+    rec = app.test_client()
+    assert login_staff(rec, "acme", login_id="desk_acme", login_role="receptionist").status_code == 302
+    blocked = rec.post(f"/c/acme/app/appointments/{appt1_id}/approve", follow_redirects=True)
+    assert "Special Closure" in blocked.get_data(as_text=True)
+    with app.app_context(), tenant_context(acme):
+        assert db.session.get(Appointment, appt1_id).status == AppointmentStatus.PENDING.value
+
+
+def _future_saturdays() -> tuple[date, date]:
+    """Return a future 1st Saturday and 2nd Saturday pair (at least 2 days from today)."""
+    start = date.today() + timedelta(days=2)
+    year, month = start.year, start.month
+    while True:
+        saturdays = []
+        d = date(year, month, 1)
+        while d.month == month:
+            if d.weekday() == 5:
+                saturdays.append(d)
+            d += timedelta(days=1)
+        if len(saturdays) >= 2 and saturdays[0] >= start and saturdays[1] >= start:
+            return saturdays[0], saturdays[1]
+        if month == 12:
+            year += 1
+            month = 1
+        else:
+            month += 1
+
+
+def test_second_saturday_closure_enforced_when_saturday_is_open(app, seed):
+    acme = seed.company("sat-co", status="active", name="Sat Co")
+    seed.application(acme, "approved")
+    sales = seed.department(acme, "Sales")
+    _setup_company_schedule(app, acme, slot_capacity=2)
+    first_sat, second_sat = _future_saturdays()
+
+    with app.app_context(), tenant_context(acme):
+        from app.models import Company
+
+        comp = db.session.get(Company, acme)
+        comp.close_second_saturdays = True
+        sat_hour = db.session.scalar(
+            select(CompanyHour).where(
+                CompanyHour.company_id == acme,
+                CompanyHour.day_of_week == 5,
+            )
+        )
+        sat_hour.is_open = True
+        sat_hour.open_time = time(9, 0)
+        sat_hour.close_time = time(12, 0)
+        db.session.commit()
+
+    seed.visitor("satv@hostly.test", full_name="Sat Visitor")
+    vc = app.test_client()
+    assert login_visitor(vc, "satv@hostly.test", PASSWORD).status_code == 302
+
+    # 1st Saturday stays open; 2nd Saturday is closed in slot lookup and booking POST
+    open_sat = vc.get(f"/visitor/companies/sat-co/slots?department_id={sales}&date={first_sat.isoformat()}").get_json()
+    assert len(open_sat["slots"]) == 3
+
+    closed_sat = vc.get(f"/visitor/companies/sat-co/slots?department_id={sales}&date={second_sat.isoformat()}").get_json()
+    assert closed_sat["slots"] == []
+    assert "Second Saturday" in closed_sat["message"]
+
+    bad_book = vc.post(
+        "/visitor/companies/sat-co",
+        data={
+            "department_id": str(sales),
+            "scheduled_date": second_sat.isoformat(),
+            "slot_time": "09:00",
+            "purpose": "Weekend review",
+        },
+    )
+    assert bad_book.status_code == 422
+    assert "Second Saturday" in bad_book.get_data(as_text=True)

@@ -21,29 +21,72 @@
   </section>
   {% endif %}
 
-  <section class="panel stack" aria-label="Company status controls">
-    <h2>Company status</h2>
+  <div class="g g-2">
+    <section class="panel stack" aria-label="Registration and profile">
+      <div class="section-head">
+        <h2>Registration &amp; profile</h2>
+        {% if company_app %}
+          <a class="btn btn-secondary btn-sm" href="{{ url_for('platform.application_detail', application_id=company_app.id) }}">Onboarding application</a>
+        {% endif %}
+      </div>
+      <dl class="detail-list">
+        <dt>Legal name</dt><dd>{{ company.legal_name }}</dd>
+        <dt>Display name</dt><dd>{{ company.display_name }}</dd>
+        <dt>Company code</dt><dd><code>{{ company.slug }}</code> · <code>/c/{{ company.slug }}</code></dd>
+        <dt>Activation status</dt><dd>{{ company.status.title() }}</dd>
+        <dt>Registered</dt><dd class="num">{{ when(company.created_at) }}</dd>
+        {% if company.activated_at %}
+        <dt>Activated</dt><dd class="num">{{ when(company.activated_at) }}</dd>
+        {% endif %}
+        {% if company_app %}
+        <dt>Onboarding reference</dt><dd class="num"><a href="{{ url_for('platform.application_detail', application_id=company_app.id) }}">{{ company_app.reference }}</a> ({{ status_labels.get(company_app.status, company_app.status) }})</dd>
+        <dt>Type &amp; industry</dt><dd>{{ company_app.company_type }} · {{ company_app.industry }}</dd>
+        <dt>Location</dt><dd>{{ company_app.city }}{% if company_app.state_region %}, {{ company_app.state_region }}{% endif %}, {{ company_app.country }}</dd>
+        <dt>Address</dt><dd>{{ company_app.address }}</dd>
+        <dt>Business email</dt><dd>{{ company_app.business_email }}</dd>
+        <dt>Business phone</dt><dd>{{ company_app.business_phone or '—' }}</dd>
+        <dt>Representative</dt><dd>{{ company_app.rep_name }} ({{ company_app.rep_designation }} · {{ company_app.rep_email }})</dd>
+        {% endif %}
+      </dl>
+    </section>
+
     <div class="stack">
-      {% if company.status == 'active' %}
-      <form class="form-panel stack" method="post" action="{{ url_for('platform.company_suspend', company_id=company.id) }}" data-confirm="Disable this company and sign out all active staff sessions?">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        {{ field('Reason (optional)', 'reason', hint='Recorded in the platform audit log if provided.') }}
-        <div class="row-actions">
-          <button class="btn btn-no" type="submit">Disable</button>
+      <section class="panel stack" aria-label="Company status controls">
+        <h2>Company status</h2>
+        <div class="stack">
+          {% if company.status == 'active' %}
+          <form class="stack" method="post" action="{{ url_for('platform.company_suspend', company_id=company.id) }}" data-confirm="Disable this company and sign out all active staff sessions?">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            {{ field('Reason (optional)', 'reason', hint='Recorded in the platform audit log if provided.') }}
+            <div class="row-actions">
+              <button class="btn btn-no" type="submit">Disable</button>
+            </div>
+          </form>
+          {% elif company.status == 'suspended' %}
+          <form method="post" action="{{ url_for('platform.company_reactivate', company_id=company.id) }}" data-confirm="Re-enable {{ company.display_name }}? Staff will need to sign in again.">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div class="row-actions">
+              <button class="btn btn-ok" type="submit">Re-enable</button>
+            </div>
+          </form>
+          {% else %}
+          <p class="muted">Activation changes are not available while the company is {{ company.status }}.</p>
+          {% if company.status == 'inactive' and company_app %}
+          <div><a class="btn btn-primary btn-sm" href="{{ url_for('platform.application_detail', application_id=company_app.id) }}">Review onboarding application</a></div>
+          {% endif %}
+          {% endif %}
         </div>
-      </form>
-      {% elif company.status == 'suspended' %}
-      <form method="post" action="{{ url_for('platform.company_reactivate', company_id=company.id) }}">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <div class="row-actions">
-          <button class="btn btn-ok" type="submit">Re-enable</button>
+      </section>
+
+      <section class="panel pastel-lavender stack" aria-label="Operational data restriction">
+        <div class="feature-card-head">
+          <h2>Operational statistics</h2>
+          <span class="chip chip-pending">Restricted</span>
         </div>
-      </form>
-      {% else %}
-      <p class="muted">Status changes are not available while the company is {{ company.status }}.</p>
-      {% endif %}
+        <p class="muted">Under Hostly's forced database RLS policy, Platform Admin cannot read company appointments, visitors, employees, visit history, recruitment applications, CVs, or staff conversations.</p>
+      </section>
     </div>
-  </section>
+  </div>
 
   <section class="panel stack" aria-label="Company admins">
     <h2>Company Admins</h2>
@@ -102,5 +145,64 @@
     </form>
   </section>
   {% endif %}
+
+  <section class="panel stack" aria-labelledby="platform-company-schedule-title">
+    <div class="section-head">
+      <div>
+        <h2 id="platform-company-schedule-title">Office schedule &amp; holidays (read-only)</h2>
+        <p class="muted">{{ schedule.timezone_label }} · {{ company.slot_duration_minutes }}-minute slots · Configured by Company Admin</p>
+      </div>
+      <div class="row-actions">
+        {% if schedule.sunday_closed %}
+        <span class="chip chip-cancelled">Sundays closed</span>
+        {% endif %}
+        {% if schedule.close_second_saturdays %}
+        <span class="chip chip-cancelled">Second Saturdays closed</span>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="g g-2">
+      <div class="stack">
+        <h3>Weekly operating hours</h3>
+        <div class="table-wrap"><table class="table">
+          <thead><tr><th>Day</th><th>Hours</th></tr></thead>
+          <tbody>
+          {% for day in schedule.hours_grid %}
+            <tr>
+              <td><strong>{{ day.label }}</strong></td>
+              <td>
+                {% if day.is_open %}
+                  <span class="num">{{ day.open_time_12h }} – {{ day.close_time_12h }}</span>
+                {% else %}
+                  <span class="chip chip-cancelled">Closed</span>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table></div>
+      </div>
+
+      <div class="stack">
+        <h3>Upcoming company holidays &amp; closures</h3>
+        {% if schedule.upcoming_holidays %}
+        <div class="table-wrap"><table class="table">
+          <thead><tr><th>Date</th><th>Holiday / closure</th></tr></thead>
+          <tbody>
+          {% for h in schedule.upcoming_holidays %}
+            <tr>
+              <td class="num">{{ h.holiday_date.isoformat() }}</td>
+              <td>{{ h.name }}</td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table></div>
+        {% else %}
+        <p class="muted">No upcoming holidays or date closures configured.</p>
+        {% endif %}
+      </div>
+    </div>
+  </section>
 </div>
 {% endblock %}

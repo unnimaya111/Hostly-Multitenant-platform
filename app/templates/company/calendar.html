@@ -1,0 +1,158 @@
+{% extends "layouts/workspace.html" %}
+{% from "components/macros.html" import field, flash_messages, empty_state %}
+{% block title %}Company calendar | {{ company_name }}{% endblock %}
+{% block content %}
+<div class="stack">
+  <div class="section-head">
+    <div>
+      <h1>Company calendar</h1>
+      <p class="muted">
+        Monthly view in <strong>{{ company.timezone }}</strong> combining Sundays,
+        {% if cal.close_second_saturdays %}Second Saturdays (closed){% else %}Second Saturdays{% endif %},
+        company-added closures, and informational public holidays{% if cal.location_label %} for {{ cal.location_label }}{% endif %}.
+      </p>
+    </div>
+    <div class="row-actions">
+      <a class="btn btn-secondary btn-sm" href="{{ url_for('company.hours') }}">Operating hours settings</a>
+    </div>
+  </div>
+
+  {{ flash_messages() }}
+
+  <section class="panel stack" aria-label="Monthly calendar grid">
+    <div class="section-head">
+      <div class="row-actions">
+        <a class="btn btn-secondary btn-sm" href="{{ url_for('company.calendar_view', month=cal.prev_month) }}" aria-label="Previous month">Previous</a>
+        <a class="btn btn-secondary btn-sm" href="{{ url_for('company.calendar_view', month=cal.current_month_key) }}">Current month</a>
+        <a class="btn btn-secondary btn-sm" href="{{ url_for('company.calendar_view', month=cal.next_month) }}" aria-label="Next month">Next</a>
+      </div>
+      <h2>{{ cal.month_label }}</h2>
+    </div>
+
+    <div class="calgrid" role="grid" aria-label="{{ cal.month_label }}">
+      {% for weekday in ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun') %}
+      <div class="calhead" role="columnheader">{{ weekday }}</div>
+      {% endfor %}
+
+      {% for _ in range(cal.leading_blanks) %}
+      <div class="calday calday-empty" aria-hidden="true"></div>
+      {% endfor %}
+
+      {% for day in cal.days %}
+      <div class="calday{% if day.is_closed %} is-closed{% elif day.has_public_holiday %} is-public{% endif %}{% if day.is_today %} is-today{% endif %}">
+        <div class="calday-head">
+          <strong class="num">{{ day.day }}</strong>
+          {% if day.is_today %}<span class="pill">Today</span>{% endif %}
+        </div>
+        {% if day.company_holiday %}
+          <small class="cal-tag cal-tag-company">{{ day.company_holiday.name }} · Company closed</small>
+        {% endif %}
+        {% if day.is_sunday_closed %}
+          <small class="cal-tag cal-tag-weekly">Sunday · Closed</small>
+        {% elif day.is_sunday %}
+          <small class="cal-tag cal-tag-open">Sunday</small>
+        {% endif %}
+        {% if day.is_second_saturday_closed %}
+          <small class="cal-tag cal-tag-weekly">Second Saturday · Closed</small>
+        {% elif day.is_second_saturday %}
+          <small class="cal-tag cal-tag-info">Second Saturday</small>
+        {% endif %}
+        {% if day.weekday_closed and not day.is_sunday_closed and not day.is_second_saturday_closed %}
+          <small class="cal-tag cal-tag-weekly">Weekly closed day</small>
+        {% endif %}
+        {% for pub in day.public_holidays %}
+          <small class="cal-tag cal-tag-public">{{ pub.name }} ({{ pub.kind_label }})</small>
+        {% endfor %}
+      </div>
+      {% endfor %}
+    </div>
+
+    <div class="cal-legend" aria-label="Calendar legend">
+      <span class="cal-legend-item"><i class="cal-swatch cal-swatch-closed" aria-hidden="true"></i> Closed by company schedule or added holiday</span>
+      <span class="cal-legend-item"><i class="cal-swatch cal-swatch-public" aria-hidden="true"></i> Informational public holiday (open unless closed by schedule or company holiday)</span>
+    </div>
+  </section>
+
+  <div class="g g-2">
+    <section class="panel stack" aria-labelledby="pub-holidays-title">
+      <div>
+        <h2 id="pub-holidays-title">Upcoming public holidays</h2>
+        <p class="muted">
+          {% if cal.location_label %}
+            National and regional public holidays for <strong>{{ cal.location_label }}</strong>. Public holidays are informational only until closed by company policy or weekly schedule.
+          {% else %}
+            Add your company country and state during registration to load applicable public holidays.
+          {% endif %}
+        </p>
+      </div>
+      {% if cal.upcoming_public_holidays %}
+      <div class="table-wrap"><table class="table">
+        <thead><tr><th>Date</th><th>Holiday</th><th>Category</th><th>Company status</th></tr></thead>
+        <tbody>
+        {% for ph in cal.upcoming_public_holidays %}
+          <tr>
+            <td class="num">{{ ph.date|fmt_date }}</td>
+            <td><strong>{{ ph.name }}</strong></td>
+            <td><span class="pill">{{ ph.kind_label }}</span></td>
+            <td>
+              {% if ph.is_company_closed %}
+                <span class="chip chip-cancelled">Closed by schedule</span>
+              {% else %}
+                <span class="chip chip-approved">Open unless marked</span>
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table></div>
+      {% else %}
+      <p class="muted">No upcoming public holidays found for the configured location.</p>
+      {% endif %}
+    </section>
+
+    <section class="panel stack" aria-labelledby="company-holidays-title">
+      <div>
+        <h2 id="company-holidays-title">Company-added holidays</h2>
+        <p class="muted">Dates below close booking and staff schedules across {{ company_name }}.</p>
+      </div>
+
+      <form method="post" action="{{ url_for('company.holiday_add') }}" class="filter-bar" novalidate>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="return_to" value="calendar">
+        <input type="hidden" name="month" value="{{ cal.month_key }}">
+        {{ field('Holiday date', 'holiday_date', type='date', value=holiday_form.get('holiday_date', ''), error=holiday_errors.get('holiday_date', ''), required=True) }}
+        <div class="field field-grow">
+          <label for="cal-holiday-name">Holiday name</label>
+          <input class="input" id="cal-holiday-name" name="holiday_name" value="{{ holiday_form.get('holiday_name', '') }}" required{% if holiday_errors.get('holiday_name') %} aria-invalid="true" aria-describedby="cal-holiday-name-error"{% endif %}>
+          {% if holiday_errors.get('holiday_name') %}<span class="error" id="cal-holiday-name-error">{{ holiday_errors.get('holiday_name') }}</span>{% endif %}
+        </div>
+        <button class="btn btn-primary" type="submit">Add holiday</button>
+      </form>
+
+      {% if cal.company_holidays %}
+      <div class="table-wrap"><table class="table">
+        <thead><tr><th>Date</th><th>Holiday</th><th>Action</th></tr></thead>
+        <tbody>
+        {% for h in cal.company_holidays %}
+          <tr>
+            <td class="num">{{ h.holiday_date|fmt_date }}</td>
+            <td><strong>{{ h.name }}</strong></td>
+            <td>
+              <form method="post" action="{{ url_for('company.holiday_delete', holiday_id=h.id) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="return_to" value="calendar">
+                <input type="hidden" name="month" value="{{ cal.month_key }}">
+                <button class="btn btn-secondary btn-sm" type="submit">Remove</button>
+              </form>
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table></div>
+      {% else %}
+      {{ empty_state('No company holidays added', 'Add a company holiday above whenever your office is closed.') }}
+      {% endif %}
+    </section>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,10 @@
+{
+  "task": "visitor_intent",
+  "version": "v1",
+  "model_file": "v1/model.joblib",
+  "metadata_file": "v1/metadata.json",
+  "confusion_matrix_csv": "v1/confusion_matrix.csv",
+  "model_sha256": "4558192f6df61b4a4944b8f149be04ceee35e0ffd0117701c4498014e9873059",
+  "metadata_sha256": "71bc80696980b39e554ea4200e88ccc219381fad76f2d1f21a5af2973d9f3b72",
+  "updated_at": "2026-12-22T08:38:17.912195+00:00"
+}

@@ -1,0 +1,12 @@
+{
+  "task": "faq_category",
+  "dataset_version": "1.0",
+  "source": "synthetic_hostly_curated_v1",
+  "is_synthetic": true,
+  "description": "Balanced synthetic FAQ questions classified across 8 Hostly FAQ categories.",
+  "language_coverage": ["en"],
+  "limitations": [
+    "Curated synthetic English FAQ prompts only.",
+    "Advisory categorization never relaxes tenant isolation, visibility rules, or audience permissions."
+  ]
+}

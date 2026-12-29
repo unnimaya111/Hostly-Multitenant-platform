@@ -8,8 +8,22 @@
       <h1>Book a visit</h1>
       <p class="muted">Step 1: Choose an approved active company to see available departments, opening hours, and time slots.</p>
     </div>
-    <a class="btn btn-secondary btn-sm" href="{{ url_for('public.companies') }}">Search directory</a>
+    <div class="row-actions">
+      <a class="btn btn-secondary btn-sm" href="{{ url_for('public.companies') }}">Full directory</a>
+      <a class="btn btn-secondary btn-sm" href="{{ url_for('visitor.dashboard') }}">Dashboard</a>
+    </div>
   </div>
+
+  <form class="filter-bar" method="get" action="{{ url_for('visitor.book_visit') }}" role="search">
+    <div class="field field-grow">
+      <label for="book-company-q">Filter companies</label>
+      <input class="input" id="book-company-q" name="q" type="search" value="{{ q or '' }}" placeholder="Search approved companies by name" maxlength="100">
+    </div>
+    <button class="btn btn-primary" type="submit">Filter</button>
+    {% if q %}
+      <a class="btn btn-quiet" href="{{ url_for('visitor.book_visit') }}">Clear</a>
+    {% endif %}
+  </form>
 
   {% if companies %}
   <div class="g company-cards-grid">
@@ -34,6 +48,10 @@
       </div>
     </a>
     {% endfor %}
+  </div>
+  {% elif q %}
+  <div class="panel">
+    {{ empty_state('No matching companies', 'Try clearing your filter or browsing the full company directory.') }}
   </div>
   {% else %}
   <div class="panel">

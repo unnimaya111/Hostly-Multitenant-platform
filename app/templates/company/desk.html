@@ -6,14 +6,50 @@
   <div class="section-head">
     <div>
       <h1>Reception desk</h1>
-      <p class="muted">Look up approved appointment references, check in arriving guests, register walk-ins, and manage visitors inside ({{ company.timezone }}).</p>
-    </div>
-    <div class="row-actions">
-      <a class="btn btn-secondary btn-sm" href="{{ url_for('company.appointments_list', status='Pending') }}">Pending appointments</a>
-      <a class="btn btn-secondary btn-sm" href="{{ url_for('company.visits_history') }}">Visit history</a>
+      <p class="muted">Look up approved appointment references, check in arriving guests, register walk-ins and manage visitors inside ({{ company.timezone|short_tz }}).</p>
     </div>
   </div>
+  <div class="row-actions reception-desk-tabs">
+    <a class="btn btn-secondary btn-sm" href="{{ url_for('company.appointments_list', status='Pending') }}">Pending appointments</a>
+    <a class="btn btn-secondary btn-sm" href="{{ url_for('company.appointments_list', appt_date=desk.today_local.isoformat()) }}">Today&#39;s schedule</a>
+    <a class="btn btn-secondary btn-sm" href="{{ url_for('company.visits_history') }}">Visit history</a>
+  </div>
   {{ flash_messages() }}
+
+  <div class="g g-4 desk-kpi-grid">
+    <a class="panel pastel-mint stat-card desk-stat-card" href="#desk-arriving-title">
+      <div class="feature-card-head">
+        <span class="pill">Scheduled today</span>
+        <span class="chip chip-approved">{{ desk.arriving|length }} expected</span>
+      </div>
+      <p class="stat-value num">{{ desk.scheduled_today_total }}</p>
+      <span class="muted">Appointments on {{ desk.today_local|fmt_date }}</span>
+    </a>
+    <a class="panel pastel-mint stat-card desk-stat-card" href="#desk-inside-title">
+      <div class="feature-card-head">
+        <span class="pill">Currently inside</span>
+        <span class="chip chip-pending">Active</span>
+      </div>
+      <p class="stat-value num">{{ desk.inside|length }}</p>
+      <span class="muted">Checked in or meeting in progress</span>
+    </a>
+    <a class="panel pastel-sand stat-card desk-stat-card" href="{{ url_for('company.visits_history', visit_type='walk_in', visit_date=desk.today_local.isoformat()) }}">
+      <div class="feature-card-head">
+        <span class="pill">Walk-ins today</span>
+        <span class="chip chip-approved">Walk-in</span>
+      </div>
+      <p class="stat-value num">{{ desk.walkins_today }}</p>
+      <span class="muted">Registered without visitor link</span>
+    </a>
+    <a class="panel pastel-mint stat-card desk-stat-card" href="{{ url_for('company.visits_history', status='checked_out', visit_date=desk.today_local.isoformat()) }}">
+      <div class="feature-card-head">
+        <span class="pill">Completed today</span>
+        <span class="chip chip-approved">Checked out</span>
+      </div>
+      <p class="stat-value num">{{ desk.completed_today }}</p>
+      <span class="muted">Checked out visitors today</span>
+    </a>
+  </div>
 
   <div class="g g-2">
     <section class="panel stack" aria-labelledby="desk-lookup-title">
@@ -43,7 +79,7 @@
               <dt>Contact</dt><dd>{{ a.visitor.phone or a.visitor.email }}</dd>
               <dt>Appointment ref</dt><dd class="num">{{ a.reference }}</dd>
               <dt>Department</dt><dd>{{ a.department.name }}</dd>
-              <dt>Scheduled</dt><dd class="num">{{ a.scheduled_date.isoformat() }}, {{ a.start_time.strftime('%H:%M') }} – {{ a.end_time.strftime('%H:%M') }} ({{ company.timezone }})</dd>
+              <dt>Scheduled</dt><dd class="num">{{ a.scheduled_date|fmt_slot_window(a.start_time, a.end_time, company.timezone) }}</dd>
               <dt>Purpose</dt><dd>{{ a.purpose }}</dd>
             </dl>
             <form method="post" action="{{ url_for('company.desk_check_in') }}">
@@ -102,16 +138,16 @@
           <td>{{ status_chip(v.status_label) }}</td>
           <td class="num">{{ when_local(v.meeting_started_at) if v.meeting_started_at else '—' }}</td>
           <td>
-            <div class="row-actions">
+            <div class="row-actions action-pair">
               {% if v.status == 'checked_in' %}
               <form method="post" action="{{ url_for('company.desk_visit_start_meeting', visit_id=v.id) }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <button class="btn btn-secondary btn-sm" type="submit">Start meeting</button>
+                <button class="btn btn-secondary btn-sm action-btn" type="submit">Start meeting</button>
               </form>
               {% endif %}
               <form method="post" action="{{ url_for('company.desk_visit_check_out', visit_id=v.id) }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <button class="btn btn-ok btn-sm" type="submit">Check out</button>
+                <button class="btn btn-ok btn-sm action-btn" type="submit">Complete &amp; Check out</button>
               </form>
             </div>
           </td>
@@ -128,28 +164,29 @@
     <div class="section-head">
       <div>
         <h2 id="desk-arriving-title">Expected today ({{ desk.arriving|length }})</h2>
-        <p class="muted">Approved appointments for {{ desk.today_local.isoformat() }} not yet checked in. Look up their reference above or confirm arrival below.</p>
+        <p class="muted">Approved appointments for {{ desk.today_local|fmt_date }} not yet checked in. Look up their reference above or confirm arrival below.</p>
       </div>
     </div>
     {% if desk.arriving %}
     <div class="table-wrap"><table class="table">
-      <thead><tr><th>Time</th><th>Reference</th><th>Visitor</th><th>Department</th><th>Purpose</th><th>Actions</th></tr></thead>
+      <thead><tr><th>Time</th><th>Reference</th><th>Visitor</th><th>Department</th><th>Status</th><th>Purpose</th><th>Actions</th></tr></thead>
       <tbody>
       {% for a in desk.arriving %}
         <tr>
-          <td class="num"><strong>{{ a.start_time.strftime('%H:%M') }}</strong></td>
+          <td class="num"><strong>{{ a.start_time|fmt_time_12h }}</strong></td>
           <td class="num">{{ a.reference }}</td>
           <td>{{ a.visitor.full_name if a.visitor else 'Visitor' }}</td>
           <td>{{ a.department.name }}</td>
+          <td>{{ status_chip('Expected') }}</td>
           <td>{{ a.purpose }}</td>
           <td>
-            <div class="row-actions">
+            <div class="row-actions action-pair">
               <form method="post" action="{{ url_for('company.desk_check_in') }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <input type="hidden" name="reference" value="{{ a.reference }}">
-                <button class="btn btn-ok btn-sm" type="submit">Check in</button>
+                <button class="btn btn-ok btn-sm action-btn" type="submit">Check in</button>
               </form>
-              <a class="btn btn-secondary btn-sm" href="{{ url_for('company.appointment_detail', appt_id=a.id) }}">Details</a>
+              <a class="btn btn-secondary btn-sm action-btn" href="{{ url_for('company.appointment_detail', appt_id=a.id) }}">View details</a>
             </div>
           </td>
         </tr>

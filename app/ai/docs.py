@@ -65,8 +65,11 @@ HOSTLY_GUIDES: tuple[GuideEntry, ...] = (
         roles=(),
         keywords=("vacancy", "vacancies", "job", "jobs", "apply", "application", "general"),
         content=(
-            "You can browse published vacancies freely, then sign in or register as a visitor to apply "
-            "with a PDF or DOCX CV (up to 5 MB). Companies handle CVs privately; the assistant never accesses CVs."
+            "To apply for a vacancy: open Jobs, browse the published vacancies, select a vacancy and click View "
+            "to read its details. Click Apply on the vacancy page. You must sign in to your visitor account or "
+            "register as a visitor before applying; guest applications are not allowed. Upload your CV as a PDF "
+            "or DOCX file no larger than 5 MB, then submit your application. You can browse published vacancies "
+            "without signing in. Companies handle submitted CVs privately, and the AI assistant cannot access CV contents."
         ),
     ),
     GuideEntry(
@@ -97,7 +100,7 @@ HOSTLY_GUIDES: tuple[GuideEntry, ...] = (
         visibility_label="Role guide",
         audiences=("platform",),
         roles=("super_admin",),
-        keywords=("approve", "approval", "reject", "application", "company", "suspend", "models", "assistant"),
+        keywords=("approve", "approval", "reject", "review", "application", "applications", "company", "companies", "suspend", "models", "assistant"),
         content=(
             "Open Applications to review registration details and supporting documents, then Approve, "
             "Request information, or Reject with a mandatory reason. Company operational records remain isolated from platform views."

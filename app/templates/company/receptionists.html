@@ -1,20 +1,34 @@
 {% extends "layouts/workspace.html" %}
-{% from "components/macros.html" import field, flash_messages, empty_state %}
+{% from "components/macros.html" import field, select_field, flash_messages, empty_state %}
 {% block title %}Receptionists | {{ company_name }}{% endblock %}
 {% block content %}
 <div class="stack">
   <div>
     <h1>Receptionists</h1>
-    <p class="muted">Create and manage receptionist accounts directly with a login ID and temporary password. Receptionists must change their password at first sign-in and after any reset. Employees remain directory records, not sign-in accounts.</p>
+    <p class="muted">Create and manage receptionist accounts directly with a login ID and temporary password. Only a Company Admin can reset or regenerate a receptionist's password. Employees remain directory records, not sign-in accounts.</p>
   </div>
   {{ flash_messages() }}
+
+  {% if one_time_credentials %}
+  <section class="token-box stack" aria-live="polite" aria-labelledby="rec-creds-title">
+    <div>
+      <h2 id="rec-creds-title">{{ 'Receptionist credentials created' if one_time_credentials.mode == 'created' else 'New temporary receptionist password generated' }}</h2>
+      <p class="muted">Share these sign-in details securely with <strong>{{ one_time_credentials.full_name }}</strong> now. Hostly hashes passwords immediately and never displays this password again.</p>
+    </div>
+    <dl class="detail-list">
+      <dt>Company Code</dt><dd><code class="num">{{ one_time_credentials.company_code }}</code></dd>
+      <dt>Login ID</dt><dd><code class="num">{{ one_time_credentials.login_id }}</code></dd>
+      <dt>Temporary password</dt><dd><code class="token-url">{{ one_time_credentials.password }}</code></dd>
+    </dl>
+  </section>
+  {% endif %}
 
   {% if reset_target %}
   <section class="panel form-panel stack" aria-labelledby="reset-rec-title">
     <div class="section-head">
       <div>
         <h2 id="reset-rec-title">Reset password for {{ reset_target.full_name }}</h2>
-        <p class="muted">Login ID: <code>{{ reset_target.login_id }}</code>. Saving sets a new temporary password, ends all active sessions, and requires a password change at next sign-in.</p>
+        <p class="muted">Login ID: <code>{{ reset_target.login_id }}</code>. Saving invalidates the previous password immediately, ends active sessions, and displays the new temporary password once.</p>
       </div>
       <a class="btn btn-secondary btn-sm" href="{{ url_for('company.receptionists') }}">Cancel</a>
     </div>
@@ -39,6 +53,7 @@
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       {{ field('Full name', 'full_name', value=form.get('full_name', ''), error=errors.get('full_name', ''), required=True) }}
       {{ field('Login ID', 'login_id', value=form.get('login_id', ''), error=errors.get('login_id', ''), hint='3 to 32 characters: lowercase letters, numbers, ., _, or -.', autocomplete='off', required=True) }}
+      {{ select_field('Department (optional)', 'department_id', dept_options, form.get('department_id', ''), hint='Links this receptionist as an Employee record in the chosen active department.') }}
       {{ field('Password', 'password', type='password', error=errors.get('password', ''), hint='At least 12 characters.', autocomplete='new-password', required=True, password_toggle=True, input_id='create-rec-password') }}
       {{ field('Confirm password', 'confirm_password', type='password', error=errors.get('confirm_password', ''), autocomplete='new-password', required=True, password_toggle=True, input_id='create-rec-confirm-password') }}
       <div class="field">
@@ -54,17 +69,22 @@
 
   {% if rows %}
   <div class="table-wrap"><table class="table">
-    <thead><tr><th>Name</th><th>Login ID (sign-in)</th><th>Status</th><th>Recruitment</th><th>Last sign-in</th><th>Actions</th></tr></thead>
+    <thead><tr><th>Name</th><th>Login ID (sign-in)</th><th>Employee Dept</th><th>Status</th><th>Recruitment</th><th>Last sign-in</th><th>Actions</th></tr></thead>
     <tbody>
     {% for r in rows %}
+      {% set linked_emp = emp_map.get(r.id) %}
       <tr>
         <td><strong>{{ r.full_name }}</strong></td>
         <td><code>{{ r.login_id }}</code></td>
         <td>
-          <span class="chip chip-{{ 'approved' if r.status == 'active' else 'cancelled' }}">{{ r.status.title() }}</span>
-          {% if r.must_change_password and r.status == 'active' %}
-            <span class="chip chip-pending">Password change required</span>
+          {% if linked_emp %}
+            <a href="{{ url_for('directory.employee_detail', employee_id=linked_emp.id) }}">{{ linked_emp.department.name if linked_emp.department else 'Assigned' }}</a>
+          {% else %}
+            <span class="muted">Not linked</span>
           {% endif %}
+        </td>
+        <td>
+          <span class="chip chip-{{ 'approved' if r.status == 'active' else 'cancelled' }}">{{ r.status.title() }}</span>
         </td>
         <td>
           {% if r.can_manage_recruitment %}

@@ -138,7 +138,7 @@
         <button class="btn btn-secondary" type="submit">Start review</button>
       </form>
       {% endif %}
-      <form method="post" action="{{ url_for('platform.application_approve', application_id=application.id) }}">
+      <form method="post" action="{{ url_for('platform.application_approve', application_id=application.id) }}" data-confirm="Approve {{ company.display_name }} ({{ application.reference }}) and activate its company workspace?">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <button class="btn btn-ok" type="submit">Approve</button>
       </form>

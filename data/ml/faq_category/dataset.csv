@@ -1,0 +1,145 @@
+text,label
+How do I book an appointment with a company?,Appointments
+Can I reschedule my confirmed meeting to another day?,Appointments
+How can I cancel an appointment request before it happens?,Appointments
+Why did my pending appointment expire after 48 hours?,Appointments
+Where do I check available appointment time slots?,Appointments
+How do I know when reception approves my booking?,Appointments
+What is an APT reference code used for?,Appointments
+Can I book two appointments at the same time?,Appointments
+Does confirming an assistant card immediately schedule my slot?,Appointments
+Can I book across multiple companies using one account?,Appointments
+How early should I request a visit before the meeting date?,Appointments
+Can a receptionist suggest another slot using reschedule requested?,Appointments
+Where do I find cancelled or completed appointment history?,Appointments
+Does cancelling an appointment free the capacity slot right away?,Appointments
+How do I edit the purpose text of a pending appointment?,Appointments
+Can I check available slot counts per department online?,Appointments
+What happens if all slots for a time window are already full?,Appointments
+Are appointment reminders saved inside my visitor notification inbox?,Appointments
+Where do I find Harbor Works address and company code?,Company information
+How can I search active approved companies on Hostly?,Company information
+How does a new organisation register its company account?,Company information
+Where are public company logo and profile details displayed?,Company information
+How can I tell if a company is active and verified?,Company information
+Why does a suspended company not appear in public search?,Company information
+Where do I check a company's timezone before booking?,Company information
+How can a visitor find a company page by slug?,Company information
+What information appears on a public company landing page?,Company information
+Can an unapproved company appear on the public directory?,Company information
+How does company onboarding upload verification documents?,Company information
+Where do newly registered companies view their application review status?,Company information
+Can a rejected company sign in to review feedback and reapply?,Company information
+What company profile fields are shown on public company cards?,Company information
+How do companies upload a brand logo or banner cover image?,Company information
+Does Hostly publish a company's city and industry publicly?,Company information
+Can visitors filter public companies by keyword in search?,Company information
+Are inactive companies hidden from visitor booking entry points?,Company information
+Which departments are available at this company?,Departments
+How does department slot capacity limit concurrent bookings?,Departments
+Can a receptionist change required staff counts for departments?,Departments
+How are employees linked to active departments?,Departments
+Why can a department with active employees not be deactivated?,Departments
+Where do Company Admins add or deactivate departments?,Departments
+Do appointment bookings belong to a specific department?,Departments
+Can a visitor choose any active department during booking?,Departments
+How are department staffing targets counted separately?,Departments
+Who sets per-department concurrent slot limits?,Departments
+Why do department names remain unique within each company?,Departments
+Can receptionists view active departments without editing directory settings?,Departments
+Are employees able to log into Hostly as separate accounts?,Departments
+How does Hostly keep department records from different companies separate?,Departments
+What are the 12 predefined onboarding department options?,Departments
+Can inactive departments be chosen for new visitor appointments?,Departments
+How do admins reactivate a department or update its description?,Departments
+Where do staff search the employee directory by department?,Departments
+What are the company's opening and closing hours?,Working hours
+Is the office open on weekends or Saturdays?,Working hours
+Does the company close on listed public holidays?,Working hours
+Where can Company Admins configure weekly operating hours?,Working hours
+How long is each appointment time slot in minutes?,Working hours
+Why are no slots displayed for Sunday visits?,Working hours
+Can holidays override regular weekday opening hours?,Working hours
+Do receptionists see open days on their Today dashboard?,Working hours
+How are pending appointment expiry hours configured?,Working hours
+Why are times displayed in the company's local timezone?,Working hours
+Can a company set different opening times for Fridays?,Working hours
+Are afternoon breaks reflected when a day closes early?,Working hours
+What happens to slots when a company marks a weekday closed?,Working hours
+How far ahead can a company add holiday closures?,Working hours
+Do holidays block slot generation automatically on booking pages?,Working hours
+Who is authorised to edit company timezone and slot duration?,Working hours
+What default weekday hours apply before custom hours are saved?,Working hours
+Can slot duration be set to 30 or 60 minutes per company?,Working hours
+How do I apply for an open job vacancy?,Recruitment
+Can I browse published jobs without signing in?,Recruitment
+What CV file formats and size limits are enforced?,Recruitment
+Where do I track my submitted job application status?,Recruitment
+Are guest applications allowed for job vacancies?,Recruitment
+What is a general-interest CV submission?,Recruitment
+How long are CVs retained after an application closes?,Recruitment
+Who among staff is allowed to open submitted CVs?,Recruitment
+Can I submit another application after Not selected?,Recruitment
+Can a Company Admin edit recruitment vacancies directly?,Recruitment
+Where can I filter published vacancies across approved companies?,Recruitment
+Can I apply more than once to the same open job simultaneously?,Recruitment
+How do recruiters update an applicant from Received to Shortlisted?,Recruitment
+Are uploaded CV files stored outside the static public folder?,Recruitment
+What happens to a CV file after the 90-day closure period expires?,Recruitment
+Can visitors withdraw an active job application online?,Recruitment
+Where do receptionists receive permission to review job applications?,Recruitment
+Does hiring feedback trigger automated rejection notifications?,Recruitment
+How do I check in at reception using my APT reference?,Reception
+Can a walk-in visitor be logged at the reception desk?,Reception
+Are walk-ins linked automatically to global visitor accounts?,Reception
+How does reception mark meeting started and checked out?,Reception
+Do I need a QR pass when arriving at the lobby?,Reception
+Where do reception staff review today's approved arrivals?,Reception
+Can Company Admins approve or check in visitors at the desk?,Reception
+How does front desk lookup find an approved appointment?,Reception
+What happens when a visitor tries to check in twice?,Reception
+What happens if a receptionist denies a booking request?,Reception
+How does the desk avoid linking walk-in emails to visitor logins?,Reception
+Can a receptionist log both check-in and walk-in arrival on Today desk?,Reception
+When does an approved appointment transition to Completed?,Reception
+How does front desk mark a confirmed visitor as Not Attended?,Reception
+Can staff inspect full visit history across past dates?,Reception
+Does receptionist approval lock department slot capacity concurrently?,Reception
+What arrival information is shown before walking up to reception?,Reception
+Can receptionists view read-only employee details when seating guests?,Reception
+How do I create or sign in to a global visitor account?,Visitor guidance
+Can I use one visitor login across different companies?,Visitor guidance
+Where do visitors manage profile details and password changes?,Visitor guidance
+How do visitors receive updates on approved bookings?,Visitor guidance
+Where do visitors enter arrival instructions on their dashboard?,Visitor guidance
+Do visitors ever get access to company staff screens?,Visitor guidance
+How do I view past and upcoming visits in my portal?,Visitor guidance
+What should a visitor do if they forget their login password?,Visitor guidance
+Can visitors see private staff-only company knowledge items?,Visitor guidance
+Where do visitors park when visiting an approved site?,Visitor guidance
+How long does an assistant confirmation card stay valid for a visitor?,Visitor guidance
+Do visitors confirm actions manually before anything is booked?,Visitor guidance
+Can a visitor edit their phone number inside their global profile?,Visitor guidance
+Where do signed-in visitors browse unread notifications?,Visitor guidance
+Does visitor registration send external verification emails?,Visitor guidance
+How can visitors jump directly from assistant advice to Jobs?,Visitor guidance
+Are visitor chat histories stored separately from other visitors?,Visitor guidance
+Where on the dashboard can a visitor view submitted applications?,Visitor guidance
+What is Hostly and what problem does it solve?,General information
+How does Hostly keep tenant data strictly isolated?,General information
+What user roles exist on the Hostly SaaS platform?,General information
+Does Hostly separate Platform Manager and company logins?,General information
+Can the AI assistant access private applicant CV files?,General information
+How are password resets and one-time links secured?,General information
+Does Hostly record audit logs for important actions?,General information
+How do I contact platform support for general questions?,General information
+What security measures protect assistant conversations?,General information
+How long are visitor assistant chat histories retained?,General information
+Can public website visitors ask general questions safely?,General information
+Why do public chats stay stateless without saving history?,General information
+What happens if a company application is rejected?,General information
+How do Platform Managers review onboarding documents?,General information
+Does Hostly store payment cards or require paid plans?,General information
+Where can I read an overview of Hostly platform features?,General information
+Are company knowledge items filtered by visibility?,General information
+How does the platform enforce the monthly AI spending ceiling?,General information

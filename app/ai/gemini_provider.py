@@ -8,12 +8,14 @@ from google.genai import errors as genai_errors
 from google.genai import types
 
 from app.ai.gateway import (
+    ActionProposal,
     AssistantPrompt,
     GatewayResponse,
     ModelPricing,
     ProviderExecutionError,
     calculate_cost_inr,
 )
+from app.ai.multilingual import has_malayalam_script, localize_system_text
 
 MAX_PROMPT_CHARS = 18_000
 MAX_PASSAGE_CHARS = 1_500
@@ -91,10 +93,30 @@ class GeminiAIProvider:
             if self._model.startswith("gemini-3")
             else types.ThinkingConfig(thinking_budget=0)
         )
+        tools = None
+        afc = None
+        if prompt.available_tools:
+            declarations = [
+                types.FunctionDeclaration(
+                    name=str(spec["name"]),
+                    description=str(spec["description"]),
+                    parameters_json_schema=dict(spec["parameters"]),
+                )
+                for spec in prompt.available_tools
+            ]
+            tools = [types.Tool(function_declarations=declarations)]
+            afc = types.AutomaticFunctionCallingConfig(disable=True)
+        lang_rule = (
+            " Reply strictly in natural Malayalam Unicode script (മലയാളം). Never reply in Manglish or Romanized Malayalam."
+            if prompt.response_language == "ml"
+            else " Reply strictly in natural, grammatically correct English."
+        )
         return types.GenerateContentConfig(
-            system_instruction=prompt.system_instructions,
+            system_instruction=prompt.system_instructions + lang_rule,
             max_output_tokens=max(1, int(prompt.max_output_tokens)),
             thinking_config=thinking,
+            tools=tools,
+            automatic_function_calling=afc,
         )
 
     def _extract_verified_usage(self, response) -> tuple[int, int, Decimal]:
@@ -136,14 +158,12 @@ class GeminiAIProvider:
         return int(in_tok), billable_output, actual_cost
 
     def generate(self, prompt: AssistantPrompt) -> GatewayResponse:
-        if not prompt.retrieved_passages:
+        if not prompt.retrieved_passages and not prompt.available_tools:
             # Grounded no-match stays deterministic without spending tokens on ungrounded guesses.
             return GatewayResponse(
-                text=(
-                    "I could not find a reliable answer in the information I can use here. "
-                    "Please check the available pages or ask authorised staff for assistance."
-                ),
+                text=localize_system_text("no_match", prompt.response_language),
                 sources=[],
+                response_language=prompt.response_language,
                 input_tokens=0,
                 output_tokens=0,
                 cost_inr=Decimal("0.0000"),
@@ -196,6 +216,57 @@ class GeminiAIProvider:
             ) from exc
 
         in_tok, out_tok, actual_cost = self._extract_verified_usage(response)
+        function_calls = getattr(response, "function_calls", None) or ()
+        if function_calls:
+            if not prompt.available_tools:
+                raise ProviderExecutionError(
+                    "AI provider proposed an unauthorized tool call.",
+                    error_code="unauthorized_tool",
+                    actual_input_tokens=in_tok,
+                    actual_output_tokens=out_tok,
+                    actual_cost_inr=actual_cost,
+                )
+            if len(function_calls) > 1:
+                raise ProviderExecutionError(
+                    "AI provider proposed multiple actions in a single turn.",
+                    error_code="multiple_tool_calls",
+                    actual_input_tokens=in_tok,
+                    actual_output_tokens=out_tok,
+                    actual_cost_inr=actual_cost,
+                )
+            call = function_calls[0]
+            call_name = getattr(call, "name", None)
+            call_args = getattr(call, "args", None)
+            if not isinstance(call_name, str) or not call_name.strip():
+                raise ProviderExecutionError(
+                    "Invalid AI tool proposal.",
+                    error_code="invalid_tool_call",
+                    actual_input_tokens=in_tok,
+                    actual_output_tokens=out_tok,
+                    actual_cost_inr=actual_cost,
+                )
+            if call_args is None:
+                parsed_args: dict[str, object] = {}
+            elif isinstance(call_args, dict):
+                parsed_args = dict(call_args)
+            else:
+                raise ProviderExecutionError(
+                    "Malformed AI tool arguments.",
+                    error_code="invalid_tool_args",
+                    actual_input_tokens=in_tok,
+                    actual_output_tokens=out_tok,
+                    actual_cost_inr=actual_cost,
+                )
+            return GatewayResponse(
+                text="",
+                sources=[],
+                tool_call=ActionProposal(name=call_name.strip(), arguments=parsed_args),
+                response_language=prompt.response_language,
+                input_tokens=in_tok,
+                output_tokens=out_tok,
+                cost_inr=actual_cost,
+                provider_name="gemini",
+            )
 
         raw_text = getattr(response, "text", None)
         if not isinstance(raw_text, str):
@@ -233,6 +304,15 @@ class GeminiAIProvider:
                 actual_cost_inr=actual_cost,
             )
 
+        if prompt.response_language == "ml" and not has_malayalam_script(cleaned):
+            raise ProviderExecutionError(
+                "The AI provider did not respond in Malayalam script.",
+                error_code="language_mismatch",
+                actual_input_tokens=in_tok,
+                actual_output_tokens=out_tok,
+                actual_cost_inr=actual_cost,
+            )
+
         sources = [
             {"title": p.title, "visibility": p.visibility_label}
             for p in prompt.retrieved_passages[:2]
@@ -240,6 +320,7 @@ class GeminiAIProvider:
         return GatewayResponse(
             text=cleaned,
             sources=sources,
+            response_language=prompt.response_language,
             input_tokens=in_tok,
             output_tokens=out_tok,
             cost_inr=actual_cost,

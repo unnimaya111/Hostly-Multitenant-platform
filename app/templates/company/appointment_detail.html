@@ -6,9 +6,9 @@
   <div class="section-head">
     <div>
       <h1>Appointment {{ appt.reference }}</h1>
-      <p class="muted">{{ appt.department.name }} · {{ appt.scheduled_date.isoformat() }}, {{ appt.start_time.strftime('%H:%M') }} – {{ appt.end_time.strftime('%H:%M') }} ({{ company.timezone }})</p>
+      <p class="muted">{{ appt.department.name }} · {{ appt.scheduled_date|fmt_date }}, {{ appt.start_time|fmt_time_12h }} – {{ appt.end_time|fmt_time_12h }} ({{ company.timezone }})</p>
     </div>
-    {{ status_chip(appt.display_status) }}
+    {{ status_chip(appt.progress_status) }}
   </div>
   {{ flash_messages() }}
 
@@ -22,10 +22,17 @@
         <dt>Visitor phone</dt><dd>{{ appt.visitor.phone or 'Not provided' }}</dd>
         {% endif %}
         <dt>Department</dt><dd>{{ appt.department.name }}</dd>
-        <dt>Date &amp; time</dt><dd class="num">{{ appt.scheduled_date.isoformat() }} {{ appt.start_time.strftime('%H:%M') }} – {{ appt.end_time.strftime('%H:%M') }} ({{ company.timezone }})</dd>
+        <dt>Date &amp; time</dt><dd class="num">{{ appt.scheduled_date|fmt_date }}, {{ appt.start_time|fmt_time_12h }} – {{ appt.end_time|fmt_time_12h }} ({{ company.timezone }})</dd>
         <dt>Purpose</dt><dd>{{ appt.purpose }}</dd>
+        {% if sentiment_signal and sentiment_signal.status == 'ok' and not sentiment_signal.uncertain %}
+        <dt>Advisory tone (ML)</dt>
+        <dd>
+          {{ status_chip(sentiment_signal.label) }}
+          <span class="hint">Confidence {{ '%.0f'|format((sentiment_signal.confidence or 0) * 100) }}% ({{ sentiment_signal.model_version }}) · Advisory only; staff decision stays manual.</span>
+        </dd>
+        {% endif %}
         {% if appt.status == 'Pending' and appt.expires_at %}
-        <dt>Pending expires</dt><dd class="num">{{ when(appt.expires_at) }}</dd>
+        <dt>Pending expires</dt><dd class="num">{{ when_local(appt.expires_at) }} ({{ company.timezone }})</dd>
         {% endif %}
         {% if appt.decision_reason %}
         <dt>Decision note</dt><dd>{{ appt.decision_reason }}</dd>
@@ -35,20 +42,20 @@
       {% if is_receptionist %}
         <div class="stack">
           {% if appt.status == 'Pending' or appt.status == 'Approved' or appt.status == 'Reschedule Requested' %}
-          <div class="row-actions">
+          <div class="row-actions action-pair">
             {% if appt.status == 'Pending' %}
             <form method="post" action="{{ url_for('company.appointment_approve', appt_id=appt.id) }}">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-              <button class="btn btn-ok" type="submit">Approve request</button>
+              <button class="btn btn-ok action-btn" type="submit">Approve request</button>
             </form>
             {% endif %}
             {% if appt.status in ('Pending', 'Reschedule Requested') %}
-            <a class="btn btn-no" href="{{ url_for('company.appointment_reject', appt_id=appt.id) }}">Reject request</a>
+            <a class="btn btn-no action-btn" href="{{ url_for('company.appointment_reject', appt_id=appt.id) }}">Reject request</a>
             {% endif %}
             {% if appt.status == 'Approved' and not visit %}
             <form method="post" action="{{ url_for('company.appointment_not_attended', appt_id=appt.id) }}" data-confirm="Mark {{ appt.reference }} as Not Attended?">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-              <button class="btn btn-secondary" type="submit">Mark Not Attended</button>
+              <button class="btn btn-secondary action-btn" type="submit">Mark Not Attended</button>
             </form>
             {% endif %}
           </div>
@@ -58,7 +65,7 @@
           <form method="post" action="{{ url_for('company.appointment_reschedule', appt_id=appt.id) }}" class="stack" novalidate>
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             {{ textarea_field('Request reschedule from visitor', 'reason', rows=2, hint='Explain why another slot is needed or suggest preferred times.', error=reschedule_error or '', required=True) }}
-            <div><button class="btn btn-secondary" type="submit">Send reschedule request</button></div>
+            <div class="row-actions action-pair"><button class="btn btn-secondary action-btn" type="submit">Send reschedule request</button></div>
           </form>
           {% endif %}
         </div>
@@ -75,9 +82,23 @@
         <dt>Meeting started</dt><dd class="num">{{ when_local(visit.meeting_started_at) }}</dd>
         {% endif %}
         {% if visit.checked_out_at %}
-        <dt>Checked out</dt><dd class="num">{{ when_local(visit.checked_out_at) }}</dd>
+        <dt>Completed &amp; checked out</dt><dd class="num">{{ when_local(visit.checked_out_at) }}</dd>
         {% endif %}
       </dl>
+      {% if is_receptionist and not visit.checked_out_at %}
+      <div class="row-actions action-pair">
+        {% if visit.status == 'checked_in' %}
+        <form method="post" action="{{ url_for('company.desk_visit_start_meeting', visit_id=visit.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="btn btn-secondary action-btn" type="submit">Start meeting</button>
+        </form>
+        {% endif %}
+        <form method="post" action="{{ url_for('company.desk_visit_check_out', visit_id=visit.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="btn btn-ok action-btn" type="submit">Complete &amp; Check out</button>
+        </form>
+      </div>
+      {% endif %}
       {% endif %}
 
       <div><a class="btn btn-secondary btn-sm" href="{{ url_for('company.appointments_list') }}">Back to appointments</a></div>

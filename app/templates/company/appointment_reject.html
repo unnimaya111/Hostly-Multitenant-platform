@@ -5,7 +5,7 @@
 <div class="stack">
   <div>
     <h1>Reject appointment {{ appt.reference }}</h1>
-    <p class="muted">{{ appt.visitor.full_name if appt.visitor else 'Visitor' }} · {{ appt.department.name }} · {{ appt.scheduled_date.isoformat() }} at {{ appt.start_time.strftime('%H:%M') }} ({{ company.timezone }})</p>
+    <p class="muted">{{ appt.visitor.full_name if appt.visitor else 'Visitor' }} · {{ appt.department.name }} · {{ appt.scheduled_date|fmt_date }} at {{ appt.start_time|fmt_time_12h }} ({{ company.timezone }})</p>
   </div>
 
   <section class="panel form-panel stack">

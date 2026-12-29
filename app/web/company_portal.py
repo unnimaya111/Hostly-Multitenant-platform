@@ -1,20 +1,22 @@
 """Company Portal: staff sign-in, receptionist management, D3 activation/resets, and password change."""
-from datetime import UTC, datetime
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from datetime import UTC, date, datetime, timedelta
 
 from flask import (
     Blueprint,
     abort,
     flash,
     g,
+    jsonify,
     make_response,
     redirect,
     render_template,
     request,
     send_file,
+    session,
     url_for,
 )
 from sqlalchemy import func, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import joinedload
 
 from app.ai.context import resolve_assistant_context
@@ -28,10 +30,11 @@ from app.ai.service import (
     update_knowledge_item,
 )
 from app.extensions import db, limiter
+from app.ml.inference import predict_sentiment
 from app.models.accounts import AccountStatus, StaffRole, StaffUser, TokenPurpose
 from app.models.appointments import Appointment, AppointmentStatus
 from app.models.assistant import AssistantScope, KnowledgeVisibility
-from app.models.base import utcnow
+from app.models.communication import CommunicationChannel
 from app.models.company import ApplicationReview, CompanyStatus, ReviewAction
 from app.models.directory import Department, Employee
 from app.models.recruitment import RecruitmentApplicationStatus, VacancyStatus
@@ -55,7 +58,9 @@ from app.security.tenancy import resolve_company
 from app.services import (
     appointments,
     audit,
+    communication,
     directory,
+    locations,
     onboarding,
     recruitment,
     scheduling,
@@ -64,6 +69,14 @@ from app.services import (
 )
 from app.services.directory import parse_uuid
 from app.services.onboarding import status_summary
+from app.services.timefmt import (
+    DEFAULT_DISPLAY_TIMEZONE,
+    _resolve_tz,
+    format_date_readable,
+    format_date_short,
+    format_datetime_12h,
+    format_friendly_datetime,
+)
 
 GENERIC_LOGIN_ERROR = (
     "The company code, credentials, or sign-in option is not correct, "
@@ -106,7 +119,7 @@ def login():
     if user is not None:
         if company.status != CompanyStatus.ACTIVE.value:
             return redirect(url_for("company.onboarding_dashboard"))
-        if getattr(user, "must_change_password", False):
+        if user.role == StaffRole.COMPANY_ADMIN.value and getattr(user, "must_change_password", False):
             return redirect(url_for("company.change_password"))
         return redirect(url_for(HOME[user.role]))
     status = status_summary(company)
@@ -245,7 +258,10 @@ def login():
                     db.session.commit()
                     if company.status != CompanyStatus.ACTIVE.value:
                         dest = url_for("company.onboarding_dashboard")
-                    elif getattr(account, "must_change_password", False):
+                    elif (
+                        account.role == StaffRole.COMPANY_ADMIN.value
+                        and getattr(account, "must_change_password", False)
+                    ):
                         dest = url_for("company.change_password")
                     else:
                         dest = url_for(HOME[account.role])
@@ -311,6 +327,16 @@ def onboarding_logout():
     return response
 
 
+def _empty_bell_ctx() -> dict:
+    return {
+        "unread_count": 0,
+        "items": [],
+        "can_mark_read": False,
+        "mark_all_url": None,
+        "next_url": None,
+    }
+
+
 def _onboarding_context() -> dict:
     return {
         "nav_items": [
@@ -326,6 +352,7 @@ def _onboarding_context() -> dict:
         "user_role": g.staff_user.role_label,
         "logout_url": url_for("company.onboarding_logout"),
         "company_name": g.company.display_name,
+        "bell_ctx": _empty_bell_ctx(),
     }
 
 
@@ -399,26 +426,47 @@ def onboarding_complete():
         return redirect(url_for("company.onboarding_dashboard"))
     errors = {}
     staffing_rows = [{"department": "", "employees_needed": 0}]
+    custom_departments: list[str] = []
+    custom_dept_input = ""
+    custom_dept_error = ""
     if request.method == "POST":
         form = dict(request.form)
         staff_action = request.form.get("staff_action", "").strip()
+        selected_country = (form.get("country") or "").strip()
+        selected_state = (form.get("state_region") or "").strip()
         if staff_action:
-            staffing_rows = directory.apply_staffing_row_action(
-                directory.extract_raw_staffing_rows(request.form), staff_action
-            )
+            staffing_rows = directory.extract_raw_staffing_rows(request.form)
+            if staff_action == "add_custom" or staff_action.startswith("remove_custom:"):
+                custom_departments, custom_dept_input, custom_dept_error = directory.apply_custom_department_action(
+                    request.form, staffing_rows, staff_action
+                )
+            else:
+                staffing_rows = directory.apply_staffing_row_action(staffing_rows, staff_action)
+                custom_departments = directory.extract_custom_departments(request.form)
+                custom_dept_input = (form.get("custom_dept_input") or "").strip()
             return render_template(
                 "company/onboarding_complete.html",
                 company=company,
+                admin_email=g.staff_user.email,
                 form=form,
                 staffing_rows=staffing_rows,
+                custom_departments=custom_departments,
+                custom_dept_input=custom_dept_input,
+                custom_dept_error=custom_dept_error,
                 departments_list=onboarding.PREDEFINED_DEPARTMENTS,
                 type_options=onboarding.COMPANY_TYPE_OPTIONS,
                 industry_options=onboarding.INDUSTRY_OPTIONS,
+                country_options=locations.country_options(),
+                state_options=locations.state_options(selected_country),
+                city_options=locations.city_options(selected_country, selected_state),
+                locations_url=url_for("public.location_options"),
                 errors={},
                 **_onboarding_context(),
             )
         if request.form.getlist("staff_dept"):
             staffing_rows = directory.extract_raw_staffing_rows(request.form)
+        custom_departments = directory.extract_custom_departments(request.form)
+        custom_dept_input = (form.get("custom_dept_input") or "").strip()
         result, errors = onboarding.submit_detailed_application(
             company,
             g.staff_user,
@@ -433,20 +481,30 @@ def onboarding_complete():
                 "success",
             )
             return redirect(url_for("company.onboarding_dashboard"))
+        custom_dept_error = errors.get("custom_dept", "")
     else:
         form = {
             "legal_name": company.legal_name,
             "display_name": company.display_name,
-            "rep_email": g.staff_user.email,
         }
+    selected_country = (form.get("country") or "").strip()
+    selected_state = (form.get("state_region") or "").strip()
     return render_template(
         "company/onboarding_complete.html",
         company=company,
+        admin_email=g.staff_user.email,
         form=form,
         staffing_rows=staffing_rows,
+        custom_departments=custom_departments,
+        custom_dept_input=custom_dept_input,
+        custom_dept_error=custom_dept_error,
         departments_list=onboarding.PREDEFINED_DEPARTMENTS,
         type_options=onboarding.COMPANY_TYPE_OPTIONS,
         industry_options=onboarding.INDUSTRY_OPTIONS,
+        country_options=locations.country_options(),
+        state_options=locations.state_options(selected_country),
+        city_options=locations.city_options(selected_country, selected_state),
+        locations_url=url_for("public.location_options"),
         errors=errors,
         **_onboarding_context(),
     ), (422 if errors else 200)
@@ -457,46 +515,107 @@ def workspace_context(active: str) -> dict:
     user = g.staff_user
     if user.role == StaffRole.COMPANY_ADMIN.value:
         nav = [
-            {"group": "Daily work", "key": "overview", "label": "Overview", "href": url_for("company.admin_home")},
-            {"group": "Daily work", "key": "appointments", "label": "Appointments", "href": url_for("company.appointments_list")},
-            {"group": "Daily work", "key": "visits", "label": "Visit history", "href": url_for("company.visits_history")},
-            {"group": "Daily work", "key": "recruitment", "label": "Recruitment", "href": url_for("company.recruitment_home")},
-            {"group": "Directory", "key": "departments", "label": "Departments", "href": url_for("directory.departments")},
-            {"group": "Directory", "key": "employees", "label": "Employees", "href": url_for("directory.employees")},
-            {"group": "Directory", "key": "staffing", "label": "Staffing", "href": url_for("company.staffing")},
-            {"group": "Directory", "key": "receptionists", "label": "Receptionists", "href": url_for("company.receptionists")},
-            {"group": "Setup", "key": "hours", "label": "Hours & holidays", "href": url_for("company.hours")},
-            {"group": "Setup", "key": "knowledge", "label": "Knowledge", "href": url_for("company.knowledge_list")},
-            {"group": "Setup", "key": "password", "label": "Password", "href": url_for("company.change_password")},
+            {"group": "", "key": "overview", "label": "Dashboard", "href": url_for("company.admin_home")},
+            {"group": "", "key": "recruitment", "label": "Recruitment", "href": url_for("company.recruitment_home")},
+            {"group": "", "key": "departments", "label": "Employees & Departments", "href": url_for("directory.departments")},
+            {"group": "", "key": "hours", "label": "Hours & holidays", "href": url_for("company.hours")},
+            {"group": "", "key": "admin_chats", "label": "Chat history", "href": url_for("company.admin_chats")},
         ]
     else:
         nav = [
-            {"group": "Daily work", "key": "today", "label": "Today", "href": url_for("company.reception_home")},
-            {"group": "Daily work", "key": "desk", "label": "Reception desk", "href": url_for("company.desk")},
-            {"group": "Daily work", "key": "appointments", "label": "Appointments", "href": url_for("company.appointments_list")},
-            {"group": "Daily work", "key": "visits", "label": "Visit history", "href": url_for("company.visits_history")},
+            {"group": "", "key": "desk", "label": "Reception desk", "href": url_for("company.desk")},
+            {"group": "", "key": "appointments", "label": "Appointments", "href": url_for("company.appointments_list")},
+            {"group": "", "key": "reception_chats", "label": "Chat history", "href": url_for("company.reception_chats")},
         ]
-        if user.has_recruitment_access:
-            nav.append(
-                {"group": "Daily work", "key": "recruitment", "label": "Recruitment", "href": url_for("company.recruitment_home")}
-            )
-        nav.extend([
-            {"group": "Directory", "key": "reception_departments", "label": "Departments", "href": url_for("company.reception_departments")},
-            {"group": "Directory", "key": "reception_employees", "label": "Employees", "href": url_for("company.reception_employees")},
-            {"group": "Setup", "key": "password", "label": "Password", "href": url_for("company.change_password")},
-        ])
+    bell = _empty_bell_ctx()
+    try:
+        feed = communication.build_conversations_feed(
+            user.role,
+            staff_user=user,
+            company=g.company,
+            seen_map=session.get("seen_threads"),
+        )
+        home_ep = "company.admin_home" if user.role == StaffRole.COMPANY_ADMIN.value else "company.desk"
+        unread_items = [
+            {
+                "id": t["id"],
+                "thread_id": t["id"],
+                "title": f"New message · {t.get('title') or t.get('subject') or 'Conversation'}",
+                "message": t.get("preview") or "Unread message in Conversations.",
+                "created_label": t.get("last_message_at") or "",
+                "is_read": False,
+                "href": url_for(
+                    home_ep,
+                    slug=g.company.slug,
+                    open_conversations="1",
+                    thread=t["id"],
+                    channel=t.get("channel_type") or "",
+                ),
+                "mark_read_url": None,
+            }
+            for t in feed.get("threads", [])
+            if t.get("unread")
+        ]
+        offer_bell_items: list[dict] = []
+        if user.role == StaffRole.COMPANY_ADMIN.value or user.has_recruitment_access:
+            for n in recruitment.list_offer_decision_notices(g.company.id, limit=5):
+                app_id_val = n.get("application_id")
+                offer_bell_items.append(
+                    {
+                        "id": f"offer-{n.get('reference')}",
+                        "thread_id": None,
+                        "title": f"Offer {str(n.get('decision_label') or '').lower()}",
+                        "message": f"{n.get('applicant_name')} · {n.get('vacancy_title')} ({n.get('department_name')})",
+                        "created_label": _when(n.get("created_at")),
+                        "is_read": False,
+                        "href": (
+                            url_for("company.recruitment_application_detail", application_id=app_id_val)
+                            if app_id_val
+                            else url_for("company.recruitment_home", tab="applications", q=n.get("reference"))
+                        ),
+                        "mark_read_url": None,
+                    }
+                )
+        all_bell = unread_items + offer_bell_items
+        bell = {
+            "unread_count": len(all_bell),
+            "items": all_bell[:10],
+            "can_mark_read": False,
+            "mark_all_url": None,
+            "next_url": None,
+        }
+    except (SQLAlchemyError, RuntimeError, ValueError, LookupError):
+        bell = _empty_bell_ctx()
     return {
         "nav_items": nav,
         "active": active,
         "user_name": user.full_name,
         "user_role": user.role_label,
+        "account_url": url_for("company.change_password") if user.role == StaffRole.COMPANY_ADMIN.value else "",
         "logout_url": url_for("company.logout"),
         "company_name": g.company.display_name,
+        "bell_ctx": bell,
     }
 
 
 def _when(moment) -> str:
-    return moment.astimezone(UTC).strftime("%d %b %Y, %H:%M UTC") if moment else "—"
+    company = getattr(g, "company", None)
+    tz = (
+        company.timezone
+        if (company is not None and company.status == CompanyStatus.ACTIVE.value)
+        else DEFAULT_DISPLAY_TIMEZONE
+    )
+    return format_friendly_datetime(moment, tz, include_tz=True)
+
+
+def _when_exact(moment) -> str:
+    company = getattr(g, "company", None)
+    tz = (
+        company.timezone
+        if (company is not None and company.status == CompanyStatus.ACTIVE.value)
+        else DEFAULT_DISPLAY_TIMEZONE
+    )
+    return format_datetime_12h(moment, tz, include_tz=True)
 
 
 @bp.get("/app/overview")
@@ -516,6 +635,14 @@ def admin_home():
     emp_active = db.session.execute(
         select(func.count(Employee.id)).where(Employee.company_id == cid, Employee.is_active.is_(True))
     ).scalar_one()
+    manual_headcount = (
+        db.session.scalar(
+            select(func.coalesce(func.sum(Department.manual_employee_count), 0)).where(
+                Department.company_id == cid
+            )
+        )
+        or 0
+    )
     rec_total = db.session.execute(
         select(func.count(StaffUser.id)).where(
             StaffUser.company_id == cid, StaffUser.role == StaffRole.RECEPTIONIST.value
@@ -541,9 +668,45 @@ def admin_home():
         )
         or 0
     )
+    today_local = datetime.now(UTC).astimezone(_resolve_tz(g.company.timezone)).date()
+    upcoming_appts = list(
+        db.session.scalars(
+            select(Appointment)
+            .options(joinedload(Appointment.department), joinedload(Appointment.visitor))
+            .where(
+                Appointment.company_id == cid,
+                Appointment.scheduled_date >= today_local,
+                Appointment.status.in_(
+                    (AppointmentStatus.PENDING.value, AppointmentStatus.APPROVED.value)
+                ),
+            )
+            .order_by(Appointment.starts_at.asc())
+            .limit(5)
+        ).all()
+    )
+    recent_audit_rows = list(
+        db.session.scalars(
+            select(AuditLog)
+            .where(AuditLog.company_id == cid)
+            .order_by(AuditLog.created_at.desc())
+            .limit(5)
+        ).all()
+    )
+    recent_activity = [
+        {
+            "label": audit.humanize_audit_action(row.action),
+            "reference": (row.detail or {}).get("reference"),
+            "when": _when(row.created_at),
+            "when_exact": _when_exact(row.created_at),
+        }
+        for row in recent_audit_rows
+    ]
+    rec_overview = recruitment.company_overview_counts(cid)
     staffing_rows = directory.list_staffing_rows(g.company)
     if len(staffing_rows) == 1 and not staffing_rows[0]["department"]:
         staffing_rows = []
+    schedule_summary = scheduling.company_schedule_summary(g.company)
+    offer_notices = recruitment.list_offer_decision_notices(cid)
     return render_template(
         "company/home.html",
         page_title=f"{g.company.display_name} overview",
@@ -553,6 +716,7 @@ def admin_home():
         counts={
             "dept_total": dept_total,
             "dept_active": dept_active,
+            "manual_headcount": int(manual_headcount),
             "emp_total": emp_total,
             "emp_active": emp_active,
             "rec_total": rec_total,
@@ -560,8 +724,16 @@ def admin_home():
             "rec_pending": 0,
             "appt_total": int(appt_total),
             "appt_pending": int(appt_pending),
+            "vac_published": rec_overview["vac_published"],
+            "vac_draft": rec_overview["vac_draft"],
+            "app_total": rec_overview["app_total"],
         },
+        pipeline_counts=rec_overview["stage_counts"],
+        upcoming_appts=upcoming_appts,
+        recent_activity=recent_activity,
         staffing_rows=staffing_rows,
+        schedule=schedule_summary,
+        offer_notices=offer_notices,
         when=_when,
         **workspace_context("overview"),
     )
@@ -576,14 +748,10 @@ def reception_home():
             Department.company_id == cid, Department.is_active.is_(True)
         )
     ).scalar_one()
-    emp_active = directory.active_employee_count(cid)
-    hours_grid = scheduling.list_hours_grid(g.company)
-    open_days = sum(1 for row in hours_grid if row["is_open"])
-    holiday_count = len(scheduling.list_holidays(cid))
-    try:
-        today_local = utcnow().astimezone(ZoneInfo(g.company.timezone or "UTC")).date()
-    except ZoneInfoNotFoundError:
-        today_local = datetime.now(UTC).date()
+    schedule_summary = scheduling.company_schedule_summary(g.company)
+    open_days = schedule_summary["open_days"]
+    holiday_count = schedule_summary["holiday_count"]
+    today_local = schedule_summary["today_local"]
     pending_count = (
         db.session.scalar(
             select(func.count(Appointment.id)).where(
@@ -618,24 +786,53 @@ def reception_home():
             .limit(8)
         ).all()
     )
+    appointments.attach_visit_progress(cid, today_approved)
+    desk_data = visits.desk_operational_data(g.company)
+    can_manage_recruitment = bool(g.staff_user.has_recruitment_access)
+    rec_attention = None
+    offer_notices = []
+    if can_manage_recruitment:
+        rec_overview = recruitment.company_overview_counts(cid)
+        stages = rec_overview["stage_counts"]
+        rec_attention = int(stages.get(RecruitmentApplicationStatus.RECEIVED.value, 0)) + int(
+            stages.get(RecruitmentApplicationStatus.IN_REVIEW.value, 0)
+        )
+        offer_notices = recruitment.list_offer_decision_notices(cid, limit=6)
+    today_hours_row = schedule_summary["hours_grid"][today_local.weekday()]
     return render_template(
         "company/home.html",
         page_title="Today",
         company=g.company,
         application=None,
         is_admin=False,
+        can_manage_recruitment=can_manage_recruitment,
         counts={
             "dept_active": dept_active,
-            "emp_active": emp_active,
             "open_days": open_days,
             "holiday_count": holiday_count,
             "pending_appts": int(pending_count),
             "today_approved": len(today_approved),
+            "today_appointments": desk_data["scheduled_today_total"],
+            "ongoing_visits": len(desk_data["inside"]),
+            "completed_today": desk_data["completed_today"],
+            "walkins_today": desk_data["walkins_today"],
+            "rec_attention": rec_attention,
         },
         pending_appointments=pending_appointments,
         today_approved=today_approved,
+        desk_inside=desk_data["inside"],
+        recent_completed=desk_data["recent_history"][:5],
+        hours_grid=schedule_summary["hours_grid"],
+        today_hours_row=today_hours_row,
+        today_local=today_local,
+        upcoming_holidays=schedule_summary["upcoming_holidays"],
+        sunday_closed=schedule_summary["sunday_closed"],
+        close_second_saturdays=schedule_summary["close_second_saturdays"],
+        schedule=schedule_summary,
+        offer_notices=offer_notices,
         staffing_rows=[],
         when=_when,
+        when_local=_when_local,
         **workspace_context("today"),
     )
 
@@ -651,32 +848,327 @@ def reception_departments():
     )
 
 
-@bp.get("/app/reception/employees")
+@bp.get("/app/reception/schedule")
 @staff_required(StaffRole.RECEPTIONIST.value)
-def reception_employees():
-    q = directory.clean_filter(request.args.get("q"))
-    raw_status = request.args.get("status")
-    status = directory.clean_status(raw_status) if raw_status is not None else "active"
-    department_id = directory.parse_uuid(request.args.get("department"))
-    page = request.args.get("page", type=int) or 1
-    rows, _total, page, pages = directory.list_employees(
-        g.company.id, q, department_id, status, page
-    )
-    active_count = directory.active_employee_count(g.company.id)
+def reception_schedule():
+    schedule_summary = scheduling.company_schedule_summary(g.company)
+    today_local = schedule_summary["today_local"]
     return render_template(
-        "company/reception_employees.html",
-        rows=rows,
-        active_employees_count=active_count,
-        page=page,
-        pages=pages,
-        q=q,
-        status=status,
-        department=str(department_id) if department_id else "",
-        department_options=[("", "All departments")]
-        + [(str(d.id), d.name) for d in directory.all_departments(g.company.id)],
-        filtered=bool(q or department_id or status != "active"),
-        **workspace_context("reception_employees"),
+        "company/reception_schedule.html",
+        company=g.company,
+        schedule=schedule_summary,
+        hours_grid=schedule_summary["hours_grid"],
+        today_hours_row=schedule_summary["today_hours_row"],
+        today_local=today_local,
+        today_is_closed=schedule_summary["today_is_closed"],
+        **workspace_context("reception_schedule"),
     )
+
+
+@bp.get("/app/reception/chats")
+@staff_required(StaffRole.RECEPTIONIST.value)
+def reception_chats():
+    channel = (request.args.get("channel") or CommunicationChannel.VISITOR_RECEPTION.value).strip()
+    if channel not in (
+        CommunicationChannel.VISITOR_RECEPTION.value,
+        CommunicationChannel.RECEPTION_ADMIN.value,
+    ):
+        channel = CommunicationChannel.VISITOR_RECEPTION.value
+    visitor_threads = communication.list_staff_threads(
+        g.company, g.staff_user, channel_type=CommunicationChannel.VISITOR_RECEPTION.value
+    )
+    admin_threads = communication.list_staff_threads(
+        g.company, g.staff_user, channel_type=CommunicationChannel.RECEPTION_ADMIN.value
+    )
+    pool = admin_threads if channel == CommunicationChannel.RECEPTION_ADMIN.value else visitor_threads
+    selected_id = parse_uuid(request.args.get("thread"))
+    selected_thread = (
+        next((t for t in pool if t.id == selected_id), None)
+        if selected_id
+        else None
+    )
+    return render_template(
+        "company/reception_chats.html",
+        company=g.company,
+        channel=channel,
+        visitor_threads=visitor_threads,
+        admin_threads=admin_threads,
+        selected_thread=selected_thread,
+        when=_when,
+        **workspace_context("reception_chats"),
+    )
+
+
+@bp.get("/app/messages")
+@staff_required()
+def admin_messages():
+    """Legacy Messages URL redirects cleanly to Assistant -> Conversations."""
+    home_ep = (
+        "company.admin_home"
+        if g.staff_user.role == StaffRole.COMPANY_ADMIN.value
+        else "company.reception_home"
+    )
+    return redirect(
+        url_for(
+            home_ep,
+            open_conversations="1",
+            thread=(request.args.get("thread") or None),
+            channel=(request.args.get("channel") or None),
+        )
+    )
+
+
+@bp.get("/app/chats")
+@staff_required(StaffRole.COMPANY_ADMIN.value)
+def admin_chats():
+    """Read-only Chat history for Company Admin."""
+    channel = (request.args.get("channel") or CommunicationChannel.RECEPTION_ADMIN.value).strip()
+    if channel not in (
+        CommunicationChannel.RECEPTION_ADMIN.value,
+        CommunicationChannel.COMPANY_PLATFORM.value,
+    ):
+        channel = CommunicationChannel.RECEPTION_ADMIN.value
+    reception_threads = communication.list_staff_threads(
+        g.company, g.staff_user, channel_type=CommunicationChannel.RECEPTION_ADMIN.value
+    )
+    platform_threads = communication.list_staff_threads(
+        g.company, g.staff_user, channel_type=CommunicationChannel.COMPANY_PLATFORM.value
+    )
+    pool = (
+        platform_threads
+        if channel == CommunicationChannel.COMPANY_PLATFORM.value
+        else reception_threads
+    )
+    selected_id = parse_uuid(request.args.get("thread"))
+    selected_thread = (
+        next((t for t in pool if t.id == selected_id), None)
+        if selected_id
+        else None
+    )
+    return render_template(
+        "company/admin_messages.html",
+        company=g.company,
+        channel=channel,
+        reception_threads=reception_threads,
+        platform_threads=platform_threads,
+        selected_thread=selected_thread,
+        when=_when,
+        **workspace_context("admin_chats"),
+    )
+
+
+@bp.get("/app/messages/feed")
+@staff_required()
+def messages_feed():
+    feed = communication.build_conversations_feed(
+        g.staff_user.role,
+        staff_user=g.staff_user,
+        company=g.company,
+        seen_map=session.get("seen_threads"),
+    )
+    return staff_accounts.no_store(make_response(jsonify(feed), 200))
+
+
+@bp.get("/app/messages/unread")
+@staff_required()
+def messages_unread():
+    unread = communication.count_unread_for_actor(
+        g.staff_user.role,
+        staff_user=g.staff_user,
+        company=g.company,
+        seen_map=session.get("seen_threads"),
+    )
+    return staff_accounts.no_store(make_response(jsonify(unread=unread), 200))
+
+
+@bp.get("/app/messages/<uuid:thread_id>")
+@staff_required()
+def messages_thread(thread_id):
+    thread = communication.get_staff_thread(g.company, g.staff_user, thread_id)
+    if thread is None:
+        return staff_accounts.no_store(make_response(jsonify(error="Conversation not found."), 404))
+    session["seen_threads"] = communication.mark_thread_seen_in_map(
+        session.get("seen_threads"), thread, viewer_role=g.staff_user.role
+    )
+    hist = (
+        url_for("company.reception_chats", channel=thread.channel_type, thread=thread.id)
+        if g.staff_user.role == StaffRole.RECEPTIONIST.value
+        else url_for("company.admin_chats", channel=thread.channel_type, thread=thread.id)
+    )
+    data = communication._serialize_feed_thread(
+        thread,
+        viewer_role=g.staff_user.role,
+        tz_name=g.company.timezone or DEFAULT_DISPLAY_TIMEZONE,
+        seen_map=session.get("seen_threads"),
+        detail_url=url_for("company.messages_thread", thread_id=thread.id),
+        reply_url=url_for("company.messages_reply", thread_id=thread.id),
+        close_url=url_for("company.messages_close", thread_id=thread.id),
+        history_url=hist,
+    )
+    return staff_accounts.no_store(make_response(jsonify(thread=data), 200))
+
+
+@bp.post("/app/messages/start")
+@staff_required()
+def messages_start():
+    is_json = request.is_json or "application/json" in (request.headers.get("Accept") or "").lower()
+    src = (request.get_json(silent=True) or {}) if request.is_json else request.form
+    channel_type = (src.get("channel_type") or "").strip()
+    if not channel_type and g.staff_user.role == StaffRole.RECEPTIONIST.value:
+        channel_type = CommunicationChannel.RECEPTION_ADMIN.value
+    thread, err = communication.start_staff_thread(
+        g.company,
+        g.staff_user,
+        channel_type=channel_type,
+        message_text=src.get("message"),
+        subject=src.get("subject"),
+    )
+    dest = (
+        url_for("company.admin_chats", channel=channel_type)
+        if g.staff_user.role == StaffRole.COMPANY_ADMIN.value
+        else url_for("company.reception_chats", channel=channel_type)
+    )
+    if err or thread is None:
+        code = 403 if "authorised" in (err or "").lower() else (422 if is_json else 302)
+        if is_json:
+            return staff_accounts.no_store(make_response(jsonify(error=err or "Unable to send message."), code))
+        flash(err or "Unable to send message.", "error")
+        return redirect(dest), code
+    session["seen_threads"] = communication.mark_thread_seen_in_map(
+        session.get("seen_threads"), thread, viewer_role=g.staff_user.role
+    )
+    if is_json:
+        hist = (
+            url_for("company.reception_chats", channel=thread.channel_type, thread=thread.id)
+            if g.staff_user.role == StaffRole.RECEPTIONIST.value
+            else url_for("company.admin_chats", channel=thread.channel_type, thread=thread.id)
+        )
+        data = communication._serialize_feed_thread(
+            thread,
+            viewer_role=g.staff_user.role,
+            tz_name=g.company.timezone or DEFAULT_DISPLAY_TIMEZONE,
+            seen_map=session.get("seen_threads"),
+            detail_url=url_for("company.messages_thread", thread_id=thread.id),
+            reply_url=url_for("company.messages_reply", thread_id=thread.id),
+            close_url=url_for("company.messages_close", thread_id=thread.id),
+            history_url=hist,
+        )
+        return staff_accounts.no_store(make_response(jsonify(thread=data), 201))
+    flash("Message sent.", "success")
+    if g.staff_user.role == StaffRole.COMPANY_ADMIN.value:
+        return redirect(url_for("company.admin_chats", channel=channel_type, thread=thread.id))
+    return redirect(url_for("company.reception_chats", channel=channel_type, thread=thread.id))
+
+
+@bp.post("/app/messages/<uuid:thread_id>/reply")
+@staff_required()
+def messages_reply(thread_id):
+    is_json = request.is_json or "application/json" in (request.headers.get("Accept") or "").lower()
+    src = (request.get_json(silent=True) or {}) if request.is_json else request.form
+    existing = communication.get_staff_thread(g.company, g.staff_user, thread_id)
+    if existing is None:
+        if is_json:
+            return staff_accounts.no_store(make_response(jsonify(error="Conversation not found."), 404))
+        abort(404)
+    updated, err = communication.reply_as_staff(
+        g.company, g.staff_user, thread_id, src.get("message")
+    )
+    next_ch = (src.get("next_channel") if hasattr(src, "get") else None) or existing.channel_type
+    if err or updated is None:
+        if is_json:
+            return staff_accounts.no_store(make_response(jsonify(error=err or "Unable to send reply."), 422))
+        flash(err or "Unable to send reply.", "error")
+    else:
+        session["seen_threads"] = communication.mark_thread_seen_in_map(
+            session.get("seen_threads"), updated, viewer_role=g.staff_user.role
+        )
+        if is_json:
+            hist = (
+                url_for("company.reception_chats", channel=updated.channel_type, thread=updated.id)
+                if g.staff_user.role == StaffRole.RECEPTIONIST.value
+                else url_for("company.admin_chats", channel=updated.channel_type, thread=updated.id)
+            )
+            data = communication._serialize_feed_thread(
+                updated,
+                viewer_role=g.staff_user.role,
+                tz_name=g.company.timezone or DEFAULT_DISPLAY_TIMEZONE,
+                seen_map=session.get("seen_threads"),
+                detail_url=url_for("company.messages_thread", thread_id=updated.id),
+                reply_url=url_for("company.messages_reply", thread_id=updated.id),
+                close_url=url_for("company.messages_close", thread_id=updated.id),
+                history_url=hist,
+            )
+            return staff_accounts.no_store(make_response(jsonify(thread=data), 200))
+        flash("Reply sent.", "success")
+    if g.staff_user.role == StaffRole.COMPANY_ADMIN.value:
+        return redirect(url_for("company.admin_chats", channel=next_ch, thread=thread_id))
+    return redirect(url_for("company.reception_chats", channel=next_ch, thread=thread_id))
+
+
+@bp.post("/app/messages/<uuid:thread_id>/close")
+@staff_required()
+def messages_close(thread_id):
+    is_json = request.is_json or "application/json" in (request.headers.get("Accept") or "").lower()
+    existing = communication.get_staff_thread(g.company, g.staff_user, thread_id)
+    if existing is None:
+        if is_json:
+            return staff_accounts.no_store(make_response(jsonify(error="Conversation not found."), 404))
+        abort(404)
+    next_ch = request.form.get("next_channel") or existing.channel_type
+    ok, err = communication.close_staff_thread(g.company, g.staff_user, thread_id)
+    if is_json:
+        if not ok:
+            return staff_accounts.no_store(make_response(jsonify(error=err or "Unable to close."), 422))
+        closed_thread = communication.get_staff_thread(g.company, g.staff_user, thread_id)
+        data = (
+            communication._serialize_feed_thread(
+                closed_thread,
+                viewer_role=g.staff_user.role,
+                tz_name=g.company.timezone or DEFAULT_DISPLAY_TIMEZONE,
+                seen_map=session.get("seen_threads"),
+                detail_url=url_for("company.messages_thread", thread_id=thread_id),
+                reply_url=url_for("company.messages_reply", thread_id=thread_id),
+                close_url=url_for("company.messages_close", thread_id=thread_id),
+                history_url="",
+            )
+            if closed_thread
+            else {}
+        )
+        return staff_accounts.no_store(make_response(jsonify(ok=True, thread=data), 200))
+    flash(err or "Conversation closed.", "error" if not ok else "success")
+    if g.staff_user.role == StaffRole.COMPANY_ADMIN.value:
+        return redirect(url_for("company.admin_chats", channel=next_ch, thread=thread_id))
+    return redirect(url_for("company.reception_chats", channel=next_ch, thread=thread_id))
+
+
+def _holiday_presets(company, schedule: dict) -> list[dict]:
+    today_local = datetime.now(UTC).astimezone(_resolve_tz(company.timezone)).date()
+    tomorrow = today_local + timedelta(days=1)
+    # Find next 2nd Saturday on or after today_local
+    cand = today_local
+    for _ in range(45):
+        if cand.weekday() == 5 and 8 <= cand.day <= 14:
+            break
+        cand += timedelta(days=1)
+
+    presets = [
+        {"date_iso": today_local.isoformat(), "label": f"Today ({format_date_short(today_local)})", "name": "Company Holiday"},
+        {"date_iso": tomorrow.isoformat(), "label": f"Tomorrow ({format_date_short(tomorrow)})", "name": "Company Holiday"},
+        {"date_iso": cand.isoformat(), "label": f"Next 2nd Saturday ({format_date_short(cand)})", "name": "Second Saturday Closure"},
+    ]
+    seen = {p["date_iso"] for p in presets}
+    for ph in (schedule.get("upcoming_public_holidays") or [])[:4]:
+        iso = ph["date"].isoformat()
+        if iso not in seen:
+            seen.add(iso)
+            presets.append(
+                {
+                    "date_iso": iso,
+                    "label": f"{ph['name']} ({format_date_short(ph['date'])})",
+                    "name": ph["name"],
+                }
+            )
+    return presets[:6]
 
 
 def _render_hours(
@@ -690,23 +1182,42 @@ def _render_hours(
     code=200,
 ):
     depts = [d for d in directory.all_departments(g.company.id) if d.is_active]
+    sched = scheduling.company_schedule_summary(g.company)
     return (
         render_template(
             "company/hours.html",
             company=g.company,
             form=form or {},
             hours_grid=hours_grid or scheduling.list_hours_grid(g.company),
+            schedule=sched,
             departments=depts,
             cap_values=cap_values or {},
             errors=errors or {},
             holidays=scheduling.list_holidays(g.company.id),
             holiday_form=holiday_form or {},
             holiday_errors=holiday_errors or {},
+            holiday_presets=_holiday_presets(g.company, sched),
             timezone_options=scheduling.timezone_options(g.company.timezone),
+            tz_mismatch_notice=locations.timezone_country_mismatch_notice(g.company),
             duration_options=[(str(m), f"{m} minutes") for m in scheduling.SLOT_DURATIONS],
             **workspace_context("hours"),
         ),
         code,
+    )
+
+
+@bp.get("/app/calendar")
+@staff_required(StaffRole.COMPANY_ADMIN.value)
+def calendar_view():
+    month_str = request.args.get("month")
+    cal = scheduling.build_month_calendar(g.company, month_str=month_str)
+    return render_template(
+        "company/calendar.html",
+        company=g.company,
+        cal=cal,
+        holiday_form={},
+        holiday_errors={},
+        **workspace_context("calendar"),
     )
 
 
@@ -729,8 +1240,23 @@ def hours():
 @bp.post("/app/hours/holidays")
 @staff_required(StaffRole.COMPANY_ADMIN.value)
 def holiday_add():
+    return_to = (request.form.get("return_to") or "").strip()
+    month_str = (request.form.get("month") or "").strip()
     holiday, errors = scheduling.add_holiday(g.staff_user, g.company, request.form)
     if errors or holiday is None:
+        if return_to == "calendar":
+            cal = scheduling.build_month_calendar(g.company, month_str=month_str or None)
+            return render_template(
+                "company/calendar.html",
+                company=g.company,
+                cal=cal,
+                holiday_form={
+                    "holiday_date": request.form.get("holiday_date", ""),
+                    "holiday_name": request.form.get("holiday_name", ""),
+                },
+                holiday_errors=errors,
+                **workspace_context("calendar"),
+            ), 422
         return _render_hours(
             holiday_form={
                 "holiday_date": request.form.get("holiday_date", ""),
@@ -739,16 +1265,23 @@ def holiday_add():
             holiday_errors=errors,
             code=422,
         )
-    flash(f"Added holiday {holiday.name} ({holiday.holiday_date.isoformat()}).", "success")
+    flash(f"Added holiday {holiday.name} ({format_date_readable(holiday.holiday_date)}).", "success")
+    if return_to == "calendar":
+        target_month = holiday.holiday_date.strftime("%Y-%m")
+        return redirect(url_for("company.calendar_view", month=month_str or target_month))
     return redirect(url_for("company.hours"))
 
 
 @bp.post("/app/hours/holidays/<uuid:holiday_id>/delete")
 @staff_required(StaffRole.COMPANY_ADMIN.value)
 def holiday_delete(holiday_id):
+    return_to = (request.form.get("return_to") or "").strip()
+    month_str = (request.form.get("month") or "").strip()
     if not scheduling.delete_holiday(g.staff_user, g.company, holiday_id):
         abort(404)
     flash("Holiday removed.", "success")
+    if return_to == "calendar":
+        return redirect(url_for("company.calendar_view", month=month_str or None))
     return redirect(url_for("company.hours"))
 
 
@@ -767,6 +1300,17 @@ def _company_appointment_or_404(appt_id) -> Appointment:
     return appt
 
 
+def _parse_iso_date(raw: str | None) -> tuple[date | None, str]:
+    cleaned = (raw or "").strip()
+    if not cleaned:
+        return None, ""
+    try:
+        parsed = date.fromisoformat(cleaned)
+    except ValueError:
+        return None, ""
+    return parsed, parsed.isoformat()
+
+
 @bp.get("/app/appointments")
 @staff_required()
 def appointments_list():
@@ -776,9 +1320,21 @@ def appointments_list():
     status_filter = request.args.get("status", "")
     dept_id = parse_uuid(request.args.get("department"))
     q = directory.clean_filter(request.args.get("q"))
+    parsed_date, appt_date_str = _parse_iso_date(request.args.get("appt_date"))
+    scope = request.args.get("scope", "")
+    if scope not in ("today", "upcoming"):
+        scope = ""
+    today_local = datetime.now(UTC).astimezone(_resolve_tz(g.company.timezone)).date()
     page = request.args.get("page", type=int) or 1
     rows, total, page, pages = appointments.list_company_appointments(
-        g.company.id, status=status_filter, department_id=dept_id, q=q, page=page
+        g.company.id,
+        status=status_filter,
+        department_id=dept_id,
+        q=q,
+        scheduled_date=parsed_date,
+        scope=scope,
+        today_local=today_local,
+        page=page,
     )
 
     selected_id = parse_uuid(request.args.get("selected"))
@@ -791,8 +1347,16 @@ def appointments_list():
                 .options(joinedload(Appointment.department), joinedload(Appointment.visitor))
                 .where(Appointment.company_id == g.company.id, Appointment.id == selected_id)
             )
+            if selected_appt is not None:
+                appointments.attach_visit_progress(g.company.id, [selected_appt])
     if selected_appt is None and rows:
         selected_appt = rows[0]
+
+    selected_visit = (
+        visits.latest_visit_for_appointment(g.company.id, selected_appt.id)
+        if selected_appt is not None
+        else None
+    )
 
     schedule = appointments.week_schedule(g.company, request.args.get("week"))
     return render_template(
@@ -804,28 +1368,41 @@ def appointments_list():
         page=page,
         pages=pages,
         selected_appt=selected_appt,
+        selected_visit=selected_visit,
+        is_explicit_selection=bool(selected_id and selected_appt and selected_appt.id == selected_id),
         schedule=schedule,
+        scope=scope,
+        today_local=today_local,
         q=q,
         status=status_filter,
         department=str(dept_id) if dept_id else "",
-        status_options=[("", "All statuses"), *[(s.value, s.value) for s in AppointmentStatus]],
+        appt_date=appt_date_str,
+        status_options=[
+            ("", "All statuses"),
+            (AppointmentStatus.PENDING.value, "Pending"),
+            (AppointmentStatus.APPROVED.value, "Approved"),
+            ("Checked in", "Checked in"),
+            ("Meeting started", "Meeting started"),
+            (AppointmentStatus.COMPLETED.value, "Completed"),
+            (AppointmentStatus.RESCHEDULE_REQUESTED.value, "Reschedule Requested"),
+            (AppointmentStatus.REJECTED.value, "Rejected"),
+            (AppointmentStatus.CANCELLED.value, "Cancelled"),
+            (AppointmentStatus.NOT_ATTENDED.value, "Not Attended"),
+        ],
         department_options=[("", "All departments")]
         + [(str(d.id), d.name) for d in directory.all_departments(g.company.id)],
-        filtered=bool(q or status_filter or dept_id),
+        filtered=bool(q or status_filter or dept_id or appt_date_str or scope),
         is_receptionist=(g.staff_user.role == StaffRole.RECEPTIONIST.value),
+        when_local=_when_local,
         when=_when,
         **workspace_context("appointments"),
     )
 
 
 def _when_local(moment) -> str:
-    if not moment:
-        return "—"
-    try:
-        tz = ZoneInfo(g.company.timezone or "UTC")
-    except ZoneInfoNotFoundError:
-        tz = UTC
-    return moment.astimezone(tz).strftime("%d %b %Y, %H:%M")
+    company = getattr(g, "company", None)
+    tz = (company.timezone if company is not None else None) or DEFAULT_DISPLAY_TIMEZONE
+    return format_datetime_12h(moment, tz)
 
 
 def _render_desk(
@@ -934,17 +1511,18 @@ def desk_visit_check_out(visit_id):
     if err:
         flash(err, "error")
         return _render_desk(code=422)
-    flash("Visitor checked out.", "success")
+    flash("Visit completed and visitor checked out.", "success")
     return staff_accounts.no_store(redirect(url_for("company.desk")))
 
 
 @bp.get("/app/visits")
-@staff_required()
+@staff_required(StaffRole.RECEPTIONIST.value)
 def visits_history():
     visit_type = request.args.get("visit_type", "")
     status = request.args.get("status", "")
     dept_id = parse_uuid(request.args.get("department"))
     q = directory.clean_filter(request.args.get("q"))
+    parsed_date, visit_date_str = _parse_iso_date(request.args.get("visit_date"))
     page = request.args.get("page", type=int) or 1
     rows, total, page, pages = visits.list_visit_history(
         g.company.id,
@@ -952,6 +1530,8 @@ def visits_history():
         status=status,
         department_id=dept_id,
         q=q,
+        visit_date=parsed_date,
+        timezone_name=g.company.timezone,
         page=page,
     )
     return render_template(
@@ -965,6 +1545,7 @@ def visits_history():
         visit_type=visit_type,
         status=status,
         department=str(dept_id) if dept_id else "",
+        visit_date=visit_date_str,
         type_options=[
             ("", "All types"),
             (VisitType.APPOINTMENT.value, "Appointment"),
@@ -978,7 +1559,7 @@ def visits_history():
         ],
         department_options=[("", "All departments")]
         + [(str(d.id), d.name) for d in directory.all_departments(g.company.id)],
-        filtered=bool(q or visit_type or status or dept_id),
+        filtered=bool(q or visit_type or status or dept_id or visit_date_str),
         is_receptionist=(g.staff_user.role == StaffRole.RECEPTIONIST.value),
         when_local=_when_local,
         **workspace_context("visits"),
@@ -990,11 +1571,14 @@ def visits_history():
 def appointment_detail(appt_id):
     appt = _company_appointment_or_404(appt_id)
     visit = visits.latest_visit_for_appointment(g.company.id, appt.id)
+    appt._live_visit_status = visit.status if visit is not None else None
+    sentiment_signal = predict_sentiment(appt.purpose)
     return render_template(
         "company/appointment_detail.html",
         company=g.company,
         appt=appt,
         visit=visit,
+        sentiment_signal=sentiment_signal,
         is_receptionist=(g.staff_user.role == StaffRole.RECEPTIONIST.value),
         reschedule_error=None,
         when=_when,
@@ -1042,13 +1626,18 @@ def appointment_reschedule(appt_id):
     reason = request.form.get("reason", "")
     err = appointments.request_reschedule(g.staff_user, g.company, appt, reason=reason)
     if err:
+        visit = visits.latest_visit_for_appointment(g.company.id, appt.id)
+        appt._live_visit_status = visit.status if visit is not None else None
         return render_template(
             "company/appointment_detail.html",
             company=g.company,
             appt=appt,
+            visit=visit,
+            sentiment_signal=predict_sentiment(appt.purpose),
             is_receptionist=True,
             reschedule_error=err,
             when=_when,
+            when_local=_when_local,
             **workspace_context("appointments"),
         ), 422
     flash(f"Reschedule requested for {appt.reference}. Visitor notified.", "success")
@@ -1115,6 +1704,10 @@ def staffing():
             return redirect(url_for("company.staffing"))
     else:
         rows = directory.list_staffing_rows(g.company)
+        if len(rows) == 1 and not rows[0]["department"]:
+            existing_depts = [d for d in directory.all_departments(g.company.id) if d.is_active]
+            if existing_depts:
+                rows = [{"department": d.name, "employees_needed": 0} for d in existing_depts]
     return render_template(
         "company/staffing.html",
         staffing_rows=rows,
@@ -1130,6 +1723,7 @@ def _render_receptionists(
     errors: dict | None = None,
     reset_target: StaffUser | None = None,
     reset_errors: dict | None = None,
+    one_time_credentials: dict | None = None,
     code: int = 200,
 ):
     rows = db.session.execute(
@@ -1149,14 +1743,22 @@ def _render_receptionists(
         .order_by(AuditLog.created_at.desc())
         .limit(10)
     ).scalars().all()
+    emp_map = staff_accounts.receptionist_employee_map(g.company.id)
+    dept_options = [
+        ("", "Auto (Reception / active department)"),
+        *[(str(d.id), d.name) for d in directory.all_departments(g.company.id) if d.is_active],
+    ]
     return render_template(
         "company/receptionists.html",
         rows=rows,
+        emp_map=emp_map,
+        dept_options=dept_options,
         admin_notices=admin_notices,
         form=form or {},
         errors=errors or {},
         reset_target=reset_target,
         reset_errors=reset_errors or {},
+        one_time_credentials=one_time_credentials,
         when=_when,
         **workspace_context("receptionists"),
     ), code
@@ -1165,38 +1767,49 @@ def _render_receptionists(
 @bp.get("/app/receptionists")
 @staff_required(StaffRole.COMPANY_ADMIN.value)
 def receptionists():
-    return _render_receptionists()
+    return staff_accounts.no_store(make_response(_render_receptionists()))
 
 
 @bp.post("/app/receptionists/create")
 @staff_required(StaffRole.COMPANY_ADMIN.value)
 def receptionist_create():
     can_recruit = request.form.get("can_manage_recruitment") == "on"
+    raw_password = request.form.get("password", "")
+    raw_dept = request.form.get("department_id", "")
     user, errors = staff_accounts.create_receptionist(
         g.company,
         full_name=request.form.get("full_name"),
         login_id=request.form.get("login_id"),
-        password=request.form.get("password", ""),
+        password=raw_password,
         confirm_password=request.form.get("confirm_password", ""),
         actor_id=g.staff_user.id,
         can_manage_recruitment=can_recruit,
+        department_id=raw_dept,
     )
     if errors or user is None:
         return _render_receptionists(
             form={
                 "full_name": request.form.get("full_name", ""),
                 "login_id": request.form.get("login_id", ""),
+                "department_id": raw_dept,
                 "can_manage_recruitment": can_recruit,
             },
             errors=errors,
             code=422,
         )
-    flash(
-        f"Receptionist account '{user.login_id}' created for {user.full_name}. "
-        "They must change their password at first sign-in.",
-        "success",
+    return staff_accounts.no_store(
+        make_response(
+            _render_receptionists(
+                one_time_credentials={
+                    "mode": "created",
+                    "company_code": g.company.slug,
+                    "full_name": user.full_name,
+                    "login_id": user.login_id,
+                    "password": raw_password,
+                },
+            )
+        )
     )
-    return redirect(url_for("company.receptionists"))
 
 
 def _receptionist_or_404(user_id) -> StaffUser:
@@ -1254,15 +1867,53 @@ def _recruitment_filter_options():
         (item.value, item.value) for item in RecruitmentApplicationStatus
     ]
     kind_options = [("", "All submissions"), ("vacancy", "Vacancy applications"), ("general", "General interest")]
-    review_statuses = [(item.value, item.value) for item in RecruitmentApplicationStatus]
+    review_statuses = [
+        (RecruitmentApplicationStatus.RECEIVED.value, "Received"),
+        (RecruitmentApplicationStatus.IN_REVIEW.value, "Seen / In review"),
+        (RecruitmentApplicationStatus.SHORTLISTED.value, "Shortlisted"),
+        (RecruitmentApplicationStatus.OFFER_SENT.value, "Selected / Offer sent (requires message)"),
+        (RecruitmentApplicationStatus.NOT_SELECTED.value, "Rejected / Not selected"),
+    ]
     return status_options, kind_options, review_statuses
+
+
+def _application_detail_context(application, *, hire_form=None, hire_errors=None, form=None, errors=None):
+    _, _, review_statuses = _recruitment_filter_options()
+    shortlist_statuses = [
+        (RecruitmentApplicationStatus.RECEIVED.value, "Received"),
+        (RecruitmentApplicationStatus.IN_REVIEW.value, "In review"),
+        (RecruitmentApplicationStatus.SHORTLISTED.value, "Shortlisted"),
+    ]
+    assigned_department = (
+        application.vacancy.department
+        if application.vacancy and application.vacancy.department
+        else None
+    )
+    default_dept = str(assigned_department.id) if assigned_department is not None else ""
+    default_title = application.vacancy.title if application.vacancy else ""
+    depts = [d for d in directory.all_departments(g.company.id) if d.is_active]
+    return {
+        "company": g.company,
+        "application": application,
+        "assigned_department": assigned_department,
+        "review_statuses": review_statuses,
+        "shortlist_statuses": shortlist_statuses,
+        "hire_dept_options": [("", "Choose department…"), *[(str(d.id), d.name) for d in depts]],
+        "is_company_admin": g.staff_user.role == StaffRole.COMPANY_ADMIN.value,
+        "errors": errors or {},
+        "form": form or {"status": application.status, "message": ""},
+        "hire_errors": hire_errors or {},
+        "hire_form": hire_form or {"department_id": default_dept, "job_title": default_title, "employee_code": ""},
+        "when": _when_local,
+        **workspace_context("recruitment"),
+    }
 
 
 @bp.get("/app/recruitment")
 @recruitment_required
 def recruitment_home():
     tab = request.args.get("tab", "applications")
-    if tab not in ("applications", "vacancies"):
+    if tab not in ("applications", "vacancies", "history"):
         tab = "applications"
     status_filter = (request.args.get("status") or "").strip()
     kind_filter = (request.args.get("kind") or "").strip()
@@ -1276,27 +1927,53 @@ def recruitment_home():
         kind=kind_filter,
         q=q,
     )
+    history_applications = [
+        row for row in recruitment.list_company_applications(g.company, g.staff_user)
+        if row.status in recruitment.CLOSED_RECRUITMENT_STATUSES
+    ]
     selected_app = None
     if selected_id is not None:
         selected_app = next((row for row in applications if row.id == selected_id), None)
-    if selected_app is None and applications:
-        selected_app = applications[0]
 
     vacancies = recruitment.list_company_vacancies(g.company, g.staff_user)
+    vacancy_capacities = recruitment.vacancy_capacity_map(
+        g.company.id, [v.id for v in vacancies], vacancies=vacancies
+    )
+    rec_overview = recruitment.company_overview_counts(g.company.id)
     status_options, kind_options, review_statuses = _recruitment_filter_options()
+    shortlist_statuses = [
+        (RecruitmentApplicationStatus.RECEIVED.value, "Received"),
+        (RecruitmentApplicationStatus.IN_REVIEW.value, "In review"),
+        (RecruitmentApplicationStatus.SHORTLISTED.value, "Shortlisted"),
+    ]
+    assigned_department = (
+        selected_app.vacancy.department
+        if selected_app and selected_app.vacancy and selected_app.vacancy.department
+        else None
+    )
+    depts = [d for d in directory.all_departments(g.company.id) if d.is_active]
+    offer_notices = recruitment.list_offer_decision_notices(g.company.id)
     return render_template(
         "company/recruitment.html",
         company=g.company,
         tab=tab,
         applications=applications,
+        history_applications=history_applications,
+        pipeline_counts=rec_overview["stage_counts"],
         selected_app=selected_app,
+        assigned_department=assigned_department,
+        hire_dept_options=[("", "Choose department…"), *[(str(d.id), d.name) for d in depts]],
         vacancies=vacancies,
+        vacancy_capacities=vacancy_capacities,
         status_filter=status_filter,
         kind_filter=kind_filter,
         q=q,
         status_options=status_options,
         kind_options=kind_options,
         review_statuses=review_statuses,
+        shortlist_statuses=shortlist_statuses,
+        is_company_admin=(g.staff_user.role == StaffRole.COMPANY_ADMIN.value),
+        offer_notices=offer_notices,
         when=_when_local,
         **workspace_context("recruitment"),
     )
@@ -1308,16 +1985,9 @@ def recruitment_application_detail(application_id):
     application = recruitment.get_company_application(g.company, g.staff_user, application_id)
     if application is None:
         abort(404)
-    _, _, review_statuses = _recruitment_filter_options()
     return render_template(
         "company/recruitment_detail.html",
-        company=g.company,
-        application=application,
-        review_statuses=review_statuses,
-        errors={},
-        form={"status": application.status, "message": ""},
-        when=_when_local,
-        **workspace_context("recruitment"),
+        **_application_detail_context(application),
     )
 
 
@@ -1335,21 +2005,98 @@ def recruitment_application_update(application_id):
         message_text=request.form.get("message"),
     )
     if errors:
-        _, _, review_statuses = _recruitment_filter_options()
         return render_template(
             "company/recruitment_detail.html",
-            company=g.company,
-            application=application,
-            review_statuses=review_statuses,
-            errors=errors,
-            form={
-                "status": request.form.get("status") or application.status,
-                "message": request.form.get("message", ""),
-            },
-            when=_when_local,
-            **workspace_context("recruitment"),
+            **_application_detail_context(
+                application,
+                form={
+                    "status": request.form.get("status") or application.status,
+                    "message": request.form.get("message", ""),
+                },
+                errors=errors,
+            ),
         ), 422
     flash(f"Updated application {application.reference}.", "success")
+    if request.form.get("return_to") == "list":
+        return redirect(url_for("company.recruitment_home", tab="applications", selected=application.id))
+    return redirect(url_for("company.recruitment_application_detail", application_id=application.id))
+
+
+@bp.post("/app/recruitment/applications/<uuid:application_id>/reject")
+@recruitment_required
+def recruitment_application_reject(application_id):
+    application = recruitment.get_company_application(g.company, g.staff_user, application_id)
+    if application is None:
+        abort(404)
+    if application.status in recruitment.CLOSED_RECRUITMENT_STATUSES:
+        return render_template(
+            "company/recruitment_detail.html",
+            **_application_detail_context(
+                application,
+                form={
+                    "status": application.status,
+                    "message": request.form.get("message", ""),
+                },
+                errors={"_form": f"Closed applications ('{application.status}') cannot be rejected again."},
+            ),
+        ), 422
+    note = (request.form.get("message") or "").strip() or "Application was not selected."
+    errors = recruitment.update_application_and_message(
+        g.company,
+        g.staff_user,
+        application,
+        new_status=RecruitmentApplicationStatus.NOT_SELECTED.value,
+        message_text=note,
+    )
+    if errors:
+        return render_template(
+            "company/recruitment_detail.html",
+            **_application_detail_context(
+                application,
+                form={
+                    "status": application.status,
+                    "message": request.form.get("message", ""),
+                },
+                errors=errors,
+            ),
+        ), 422
+    flash(f"Application {application.reference} rejected (Not selected).", "success")
+    if request.form.get("return_to") == "list":
+        return redirect(url_for("company.recruitment_home", tab="applications", selected=application.id))
+    return redirect(url_for("company.recruitment_application_detail", application_id=application.id))
+
+
+@bp.post("/app/recruitment/applications/<uuid:application_id>/hire")
+@staff_required(StaffRole.COMPANY_ADMIN.value)
+def recruitment_application_hire(application_id):
+    application = recruitment.get_company_application(g.company, g.staff_user, application_id)
+    if application is None:
+        abort(404)
+    employee, errors = recruitment.complete_hiring(
+        g.company,
+        g.staff_user,
+        application.id,
+        department_id=request.form.get("department_id"),
+        employee_code=request.form.get("employee_code"),
+        job_title=request.form.get("job_title"),
+    )
+    if errors or employee is None:
+        return render_template(
+            "company/recruitment_detail.html",
+            **_application_detail_context(
+                application,
+                hire_form={
+                    "department_id": request.form.get("department_id", ""),
+                    "job_title": request.form.get("job_title", ""),
+                    "employee_code": request.form.get("employee_code", ""),
+                },
+                hire_errors=errors,
+            ),
+        ), 422
+    flash(
+        f"Recruited & hired: {employee.full_name} ({employee.employee_code}) was added to the Employees directory.",
+        "success",
+    )
     if request.form.get("return_to") == "list":
         return redirect(url_for("company.recruitment_home", tab="applications", selected=application.id))
     return redirect(url_for("company.recruitment_application_detail", application_id=application.id))
@@ -1383,8 +2130,8 @@ def _vacancy_form_context(vacancy=None) -> tuple[list[tuple[str, str]], list[tup
     ).all()
     dept_options = [("", "General / None")] + [(str(d.id), d.name) for d in depts]
     status_options = [
-        (VacancyStatus.DRAFT.value, "Draft"),
         (VacancyStatus.PUBLISHED.value, "Published"),
+        (VacancyStatus.DRAFT.value, "Draft"),
         (VacancyStatus.CLOSED.value, "Closed"),
     ]
     return dept_options, list(recruitment.EMPLOYMENT_TYPE_OPTIONS), status_options
@@ -1399,8 +2146,9 @@ def recruitment_vacancy_new():
         "department_id": "",
         "location": "",
         "employment_type": "Full-time",
+        "positions_needed": "1",
         "description": "",
-        "status": VacancyStatus.DRAFT.value,
+        "status": VacancyStatus.PUBLISHED.value,
     }
     errors: dict[str, str] = {}
     if request.method == "POST":
@@ -1409,8 +2157,9 @@ def recruitment_vacancy_new():
             "department_id": request.form.get("department_id", ""),
             "location": request.form.get("location", ""),
             "employment_type": request.form.get("employment_type", "Full-time"),
+            "positions_needed": request.form.get("positions_needed", "1"),
             "description": request.form.get("description", ""),
-            "status": request.form.get("status", VacancyStatus.DRAFT.value),
+            "status": request.form.get("status", VacancyStatus.PUBLISHED.value),
         }
         vacancy, errors = recruitment.create_vacancy(g.company, g.staff_user, request.form)
         if vacancy is not None and not errors:
@@ -1441,6 +2190,7 @@ def recruitment_vacancy_edit(vacancy_id):
         "department_id": str(vacancy.department_id) if vacancy.department_id else "",
         "location": vacancy.location or "",
         "employment_type": vacancy.employment_type,
+        "positions_needed": str(getattr(vacancy, "positions_needed", 1) or 1),
         "description": vacancy.description,
         "status": vacancy.status,
     }
@@ -1451,6 +2201,7 @@ def recruitment_vacancy_edit(vacancy_id):
             "department_id": request.form.get("department_id", ""),
             "location": request.form.get("location", ""),
             "employment_type": request.form.get("employment_type", ""),
+            "positions_needed": request.form.get("positions_needed", str(getattr(vacancy, "positions_needed", 1) or 1)),
             "description": request.form.get("description", ""),
             "status": request.form.get("status", vacancy.status),
         }
@@ -1469,6 +2220,17 @@ def recruitment_vacancy_edit(vacancy_id):
         status_options=status_options,
         **workspace_context("recruitment"),
     ), (422 if errors else 200)
+
+
+@bp.post("/app/recruitment/vacancies/<uuid:vacancy_id>/publish")
+@recruitment_required
+def recruitment_vacancy_publish(vacancy_id):
+    vacancy = recruitment.get_company_vacancy(g.company, g.staff_user, vacancy_id)
+    if vacancy is None:
+        abort(404)
+    recruitment.publish_vacancy(g.company, g.staff_user, vacancy)
+    flash(f"Vacancy '{vacancy.title}' published to the public Vacancies page.", "success")
+    return redirect(url_for("company.recruitment_home", tab="vacancies"))
 
 
 @bp.post("/app/recruitment/general-cv-setting")
@@ -1586,22 +2348,30 @@ def knowledge_toggle(item_id):
 def receptionist_reset(user_id):
     user = _receptionist_or_404(user_id)
     if request.method == "GET":
-        return _render_receptionists(reset_target=user)
+        return staff_accounts.no_store(make_response(_render_receptionists(reset_target=user)))
+    raw_password = request.form.get("password", "")
     errors = staff_accounts.reset_receptionist_password(
         g.company,
         user,
-        request.form.get("password", ""),
+        raw_password,
         request.form.get("confirm_password", ""),
         actor_id=g.staff_user.id,
     )
     if errors:
         return _render_receptionists(reset_target=user, reset_errors=errors, code=422)
-    flash(
-        f"Temporary password updated for {user.full_name} ({user.login_id}). "
-        "Active sessions were signed out and a password change is required at next sign-in.",
-        "success",
+    return staff_accounts.no_store(
+        make_response(
+            _render_receptionists(
+                one_time_credentials={
+                    "mode": "reset",
+                    "company_code": g.company.slug,
+                    "full_name": user.full_name,
+                    "login_id": user.login_id,
+                    "password": raw_password,
+                },
+            )
+        )
     )
-    return redirect(url_for("company.receptionists"))
 
 
 @bp.route("/invite/<token>", methods=["GET", "POST"])
@@ -1712,7 +2482,7 @@ def reset_password(token: str):
 
 
 @bp.route("/app/account/password", methods=["GET", "POST"])
-@staff_required()
+@staff_required(StaffRole.COMPANY_ADMIN.value)
 def change_password():
     errors = {}
     was_forced = bool(getattr(g.staff_user, "must_change_password", False))

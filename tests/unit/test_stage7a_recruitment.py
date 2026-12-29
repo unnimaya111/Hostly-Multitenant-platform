@@ -1,16 +1,19 @@
 import io
+import threading
 import zipfile
 from datetime import timedelta
 from pathlib import Path
 
 from click.testing import CliRunner
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from werkzeug.datastructures import FileStorage
 
 from app.extensions import db
 from app.models import (
     AuditLog,
     Department,
+    Employee,
     JobApplication,
     JobApplicationFile,
     JobVacancy,
@@ -62,7 +65,16 @@ def _login_visitor(client, email="candidate@example.test"):
     )
 
 
-def _create_vacancy(app, seed, company_id, staff_id, *, title="Operations Coordinator", status="published"):
+def _create_vacancy(
+    app,
+    seed,
+    company_id,
+    staff_id,
+    *,
+    title="Operations Coordinator",
+    status="published",
+    positions_needed=1,
+):
     with app.app_context(), tenant_context(company_id):
         dept = db.session.scalar(
             select(Department).where(
@@ -78,6 +90,7 @@ def _create_vacancy(app, seed, company_id, staff_id, *, title="Operations Coordi
             title=title,
             location="Kochi",
             employment_type="Full-time",
+            positions_needed=positions_needed,
             description="Coordinate front-desk and scheduling operations.",
             status=status,
             published_at=utcnow() if status == "published" else None,
@@ -106,7 +119,7 @@ def test_public_jobs_search_visibility_and_auth_redirect_preserves_vacancy(clien
     # Unauthenticated visitor can browse published vacancies at /jobs
     jobs_html = client.get("/jobs").get_data(as_text=True)
     assert "Accounts Assistant" in jobs_html
-    assert 'class="g g-3"' in jobs_html
+    assert 'class="vacancy-cards-grid"' in jobs_html
     assert f'/jobs/{pub_id}' in jobs_html
     assert f'/visitor/vacancies/{pub_id}/apply' in jobs_html
     assert "Secret Draft Role" not in jobs_html
@@ -217,9 +230,9 @@ def test_vacancy_application_duplicate_rules_and_closure_resubmission(client, ap
         content_type="multipart/form-data",
     )
     assert dup1.status_code == 422
-    assert "already have an active" in dup1.get_data(as_text=True)
+    assert "You have already applied for this job at this company." in dup1.get_data(as_text=True)
 
-    # Company Admin moves to Shortlisted -> still active -> duplicate still blocked
+    # Company Admin moves to Shortlisted -> duplicate still blocked
     staff_client = client.application.test_client()
     login_staff(staff_client, "palm-tech", "admin@palm.test")
     assert staff_client.post(
@@ -237,17 +250,31 @@ def test_vacancy_application_duplicate_rules_and_closure_resubmission(client, ap
     )
     assert dup2.status_code == 422
 
-    # Once marked Not selected (closed), visitor can submit a new application for the same vacancy
+    # Even after marked Not selected (closed), permanent duplicate rule blocks re-applying to same vacancy
     assert staff_client.post(
         f"/c/palm-tech/app/recruitment/applications/{app1.id}/update",
         data={"status": "Not selected", "message": "Role filled for this cycle."},
     ).status_code == 302
-    submit2 = client.post(
+    dup_closed = client.post(
         f"/visitor/vacancies/{vac_id}/apply",
         data={
             "phone": "+919876543210",
             "consent": "on",
             "cv": (io.BytesIO(DOCX_BYTES), "updated_cv.docx"),
+        },
+        content_type="multipart/form-data",
+    )
+    assert dup_closed.status_code == 422
+    assert "You have already applied for this job at this company." in dup_closed.get_data(as_text=True)
+
+    # Visitor CAN apply to a DIFFERENT vacancy in the same company
+    vac2_id = _create_vacancy(app, seed, co, admin_id, title="Desk Coordinator", status="published")
+    submit2 = client.post(
+        f"/visitor/vacancies/{vac2_id}/apply",
+        data={
+            "phone": "+919876543210",
+            "consent": "on",
+            "cv": (io.BytesIO(DOCX_BYTES), "second_role.docx"),
         },
         content_type="multipart/form-data",
     )
@@ -620,3 +647,370 @@ def test_cv_retention_90_day_post_closure_purge_and_cli(client, app, seed, monke
 
     # Safe to retry
     assert runner.invoke(args=["purge-expired-cvs"]).output.strip() == "Purged 0 expired CV file(s)."
+
+
+def test_recruitment_offer_candidate_acceptance_and_hiring_workflow(client, app, seed, monkeypatch):
+    co_a = seed.company("hire-a", name="Hire Alpha")
+    co_b = seed.company("hire-b", name="Hire Beta")
+    seed.application(co_a, "approved")
+    seed.application(co_b, "approved")
+
+    admin_a = seed.staff(co_a, "admin@ha.test", "company_admin", name="Admin A")
+    seed.staff(co_a, None, "receptionist", name="Rec A", login_id="reca")
+    seed.staff(co_b, "admin@hb.test", "company_admin", name="Admin B")
+    seed.staff(co_b, None, "receptionist", name="Rec B", login_id="recb")
+
+    ops_a = seed.department(co_a, "Operations")
+    vac_id = _create_vacancy(app, seed, co_a, admin_a, title="Support Lead", status="published", positions_needed=2)
+
+    # Set manual_employee_count to verify hiring updates directory Employee records without altering manual headcount
+    with app.app_context(), tenant_context(co_a):
+        dept_row = db.session.get(Department, ops_a)
+        dept_row.manual_employee_count = 4
+        db.session.commit()
+
+    # Candidate 1 applies
+    v1 = client.application.test_client()
+    _create_visitor(v1, "c1@example.test", "Neha Menon")
+    assert v1.post(
+        f"/visitor/vacancies/{vac_id}/apply",
+        data={"phone": "+919876543210", "consent": "on", "cv": (io.BytesIO(PDF_BYTES), "neha.pdf")},
+        content_type="multipart/form-data",
+    ).status_code == 302
+    app1_id = seed.read(lambda: db.session.scalar(select(JobApplication.id)), company_id=co_a)
+
+    # Admin marks In review (Seen) -> NOT hired and cannot bypass directly to Offer accepted / Hired
+    adm_a_c = client.application.test_client()
+    login_staff(adm_a_c, "hire-a", "admin@ha.test")
+
+    # Select button selects an applicant in the list panel without changing status; Full review opens detail page
+    v2 = client.application.test_client()
+    _create_visitor(v2, "c2@example.test", "Other Candidate")
+    assert v2.post(
+        f"/visitor/vacancies/{vac_id}/apply",
+        data={"phone": "+919876543211", "consent": "on", "cv": (io.BytesIO(DOCX_BYTES), "c2.docx")},
+        content_type="multipart/form-data",
+    ).status_code == 302
+    app2_id = seed.read(
+        lambda: db.session.scalar(select(JobApplication.id).where(JobApplication.applicant_name == "Other Candidate")),
+        company_id=co_a,
+    )
+    list_sel1 = adm_a_c.get(f"/c/hire-a/app/recruitment?tab=applications&selected={app1_id}").get_data(as_text=True)
+    assert "Selected applicant" in list_sel1 and "Neha Menon" in list_sel1
+    assert 'class="tr-selected" aria-current="true"' in list_sel1
+    assert "Full review" in list_sel1 and "action-pair" in list_sel1
+    # Send offer and Reject buttons share the equal-dimension .action-pair / .action-btn structure and styling
+    assert 'aria-label="Offer and reject actions"' in list_sel1
+    offer_pair = list_sel1.split('aria-label="Offer and reject actions"', 1)[1].split("</div>", 1)[0]
+    assert 'class="btn btn-primary btn-sm action-btn"' in offer_pair and ">Send offer<" in offer_pair
+    assert 'class="btn btn-no btn-sm action-btn"' in offer_pair and ">Reject offer<" in offer_pair
+    list_sel2 = adm_a_c.get(f"/c/hire-a/app/recruitment?tab=applications&selected={app2_id}").get_data(as_text=True)
+    assert "Other Candidate" in list_sel2.split('id="selected-application-panel"', 1)[1]
+    assert seed.read(lambda: db.session.get(JobApplication, app1_id).status, company_id=co_a) == "Received"
+    assert seed.read(lambda: db.session.get(JobApplication, app2_id).status, company_id=co_a) == "Received"
+
+    assert adm_a_c.post(
+        f"/c/hire-a/app/recruitment/applications/{app1_id}/update",
+        data={"status": "In review", "message": "Reviewing your profile."},
+    ).status_code == 302
+    assert adm_a_c.post(
+        f"/c/hire-a/app/recruitment/applications/{app1_id}/update",
+        data={"status": "Offer accepted"},
+    ).status_code == 422
+    assert adm_a_c.post(
+        f"/c/hire-a/app/recruitment/applications/{app1_id}/hire",
+        data={"department_id": str(ops_a)},
+    ).status_code == 422
+    assert seed.read(lambda: db.session.scalars(select(Employee)).all(), company_id=co_a) == []
+
+    # Sending Offer sent requires a message; once sent, candidate sees offer, status is NOT hired yet
+    assert adm_a_c.post(
+        f"/c/hire-a/app/recruitment/applications/{app1_id}/update",
+        data={"status": "Offer sent", "message": "   "},
+    ).status_code == 422
+    assert adm_a_c.post(
+        f"/c/hire-a/app/recruitment/applications/{app1_id}/update",
+        data={"status": "Offer sent", "message": "We are pleased to offer you the Support Lead role."},
+    ).status_code == 302
+    assert seed.read(lambda: db.session.get(JobApplication, app1_id).status, company_id=co_a) == "Offer sent"
+    assert "Recruit &amp; Hire" not in adm_a_c.get(f"/c/hire-a/app/recruitment/applications/{app1_id}").get_data(as_text=True)
+
+    # Unrelated visitor and another company cannot view/accept/hire this application
+    assert v2.post(f"/visitor/applications/{app1_id}/offer-response", data={"decision": "accept"}).status_code == 404
+    adm_b_c = client.application.test_client()
+    login_staff(adm_b_c, "hire-b", "admin@hb.test")
+    rec_b_c = client.application.test_client()
+    login_staff(rec_b_c, "hire-b", login_id="recb", login_role="receptionist")
+    assert adm_b_c.post(f"/c/hire-b/app/recruitment/applications/{app1_id}/hire", data={"department_id": str(ops_a)}).status_code == 404
+
+    # Candidate sees offer message and both Accept offer / Reject offer buttons (no Decline offer / Reschedule) on dashboard & detail
+    v_dash_apps = v1.get("/visitor/?tab=applications").get_data(as_text=True)
+    assert "Selection offer: Support Lead" in v_dash_apps
+    assert "We are pleased to offer you the Support Lead role." in v_dash_apps
+    assert ">Accept offer<" in v_dash_apps and ">Reject offer<" in v_dash_apps
+    assert "Decline offer" not in v_dash_apps
+    offer_card = v_dash_apps.split("Selection offer: Support Lead", 1)[1].split("</div>\n        \n        ", 1)[0]
+    assert "Reschedule" not in offer_card
+
+    cand_html = v1.get(f"/visitor/applications/{app1_id}").get_data(as_text=True)
+    assert "Support Lead" in cand_html
+    assert "Respond to selection offer" in cand_html and "We are pleased to offer you the Support Lead role." in cand_html
+    assert ">Accept offer<" in cand_html and ">Reject offer<" in cand_html
+    assert "Decline offer" not in cand_html and "Reschedule" not in cand_html
+    assert cand_html.count("data-confirm=") >= 2  # both Accept offer and Reject offer require confirmation
+
+    # Invalid decision returns 422 without modifying status
+    assert v1.post(f"/visitor/applications/{app1_id}/offer-response", data={"decision": "invalid"}).status_code == 422
+    assert seed.read(lambda: db.session.get(JobApplication, app1_id).status, company_id=co_a) == "Offer sent"
+
+    # Atomic rollback check: if Employee creation fails, application stays Offer sent with zero partial records
+    def _boom(*args, **kwargs):
+        raise SQLAlchemyError("Simulated employee creation failure")
+
+    monkeypatch.setattr(recruitment, "_create_hired_employee_in_tx", _boom)
+    fail_resp = v1.post(f"/visitor/applications/{app1_id}/offer-response", data={"decision": "accept"})
+    assert fail_resp.status_code == 422
+    assert seed.read(lambda: db.session.get(JobApplication, app1_id).status, company_id=co_a) == "Offer sent"
+    assert seed.read(lambda: db.session.get(JobApplication, app1_id).hired_at, company_id=co_a) is None
+    assert seed.read(lambda: db.session.get(JobApplication, app1_id).closed_at, company_id=co_a) is None
+    assert seed.read(lambda: db.session.scalars(select(Employee)).all(), company_id=co_a) == []
+    assert seed.read(
+        lambda: db.session.scalars(
+            select(AuditLog).where(AuditLog.action.in_(("recruitment.offer_accepted", "recruitment.offer_declined")))
+        ).all(),
+        company_id=co_a,
+    ) == []
+    monkeypatch.undo()
+
+    # Accepting offer completes hiring automatically in ONE atomic transaction -> status=Hired, 1 active Employee in Operations
+    accept_res = v1.post(f"/visitor/applications/{app1_id}/offer-response", data={"decision": "accept"})
+    assert accept_res.status_code == 302
+    app1 = seed.read(lambda: db.session.get(JobApplication, app1_id), company_id=co_a)
+    assert app1.status == "Hired"
+    assert app1.hired_at is not None and app1.offer_responded_at is not None and app1.closed_at is not None
+    assert app1.hired_department_id == ops_a
+
+    emps = seed.read(lambda: db.session.scalars(select(Employee)).all(), company_id=co_a)
+    assert len(emps) == 1
+    assert emps[0].full_name == "Neha Menon"
+    assert emps[0].department_id == ops_a
+    assert emps[0].employee_code and emps[0].employee_code.startswith("EMP-")
+    assert emps[0].job_application_id == app1_id
+    assert emps[0].is_active is True
+    assert seed.read(lambda: db.session.get(Department, ops_a).manual_employee_count, company_id=co_a) == 4
+
+    # Repeat offer responses or manual /hire return 422 without creating duplicate Employee or duplicate notifications
+    dup_resp = v1.post(f"/visitor/applications/{app1_id}/offer-response", data={"decision": "accept"})
+    assert dup_resp.status_code == 422
+    assert "Offer response is not available while status is Hired" in dup_resp.get_data(as_text=True)
+    assert v1.post(f"/visitor/applications/{app1_id}/offer-response", data={"decision": "reject"}).status_code == 422
+    assert adm_a_c.post(f"/c/hire-a/app/recruitment/applications/{app1_id}/hire", data={"department_id": str(ops_a)}).status_code == 422
+    assert len(seed.read(lambda: db.session.scalars(select(Employee)).all(), company_id=co_a)) == 1
+    assert len(
+        seed.read(
+            lambda: db.session.scalars(select(AuditLog).where(AuditLog.action == "recruitment.offer_accepted")).all(),
+            company_id=co_a,
+        )
+    ) == 1
+
+    # Both Company Admin (Overview + Recruitment) and Receptionist (Today) receive offer acceptance notification; cross-company never sees it
+    rec_c = client.application.test_client()
+    login_staff(rec_c, "hire-a", login_id="reca", login_role="receptionist")
+
+    admin_home_html = adm_a_c.get("/c/hire-a/app/overview").get_data(as_text=True)
+    rec_home_html = rec_c.get("/c/hire-a/app/today").get_data(as_text=True)
+    rec_page_html = adm_a_c.get("/c/hire-a/app/recruitment?tab=applications").get_data(as_text=True)
+    # Admin overview keeps clean dashboard without recruitment offer table; Recruitment keeps recent offer notifications
+    assert "Recruitment offer notifications" not in rec_home_html
+    assert "Recruitment offer notifications" not in admin_home_html
+    assert "Recent offer notifications" in rec_page_html
+    for text_item in ("Neha Menon", "Support Lead", "Operations", "Accepted · Hired", app1.reference):
+        assert text_item in rec_page_html
+
+    assert "Neha Menon" not in adm_b_c.get("/c/hire-b/app/overview").get_data(as_text=True)
+    assert "Neha Menon" not in rec_b_c.get("/c/hire-b/app/today").get_data(as_text=True)
+
+    # Hired employee's auto-generated employee number is editable by Company Admin while preserving job_application_id
+    edit_res = adm_a_c.post(
+        f"/c/hire-a/app/employees/{emps[0].id}/edit",
+        data={
+            "full_name": "Neha Menon",
+            "employee_code": "HA-2026-01",
+            "job_title": "Support Lead",
+            "department_id": str(ops_a),
+            "work_email": emps[0].work_email or "",
+            "work_phone": emps[0].work_phone or "",
+        },
+    )
+    assert edit_res.status_code == 302
+    updated_emp = seed.read(lambda: db.session.get(Employee, emps[0].id), company_id=co_a)
+    assert updated_emp.employee_code == "HA-2026-01"
+    assert updated_emp.job_application_id == app1_id
+    assert updated_emp.department_id == ops_a and updated_emp.is_active is True
+
+    # Departments and Employees pages reflect actual active employee count (1) based on real Employee records
+    depts_html = adm_a_c.get("/c/hire-a/app/departments").get_data(as_text=True)
+    assert "<strong>Operations</strong>" in depts_html
+    emps_html = adm_a_c.get("/c/hire-a/app/employees").get_data(as_text=True)
+    assert 'Active employee records: <strong class="num">1</strong>' in emps_html
+    assert "HA-2026-01" in emps_html
+
+    # Candidate 2 rejects offer -> closes cleanly with staff notification, permanently blocked from re-applying to same vacancy
+    assert adm_a_c.post(
+        f"/c/hire-a/app/recruitment/applications/{app2_id}/update",
+        data={"status": "Offer sent", "message": "Offer extended to Candidate 2."},
+    ).status_code == 302
+    assert v2.post(f"/visitor/applications/{app2_id}/offer-response", data={"decision": "reject"}).status_code == 302
+    app2 = seed.read(lambda: db.session.get(JobApplication, app2_id), company_id=co_a)
+    assert app2.status == "Offer declined" and app2.closed_at is not None
+    assert len(seed.read(lambda: db.session.scalars(select(Employee)).all(), company_id=co_a)) == 1
+    assert adm_a_c.post(f"/c/hire-a/app/recruitment/applications/{app2_id}/hire", data={"department_id": str(ops_a)}).status_code == 422
+
+    # Rejection notification visible on Recruitment page of hire-a (Overview omits offer table)
+    assert "Other Candidate" not in adm_a_c.get("/c/hire-a/app/overview").get_data(as_text=True)
+    rec_view = adm_a_c.get("/c/hire-a/app/recruitment?tab=applications").get_data(as_text=True)
+    assert "Other Candidate" in rec_view
+    assert "Offer rejected" in rec_view
+    assert app2.reference in rec_view
+    assert "Other Candidate" not in rec_c.get("/c/hire-a/app/today").get_data(as_text=True)
+    assert app2.reference not in adm_b_c.get("/c/hire-b/app/overview").get_data(as_text=True)
+    assert app2.reference not in rec_b_c.get("/c/hire-b/app/today").get_data(as_text=True)
+
+    # Candidate 2 cannot re-apply to the same vacancy, but can apply to another vacancy for explicit /reject check
+    assert v2.post(
+        f"/visitor/vacancies/{vac_id}/apply",
+        data={"phone": "+919876543211", "consent": "on", "cv": (io.BytesIO(PDF_BYTES), "c2_reapply.pdf")},
+        content_type="multipart/form-data",
+    ).status_code == 422
+    vac_other_id = _create_vacancy(app, seed, co_a, admin_a, title="Desk Receptionist", status="published")
+    assert v2.post(
+        f"/visitor/vacancies/{vac_other_id}/apply",
+        data={"phone": "+919876543211", "consent": "on", "cv": (io.BytesIO(PDF_BYTES), "c2_other.pdf")},
+        content_type="multipart/form-data",
+    ).status_code == 302
+
+    # Explicit Reject (/reject): closes re-applied candidate as Not selected, records audit, prevents future hiring
+    app3_id = seed.read(
+        lambda: db.session.scalar(
+            select(JobApplication.id)
+            .where(JobApplication.applicant_name == "Other Candidate", JobApplication.id != app2_id)
+        ),
+        company_id=co_a,
+    )
+    assert adm_b_c.post(f"/c/hire-b/app/recruitment/applications/{app3_id}/reject", data={"message": "Cross"}).status_code == 404
+    assert rec_c.post(f"/c/hire-a/app/recruitment/applications/{app3_id}/reject", data={"message": "No perm"}).status_code == 403
+
+    rej_res = adm_a_c.post(
+        f"/c/hire-a/app/recruitment/applications/{app3_id}/reject",
+        data={"message": "Position filled internally.", "return_to": "list"},
+    )
+    assert rej_res.status_code == 302
+    app3 = seed.read(lambda: db.session.get(JobApplication, app3_id), company_id=co_a)
+    assert app3.status == "Not selected" and app3.closed_at is not None
+    assert adm_a_c.post(f"/c/hire-a/app/recruitment/applications/{app3_id}/hire", data={"department_id": str(ops_a)}).status_code == 422
+    assert adm_a_c.post(f"/c/hire-a/app/recruitment/applications/{app3_id}/reject", data={"message": "Again"}).status_code == 422
+    rej_detail = adm_a_c.get(f"/c/hire-a/app/recruitment/applications/{app3_id}").get_data(as_text=True)
+    assert "Application closed" in rej_detail and "Recruit &amp; Hire" not in rej_detail and "Reject applicant" not in rej_detail
+    assert "Not selected" in v2.get(f"/visitor/applications/{app3_id}").get_data(as_text=True)
+
+    # Concurrent offer acceptance protection: two simultaneous POST /offer-response (accept) requests yield 1 Employee & 1 notice
+    vac2_id = _create_vacancy(app, seed, co_a, admin_a, title="Support Specialist", status="published")
+    v3 = client.application.test_client()
+    _create_visitor(v3, "c3@example.test", "Conc Candidate")
+    assert v3.post(
+        f"/visitor/vacancies/{vac2_id}/apply",
+        data={"phone": "+919876543212", "consent": "on", "cv": (io.BytesIO(PDF_BYTES), "c3.pdf")},
+        content_type="multipart/form-data",
+    ).status_code == 302
+    app4_id = seed.read(
+        lambda: db.session.scalar(select(JobApplication.id).where(JobApplication.applicant_name == "Conc Candidate")),
+        company_id=co_a,
+    )
+    assert adm_a_c.post(
+        f"/c/hire-a/app/recruitment/applications/{app4_id}/update",
+        data={"status": "Offer sent", "message": "Offer extended."},
+    ).status_code == 302
+
+    barrier = threading.Barrier(2)
+    accept_statuses = []
+    lock = threading.Lock()
+
+    def _concurrent_accept():
+        tc = app.test_client()
+        assert _login_visitor(tc, "c3@example.test").status_code == 302
+        barrier.wait(timeout=10)
+        res = tc.post(
+            f"/visitor/applications/{app4_id}/offer-response",
+            data={"decision": "accept"},
+        )
+        with lock:
+            accept_statuses.append(res.status_code)
+
+    t1 = threading.Thread(target=_concurrent_accept)
+    t2 = threading.Thread(target=_concurrent_accept)
+    t1.start()
+    t2.start()
+    t1.join(timeout=15)
+    t2.join(timeout=15)
+
+    assert sorted(accept_statuses) == [302, 422]
+    assert len(seed.read(lambda: db.session.scalars(select(Employee)).all(), company_id=co_a)) == 2
+    assert len(
+        seed.read(
+            lambda: db.session.scalars(
+                select(AuditLog).where(
+                    AuditLog.action == "recruitment.offer_accepted",
+                    AuditLog.target_id == str(app4_id),
+                )
+            ).all(),
+            company_id=co_a,
+        )
+    ) == 1
+    assert seed.read(lambda: db.session.get(Department, ops_a).manual_employee_count, company_id=co_a) == 4
+    emps_html_2 = adm_a_c.get("/c/hire-a/app/employees").get_data(as_text=True)
+    assert 'Active employee records: <strong class="num">2</strong>' in emps_html_2
+
+
+def test_departmentless_vacancy_offer_accept_uses_active_company_department(client, app, seed):
+    co = seed.company("fallback-co", name="Fallback Co")
+    seed.application(co, "approved")
+    admin_id = seed.staff(co, "admin@fb.test", "company_admin", name="Admin FB")
+    dept_id = seed.department(co, "Administration")
+
+    with app.app_context(), tenant_context(co):
+        v = JobVacancy(
+            company_id=co,
+            department_id=None,
+            title="Reception Assistant",
+            location="Kochi",
+            employment_type="Full-time",
+            description="General front office support.",
+            status="published",
+            published_at=utcnow(),
+            created_by_staff_id=admin_id,
+        )
+        db.session.add(v)
+        db.session.commit()
+        vac_id = v.id
+
+    vis = client.application.test_client()
+    _create_visitor(vis, "fb@example.test", "Asha Nair")
+    assert vis.post(
+        f"/visitor/vacancies/{vac_id}/apply",
+        data={"phone": "+919876543215", "consent": "on", "cv": (io.BytesIO(PDF_BYTES), "asha.pdf")},
+        content_type="multipart/form-data",
+    ).status_code == 302
+    app_id = seed.read(lambda: db.session.scalar(select(JobApplication.id)), company_id=co)
+
+    adm = client.application.test_client()
+    login_staff(adm, "fallback-co", "admin@fb.test")
+    assert adm.post(
+        f"/c/fallback-co/app/recruitment/applications/{app_id}/update",
+        data={"status": "Offer sent", "message": "Welcome to Fallback Co!"},
+    ).status_code == 302
+
+    assert vis.post(f"/visitor/applications/{app_id}/offer-response", data={"decision": "accept"}).status_code == 302
+    saved_app = seed.read(lambda: db.session.get(JobApplication, app_id), company_id=co)
+    assert saved_app.status == "Hired" and saved_app.hired_department_id == dept_id
+    emps = seed.read(lambda: db.session.scalars(select(Employee)).all(), company_id=co)
+    assert len(emps) == 1 and emps[0].department_id == dept_id and emps[0].full_name == "Asha Nair"

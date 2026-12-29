@@ -2,6 +2,17 @@
 <a class="brand" href="{{ href }}"><img src="{{ url_for('static', filename='brand/hostly-mark.svg') }}" alt="">{{ config.PRODUCT_NAME }}</a>
 {% endmacro %}
 
+{% macro history_nav(is_public=False) %}
+<div class="history-nav{% if is_public %} is-public-history-nav{% endif %}" data-history-nav{% if is_public %} data-hide-on-first="true"{% endif %} role="group" aria-label="History navigation">
+  <button class="btn btn-secondary history-nav-btn" type="button" data-nav-back aria-label="Go back" title="Go back">
+    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+  </button>
+  <button class="btn btn-secondary history-nav-btn" type="button" data-nav-forward aria-label="Go forward" title="Go forward">
+    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+  </button>
+</div>
+{% endmacro %}
+
 {% macro status_chip(status) %}
 {% set css = {
   'Pending':'pending',
@@ -23,6 +34,10 @@
   'Received':'pending',
   'In review':'reschedule',
   'Shortlisted':'approved',
+  'Offer sent':'pending',
+  'Offer accepted':'approved',
+  'Offer declined':'rejected',
+  'Hired':'completed',
   'Not selected':'rejected',
   'Published':'approved',
   'Draft':'cancelled',
@@ -34,10 +49,23 @@
 <span class="chip chip-{{ css.get(status, 'cancelled') }}">{{ status }}</span>
 {% endmacro %}
 
-{% macro field(label, name, type='text', hint='', error='', value='', autocomplete='', required=False, password_toggle=False, input_id='') %}
+{% macro field_icon(name) %}
+{% if name == 'mail' %}
+<svg class="inw-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4zM4 7l8 6 8-6"/></svg>
+{% elif name == 'lock' %}
+<svg class="inw-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></svg>
+{% elif name == 'user' %}
+<svg class="inw-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20c1-4 4-6 8-6s7 2 8 6"/></svg>
+{% elif name == 'building' %}
+<svg class="inw-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V5l7-2 7 2v15M9 9h2M13 9h2M9 13h2M13 13h2M10 20v-3h4v3"/></svg>
+{% endif %}
+{% endmacro %}
+
+{% macro field(label, name, type='text', hint='', error='', value='', autocomplete='', required=False, password_toggle=False, input_id='', icon='') %}
 {% set fid = input_id or name %}
 <div class="field">
   <label for="{{ fid }}">{{ label }}</label>
+  {% if icon %}<div class="inw">{{ field_icon(icon) }}{% endif %}
   {% if password_toggle and type == 'password' %}
   <div class="password-wrap">
     <input class="input" id="{{ fid }}" name="{{ name }}" type="{{ type }}"{% if value %} value="{{ value }}"{% endif %}{% if autocomplete %} autocomplete="{{ autocomplete }}"{% endif %}{% if required %} required{% endif %}{% if error %} aria-invalid="true" aria-describedby="{{ fid }}-error"{% endif %}>
@@ -46,6 +74,7 @@
   {% else %}
   <input class="input" id="{{ fid }}" name="{{ name }}" type="{{ type }}"{% if value %} value="{{ value }}"{% endif %}{% if autocomplete %} autocomplete="{{ autocomplete }}"{% endif %}{% if required %} required{% endif %}{% if error %} aria-invalid="true" aria-describedby="{{ fid }}-error"{% endif %}>
   {% endif %}
+  {% if icon %}</div>{% endif %}
   {% if hint %}<span class="hint">{{ hint }}</span>{% endif %}
   {% if error %}<span class="error" id="{{ fid }}-error">{{ error }}</span>{% endif %}
 </div>
@@ -110,14 +139,15 @@
 {% endfor %}
 {% endmacro %}
 
-{% macro staffing_rows_editor(rows, departments_list, error='') %}
+{% macro staffing_rows_editor(rows, departments_list, error='', include_counts=True, allow_custom=False, custom_departments=None, custom_input='', custom_error='') %}
 {% set safe_rows = rows if rows else [{'department': '', 'employees_needed': 0}] %}
+{% set safe_custom = custom_departments if custom_departments else [] %}
 <div class="field" data-staffing-editor>
-  <label>Planned departments &amp; employees needed</label>
-  <span class="hint">Select one department per row and enter additional employees needed (0 to 10,000).</span>
+  <label>{{ 'Planned departments & employees needed' if include_counts else 'Planned departments' }}</label>
+  <span class="hint">{{ 'Select one department per row and enter additional employees needed (0 to 10,000).' if include_counts else 'Choose predefined departments above and/or add custom departments below. Hiring numbers are set later when creating recruitment vacancies.' }}</span>
   <div class="staffing-rows" data-staffing-rows>
     {% for r in safe_rows %}
-    <div class="staffing-row" data-staffing-row>
+    <div class="staffing-row{{ '' if include_counts else ' staffing-row-depts-only' }}" data-staffing-row>
       <div class="staffing-dept-col">
         <label class="sr-only" for="staff-dept-{{ loop.index0 }}">Department</label>
         <select class="input staffing-select" id="staff-dept-{{ loop.index0 }}" name="staff_dept" data-staffing-dept>
@@ -127,6 +157,7 @@
           {% endfor %}
         </select>
       </div>
+      {% if include_counts %}
       <div class="staffing-stepper" role="group" aria-label="Employees needed">
         <button class="btn btn-secondary btn-step" type="button" data-step="-1" aria-label="Decrease employees needed">-</button>
         <input
@@ -141,6 +172,7 @@
         >
         <button class="btn btn-secondary btn-step" type="button" data-step="1" aria-label="Increase employees needed">+</button>
       </div>
+      {% endif %}
       <div class="staffing-row-actions">
         <button
           class="btn btn-secondary btn-sm staffing-remove"
@@ -168,5 +200,51 @@
     {% endfor %}
   </div>
   <span class="error{% if not error %} is-hidden{% endif %}" data-staffing-hint role="status">{{ error }}</span>
+
+  {% if allow_custom %}
+  <div class="custom-dept-box" data-custom-dept-box>
+    <label for="custom-dept-input">Add custom department (optional)</label>
+    <span class="hint">Need a department not listed above? Type its name and choose Add department. Multiple custom departments are allowed.</span>
+    <div class="custom-dept-entry">
+      <input
+        class="input"
+        id="custom-dept-input"
+        type="text"
+        name="custom_dept_input"
+        maxlength="100"
+        value="{{ custom_input or '' }}"
+        placeholder="e.g. Research &amp; Development"
+        data-custom-dept-input
+        {% if custom_error %}aria-invalid="true" aria-describedby="custom-dept-error"{% endif %}
+      >
+      <button
+        class="btn btn-secondary btn-sm custom-dept-add"
+        type="submit"
+        name="staff_action"
+        value="add_custom"
+        formnovalidate
+        data-custom-dept-add
+      >Add department</button>
+    </div>
+    <span class="error{% if not custom_error %} is-hidden{% endif %}" id="custom-dept-error" data-custom-dept-error role="status">{{ custom_error }}</span>
+    <div class="custom-dept-list" data-custom-dept-list aria-label="Added custom departments">
+      {% for cdept in safe_custom %}
+      <span class="custom-dept-chip" data-custom-dept-item>
+        <input type="hidden" name="custom_departments" value="{{ cdept }}" data-custom-dept-value>
+        <span>{{ cdept }}</span>
+        <button
+          class="custom-dept-remove"
+          type="submit"
+          name="staff_action"
+          value="remove_custom:{{ loop.index0 }}"
+          formnovalidate
+          data-custom-dept-remove
+          aria-label="Remove custom department {{ cdept }}"
+        >×</button>
+      </span>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
 </div>
 {% endmacro %}

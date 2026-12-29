@@ -1,0 +1,9 @@
+actual\predicted,Appointments,Company information,Departments,Working hours,Recruitment,Reception,Visitor guidance,General information
+Appointments,1,0,0,0,1,0,0,1
+Company information,0,1,1,0,1,0,0,0
+Departments,0,0,3,0,0,1,0,0
+Working hours,1,1,0,2,0,0,0,0
+Recruitment,0,1,0,0,1,0,1,0
+Reception,0,0,0,0,0,3,0,1
+Visitor guidance,0,0,0,0,0,2,2,0
+General information,0,0,0,0,0,0,0,4

@@ -1,0 +1,78 @@
+{% extends "layouts/workspace.html" %}
+{% from "components/macros.html" import select_field, textarea_field, flash_messages, empty_state %}
+{% block title %}Messages | {{ config.PRODUCT_NAME }}{% endblock %}
+{% block content %}
+<div class="stack">
+  <div class="section-head">
+    <div>
+      <h1>Reception Messages</h1>
+      <p class="muted">Direct conversations between you and approved company reception teams. No appointment booking is required.</p>
+    </div>
+    <div class="row-actions">
+      <button class="btn btn-primary btn-sm" type="button" data-open-assistant>Open AI Assistant</button>
+      <a class="btn btn-secondary btn-sm" href="{{ url_for('visitor.dashboard') }}">Back to dashboard</a>
+    </div>
+  </div>
+  {{ flash_messages() }}
+
+  <section class="panel stack" aria-label="Role pair info">
+    <p class="muted"><strong>Channel:</strong> Visitor &lt;-&gt; Receptionist. Use <strong>Continue in assistant</strong> on any conversation below to reply live inside the Assistant panel.</p>
+  </section>
+
+  {% if threads %}
+  <div class="split-detail">
+    <section class="panel stack" aria-label="Your reception conversations">
+      <h2>Visitor &lt;-&gt; Receptionist ({{ threads|length }})</h2>
+      <div class="table-wrap"><table class="table">
+        <thead><tr><th>Company</th><th>Status</th><th>Updated</th><th>Action</th></tr></thead>
+        <tbody>
+        {% for t in threads %}
+          {% set is_sel = selected_thread and selected_thread.id == t.id %}
+          <tr{% if is_sel %} class="tr-selected"{% endif %}>
+            <td><strong>{{ t.company.display_name }}</strong><br><span class="hint">{{ t.subject }}</span></td>
+            <td>
+              <span class="chip {{ 'chip-pending' if t.status == 'waiting' else ('chip-approved' if t.status == 'open' else 'chip-cancelled') }}">
+                {{ 'Waiting for reception' if t.status == 'waiting' else ('Connected with reception' if t.status == 'open' else 'Closed') }}
+              </span>
+            </td>
+            <td class="num">{{ when_local(t.last_message_at) }}</td>
+            <td><a class="btn btn-secondary btn-sm" href="{{ url_for('visitor.messages_inbox', thread=t.id) }}">Open</a></td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table></div>
+    </section>
+
+    {% if selected_thread %}
+    <section class="panel stack" aria-label="Selected conversation history">
+      <div class="feature-card-head">
+        <div>
+          <h2>{{ selected_thread.company.display_name }}</h2>
+          <p class="muted">{{ selected_thread.subject }}</p>
+        </div>
+        <div class="row-actions">
+          <span class="chip {{ 'chip-pending' if selected_thread.status == 'waiting' else ('chip-approved' if selected_thread.status == 'open' else 'chip-cancelled') }}">
+            {{ 'Waiting for reception' if selected_thread.status == 'waiting' else ('Connected with reception' if selected_thread.status == 'open' else 'Closed') }}
+          </span>
+          <button class="btn btn-primary btn-sm" type="button" data-continue-thread="{{ selected_thread.id }}" data-continue-channel="visitor_reception">Continue in assistant</button>
+        </div>
+      </div>
+      <div class="ha-human-msgs is-page">
+        {% for m in selected_thread.messages %}
+        <div class="ha-human-msg {{ 'is-me' if m.sender_role == 'visitor' else 'is-staff' }}">
+          <span class="ha-human-meta">{{ 'You' if m.sender_role == 'visitor' else 'Receptionist' }} · <span class="num">{{ when_local(m.created_at) }}</span></span>
+          <p>{{ m.body }}</p>
+        </div>
+        {% endfor %}
+      </div>
+      {% if selected_thread.status == 'closed' %}
+      <p class="muted">This conversation was closed by reception. Start a new conversation in the Assistant panel if you need more help.</p>
+      {% endif %}
+    </section>
+    {% endif %}
+  </div>
+  {% else %}
+  <div class="panel">{{ empty_state('No reception conversations yet', 'Open the AI Assistant Conversations tab whenever you want to contact reception.') }}</div>
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,264 @@
+{% extends "layouts/workspace.html" %}
+{% from "components/macros.html" import status_chip %}
+{% block title %}Assistant Models | {{ config.PRODUCT_NAME }}{% endblock %}
+{% block content %}
+{% set ns = namespace(ready=0, untrained=0, warning=0) %}
+{% for r in reports %}
+  {% if r.status == 'ready' %}
+    {% set ns.ready = ns.ready + 1 %}
+  {% elif r.status == 'checksum_failed' %}
+    {% set ns.warning = ns.warning + 1 %}
+  {% else %}
+    {% set ns.untrained = ns.untrained + 1 %}
+  {% endif %}
+{% endfor %}
+<div class="stack">
+  <div class="section-head">
+    <div>
+      <h1>Assistant models</h1>
+      <p class="muted">These helpers suggest answers and routing. They are advisory only and English-only today.</p>
+    </div>
+  </div>
+
+  {% if ns.ready == 0 and ns.warning == 0 %}
+  <section class="panel pastel-lavender stack" aria-label="Model training empty state">
+    <h2>Not trained yet.</h2>
+    <p class="muted">No advisory model has been trained or evaluated yet. Assistant navigation and rule-based answers continue working normally.</p>
+  </section>
+  {% endif %}
+
+  <section class="g g-2" aria-label="Configured advisory models">
+    {% for r in reports %}
+    <article class="panel stack">
+      <div class="feature-card-head">
+        <strong>{{ r.display_name }}</strong>
+        {% if r.status == 'ready' %}
+          <span class="chip chip-approved">{{ r.status_label }}</span>
+        {% elif r.status == 'checksum_failed' %}
+          <span class="chip chip-rejected">{{ r.status_label }}</span>
+        {% else %}
+          <span class="chip chip-cancelled">{{ r.status_label }}</span>
+        {% endif %}
+      </div>
+      <p class="muted"><strong>What this model helps with:</strong> {{ r.description }}</p>
+      {% if r.status == 'ready' %}
+        <p class="muted">Trained and ready for advisory classification. Decisions remain manual.</p>
+      {% elif r.status == 'checksum_failed' %}
+        <p class="muted">Integrity check needs attention before advisory use.</p>
+      {% else %}
+        <p class="muted">Not trained yet. Rule-based guidance continues normally.</p>
+      {% endif %}
+
+      <details class="hours-custom-details" id="model-{{ r.task }}">
+        <summary>Technical details</summary>
+        <p class="alert alert-info models-lang-note">
+          <strong>Language note:</strong> English-only classifiers; Malayalam and Manglish inputs are marked uncertain and handed cleanly to the multilingual rules.
+        </p>
+        {% if r.status == 'ready' and r.accuracy is not none %}
+        <div>
+          <strong class="stat-value num">{{ (r.accuracy * 100)|round|int }}%</strong>
+          <span class="muted">accuracy · advisory only</span>
+          {% if r.trained_at %}<span class="hint num"> · Last trained {{ r.trained_at[:10] }}</span>{% endif %}
+        </div>
+        {% endif %}
+        {% if r.status != 'ready' %}
+          <div class="alert alert-{{ 'error' if r.status == 'checksum_failed' else 'info' }}">
+            <strong>{{ r.status_label }}:</strong> {{ r.reason or 'Run flask train-models to generate verified artefacts.' }}
+          </div>
+          {% if r.advisory_note %}
+            <p class="muted"><strong>Advisory policy:</strong> {{ r.advisory_note }}</p>
+          {% endif %}
+        {% else %}
+          <div class="models-metrics-strip" role="region" aria-label="Held-out test metrics for {{ r.display_name }}">
+            <div class="models-metric-tile">
+              <span class="models-metric-lbl">Held-out Accuracy</span>
+              <strong class="models-metric-val num">{{ '%.4f'|format(r.accuracy) }}</strong>
+            </div>
+            <div class="models-metric-tile">
+              <span class="models-metric-lbl">Macro Precision</span>
+              <strong class="models-metric-val num">{{ '%.4f'|format(r.precision) }}</strong>
+            </div>
+            <div class="models-metric-tile">
+              <span class="models-metric-lbl">Macro Recall</span>
+              <strong class="models-metric-val num">{{ '%.4f'|format(r.recall) }}</strong>
+            </div>
+            <div class="models-metric-tile">
+              <span class="models-metric-lbl">Macro F1</span>
+              <strong class="models-metric-val num">{{ '%.4f'|format(r.f1_score) }}</strong>
+              {% if r.f1_weighted is not none %}
+              <span class="hint num">Weighted F1: {{ '%.4f'|format(r.f1_weighted) }}</span>
+              {% endif %}
+            </div>
+          </div>
+
+          <dl class="detail-list">
+            <dt>Selected algorithm</dt><dd><strong>{{ r.algorithm }}</strong> (version <code>{{ r.version }}</code>)</dd>
+            <dt>Trained at (UTC)</dt><dd class="num">{{ r.trained_at }}</dd>
+            <dt>Dataset provenance</dt><dd>{{ r.dataset_type }} · Source <code>{{ r.dataset_source }}</code> · {{ r.dataset_size }} unique rows · {{ r.num_classes }} classes</dd>
+            <dt>Language coverage</dt>
+            <dd>
+              <div class="row-actions">
+                {% for lang_code in r.language_coverage %}<span class="pill">{{ lang_code }}</span>{% endfor %}
+              </div>
+            </dd>
+            <dt>Cross-validation method</dt><dd>{{ r.cv_method }}</dd>
+            <dt>Advisory role</dt><dd>{{ r.advisory_note }}</dd>
+            <dt>Artefact SHA-256</dt><dd><code class="hash-code">{{ r.sha256 }}</code></dd>
+          </dl>
+
+          {% if r.class_distribution %}
+          <div class="stack">
+            <h3>Dataset Class Distribution</h3>
+            <div class="model-class-pills">
+              {% for cls_name, cls_count in r.class_distribution.items() %}
+              <span class="model-class-pill"><span>{{ cls_name }}</span> <strong class="num">{{ cls_count }}</strong></span>
+              {% endfor %}
+            </div>
+          </div>
+          {% endif %}
+
+          {% if r.cv_comparison %}
+          <div class="stack">
+            <h3>Algorithm Comparison (Training Split CV)</h3>
+            <div class="table-wrap"><table class="table">
+              <thead><tr><th>Algorithm</th><th class="num">CV Accuracy</th><th class="num">CV Macro Precision</th><th class="num">CV Macro Recall</th><th class="num">CV Macro F1</th></tr></thead>
+              <tbody>
+                {% for alg, cv in r.cv_comparison.items() %}
+                <tr{% if alg == r.algorithm %} class="tr-selected"{% endif %}>
+                  <td>
+                    <strong>{{ alg }}</strong>
+                    {% if alg == r.algorithm %}<span class="pill">Selected</span>{% endif %}
+                  </td>
+                  <td class="num">{{ '%.4f'|format(cv.accuracy_mean) }} ± {{ '%.4f'|format(cv.accuracy_std) }}</td>
+                  <td class="num">{{ '%.4f'|format(cv.precision_macro_mean) }}</td>
+                  <td class="num">{{ '%.4f'|format(cv.recall_macro_mean) }}</td>
+                  <td class="num">{{ '%.4f'|format(cv.f1_macro_mean) }} ± {{ '%.4f'|format(cv.f1_macro_std) }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table></div>
+          </div>
+          {% endif %}
+
+          {% if r.classification_report %}
+          <div class="stack">
+            <h3>Per-Class Classification Report (Held-Out Test Split)</h3>
+            <div class="table-wrap"><table class="table">
+              <thead><tr><th>Class / Summary</th><th class="num">Precision</th><th class="num">Recall</th><th class="num">F1-Score</th><th class="num">Support</th></tr></thead>
+              <tbody>
+                {% for label_name, metrics in r.classification_report.items() %}
+                  {% if metrics is mapping %}
+                  <tr>
+                    <td><strong>{{ label_name }}</strong></td>
+                    <td class="num">{{ '%.4f'|format(metrics.get('precision')) if metrics.get('precision') is not none else '—' }}</td>
+                    <td class="num">{{ '%.4f'|format(metrics.get('recall')) if metrics.get('recall') is not none else '—' }}</td>
+                    <td class="num">{{ '%.4f'|format(metrics.get('f1-score', metrics.get('f1_score'))) if metrics.get('f1-score', metrics.get('f1_score')) is not none else '—' }}</td>
+                    <td class="num">{{ metrics.get('support') if metrics.get('support') is not none else '—' }}</td>
+                  </tr>
+                  {% endif %}
+                {% endfor %}
+              </tbody>
+            </table></div>
+          </div>
+          {% endif %}
+
+          {% if r.confusion_matrix %}
+          <div class="stack">
+            <div class="section-head">
+              <h3>Held-Out Confusion Matrix (Actual rows × Predicted columns)</h3>
+              {% if r.has_confusion_csv %}
+              <a class="btn btn-secondary btn-sm" href="{{ url_for('platform.assistant_model_confusion_csv', task=r.task) }}">Download CSV</a>
+              {% endif %}
+            </div>
+            <div class="table-wrap"><table class="table">
+              <thead>
+                <tr>
+                  <th>Actual \ Predicted</th>
+                  {% for lbl in r.confusion_matrix.labels %}<th class="num">{{ lbl }}</th>{% endfor %}
+                </tr>
+              </thead>
+              <tbody>
+                {% for row_vals in r.confusion_matrix.matrix %}
+                <tr>
+                  <th>{{ r.confusion_matrix.labels[loop.index0] }}</th>
+                  {% for count in row_vals %}<td class="num">{{ count }}</td>{% endfor %}
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table></div>
+          </div>
+          {% endif %}
+
+          {% if r.limitations %}
+          <div class="stack">
+            <h3>Known Limitations</h3>
+            <ul class="model-limitations-list">
+              {% for lim in r.limitations %}<li>{{ lim }}</li>{% endfor %}
+            </ul>
+          </div>
+          {% endif %}
+        {% endif %}
+      </details>
+    </article>
+    {% endfor %}
+  </section>
+
+  <details class="panel model-expand-card" id="model-registry-cli">
+    <summary class="model-expand-summary">
+      <div class="model-expand-title">
+        <strong>Registry summary &amp; offline training command</strong>
+      </div>
+      <div class="model-expand-meta">
+        <span class="model-expand-cue">Expand details</span>
+      </div>
+    </summary>
+    <div class="model-expand-body stack">
+      <div class="models-kpi-grid" role="region" aria-label="Model status summary">
+        <div class="models-kpi-card">
+          <span class="models-kpi-label">Configured models</span>
+          <strong class="models-kpi-value num">{{ reports|length }}</strong>
+        </div>
+        <div class="models-kpi-card is-ready">
+          <span class="models-kpi-label">Trained &amp; verified</span>
+          <strong class="models-kpi-value num">{{ ns.ready }}</strong>
+        </div>
+        <div class="models-kpi-card">
+          <span class="models-kpi-label">Not trained yet</span>
+          <strong class="models-kpi-value num">{{ ns.untrained }}</strong>
+        </div>
+        <div class="models-kpi-card{{ ' is-warning' if ns.warning else '' }}">
+          <span class="models-kpi-label">Integrity warnings</span>
+          <strong class="models-kpi-value num">{{ ns.warning }}</strong>
+        </div>
+      </div>
+      <p class="muted">Offline training command for administrators: <code>flask train-models</code>.</p>
+      <div class="table-wrap"><table class="table">
+        <thead>
+          <tr>
+            <th>Model / Task</th>
+            <th>Status</th>
+            <th>Algorithm</th>
+            <th>Version</th>
+            <th class="num">Dataset size</th>
+            <th class="num">Accuracy</th>
+            <th class="num">Macro F1</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in reports %}
+          <tr>
+            <td><strong>{{ r.display_name }}</strong><br><span class="hint"><code>{{ r.task }}</code></span></td>
+            <td>{{ r.status_label }}</td>
+            <td>{{ r.algorithm or '—' }}</td>
+            <td class="num">{{ r.version or '—' }}</td>
+            <td class="num">{{ (r.dataset_size ~ ' rows') if r.dataset_size else '—' }}</td>
+            <td class="num">{{ '%.4f'|format(r.accuracy) if r.accuracy is not none else '—' }}</td>
+            <td class="num">{{ '%.4f'|format(r.f1_score) if r.f1_score is not none else '—' }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table></div>
+    </div>
+  </details>
+</div>
+{% endblock %}

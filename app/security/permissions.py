@@ -154,7 +154,8 @@ def staff_required(*roles: str):
             g.staff_user = user
             set_staff_user(user.id)
             if (
-                getattr(user, "must_change_password", False)
+                user.role == StaffRole.COMPANY_ADMIN.value
+                and getattr(user, "must_change_password", False)
                 and request.endpoint not in ("company.change_password", "company.logout")
             ):
                 flash("Please set a new password before continuing.", "info")

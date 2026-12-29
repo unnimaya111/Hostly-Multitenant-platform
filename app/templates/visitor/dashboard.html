@@ -1,183 +1,135 @@
 {% extends "layouts/workspace.html" %}
 {% from "components/macros.html" import flash_messages, empty_state, status_chip %}
-{% block title %}Visitor dashboard | {{ config.PRODUCT_NAME }}{% endblock %}
+{% block title %}Welcome, {{ visitor.full_name }} | {{ config.PRODUCT_NAME }}{% endblock %}
 {% block content %}
 <div class="stack">
   <div class="section-head">
-    <div>
-      <h1>Welcome, {{ visitor.full_name }}</h1>
-      <p class="muted">Global visitor account across approved {{ config.PRODUCT_NAME }} companies.</p>
+    <h1>Welcome, {{ visitor.full_name }}</h1>
+    {% if active_tab == 'applications' %}
+    <div class="row-actions">
+      <a class="btn btn-secondary btn-sm" href="{{ url_for('visitor.dashboard') }}">Back to dashboard</a>
+      <a class="btn btn-primary btn-sm" href="{{ url_for('public.jobs') }}">Browse open vacancies</a>
     </div>
-    <span class="pill pill-visitor">Visitor</span>
+    {% endif %}
   </div>
   {{ flash_messages() }}
 
-  <div class="g g-2">
-    {% if featured %}
-    <section class="panel pastel-peach stack" aria-labelledby="featured-visit-title">
+  {% if active_tab == 'applications' %}
+    {% for job_app in applications if job_app.status == 'Offer sent' %}
+    <section class="panel pastel-mint stack" role="region" aria-label="Selection offer for {{ job_app.reference }}">
       <div class="feature-card-head">
-        <span class="num"><strong>{{ featured.reference }}</strong></span>
-        {{ status_chip(featured.display_status) }}
+        <div>
+          <strong>Selection offer: {{ job_app.target_title }}</strong>
+          <span class="muted"> · {{ job_app.company.display_name }} (<span class="num">{{ job_app.reference }}</span>)</span>
+        </div>
+        {{ status_chip(job_app.status) }}
       </div>
-      <h2 id="featured-visit-title">{{ featured.company.display_name }}</h2>
-      <p class="muted">{{ featured.department.name }} · {{ featured.scheduled_date.isoformat() }}, {{ featured.start_time.strftime('%H:%M') }} ({{ featured.company.timezone }})</p>
-      <p>{{ featured.purpose }}</p>
-      {% if featured.decision_reason %}
-      <div class="alert alert-info">{{ featured.decision_reason }}</div>
-      {% endif %}
-      <div class="row-actions">
-        <a class="btn btn-primary btn-sm" href="{{ url_for('visitor.appointment_reschedule', appt_id=featured.id) }}">Reschedule</a>
-        <form method="post" action="{{ url_for('visitor.appointment_cancel', appt_id=featured.id) }}" data-confirm="Cancel this appointment request?">
+      {% if job_app.offer_message %}<p><strong>Offer message:</strong> {{ job_app.offer_message }}</p>{% endif %}
+      <div class="row-actions action-pair">
+        <form method="post" action="{{ url_for('visitor.application_offer_response', application_id=job_app.id) }}" data-confirm="Accept this selection offer from {{ job_app.company.display_name }}?" novalidate>
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <button class="btn btn-no btn-sm" type="submit">Cancel</button>
+          <input type="hidden" name="decision" value="accept">
+          <button class="btn btn-ok btn-sm action-btn" type="submit">Accept offer</button>
         </form>
-        <a class="btn btn-secondary btn-sm" href="{{ url_for('visitor.appointment_detail', appt_id=featured.id) }}">Details</a>
+        <form method="post" action="{{ url_for('visitor.application_offer_response', application_id=job_app.id) }}" data-confirm="Reject this selection offer from {{ job_app.company.display_name }}?" novalidate>
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="decision" value="decline">
+          <button class="btn btn-no btn-sm action-btn" type="submit">Reject offer</button>
+        </form>
       </div>
     </section>
+    {% endfor %}
 
-    <section class="panel stack" aria-labelledby="visitor-arrival-title">
+    <section id="vpanel-applications" class="panel stack" aria-label="Job applications">
+      <h2>Job applications</h2>
+      {% if applications %}
+      <div class="table-wrap"><table class="table">
+        <thead><tr><th>Reference</th><th>Position</th><th>Company</th><th>Status</th><th>Submitted</th><th>Details</th></tr></thead>
+        <tbody>
+        {% for job_app in applications %}
+          <tr>
+            <td class="num"><strong>{{ job_app.reference }}</strong></td>
+            <td>{{ job_app.target_title }}{% if job_app.is_general_interest %} <span class="pill">General</span>{% endif %}</td>
+            <td>{{ job_app.company.display_name }}</td>
+            <td>{{ status_chip(job_app.status) }}</td>
+            <td class="num">{{ when_local(job_app.created_at) }}</td>
+            <td><a class="btn btn-secondary btn-sm" href="{{ url_for('visitor.application_detail', application_id=job_app.id) }}">View</a></td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table></div>
+      {% else %}
+      {{ empty_state('No job applications yet', 'Browse open vacancies to apply with your CV.') }}
+      {% endif %}
+    </section>
+  {% else %}
+    {% if featured %}
+    <section class="panel stack" aria-labelledby="upcoming-appt-title">
       <div class="feature-card-head">
-        <h2 id="visitor-arrival-title" class="card-title">Arrival Information</h2>
+        <div>
+          <h2 id="upcoming-appt-title" class="card-title">Upcoming appointment</h2>
+          <p class="muted">{{ featured.company.display_name }} · {{ featured.department_name }}<br><span class="num">{{ featured.scheduled_date|fmt_slot_window(featured.start_time, featured.end_time, featured.company.timezone) }}</span></p>
+        </div>
         {{ status_chip(featured.display_status) }}
       </div>
-      <div class="token-box">
-        <span>Appointment reference</span>
-        <code class="ref-code-text num">{{ featured.reference }}</code>
-        <span class="hint">Date &amp; time: <strong class="num">{{ featured.scheduled_date.isoformat() }}, {{ featured.start_time.strftime('%H:%M') }} – {{ featured.end_time.strftime('%H:%M') }}</strong> ({{ featured.company.timezone }})</span>
+      <div class="row-actions">
+        <a class="btn btn-primary" href="{{ url_for('visitor.appointment_detail', appt_id=featured.id) }}">View details</a>
       </div>
-      {% if featured_visit %}
-        <div class="alert alert-info" role="status">
-          <strong>{{ featured_visit.status_label }}:</strong> Checked in on <span class="num">{{ when_local(featured_visit.checked_in_at, featured.company.timezone) }}</span> ({{ featured.company.timezone }}).
-        </div>
-      {% elif featured.status == 'Approved' %}
-        <p class="muted">Present your appointment reference <strong class="num">{{ featured.reference }}</strong> at {{ featured.company.display_name }} reception when you arrive so staff can look up your visit and check you in.</p>
-      {% elif featured.status == 'Pending' %}
-        <p class="muted">Your request is pending reception approval. Keep reference <strong class="num">{{ featured.reference }}</strong> ready to present at reception once approved.</p>
-      {% elif featured.status == 'Reschedule Requested' %}
-        <p class="muted">Reception asked you to choose a new time slot for reference <strong class="num">{{ featured.reference }}</strong> before visiting.</p>
-      {% endif %}
-      <div><a class="btn btn-secondary btn-sm" href="{{ url_for('visitor.appointment_detail', appt_id=featured.id) }}">Open arrival details</a></div>
     </section>
     {% else %}
-    <section class="panel pastel-peach stack" aria-labelledby="featured-empty-title">
-      <h2 id="featured-empty-title" class="card-title">Next visit</h2>
-      {{ empty_state('No active appointments yet', 'Choose an approved company below to pick a department, date, and available slot.') }}
+    <section class="panel stack" aria-labelledby="upcoming-empty-title">
+      <h2 id="upcoming-empty-title" class="card-title">Upcoming appointment</h2>
+      {{ empty_state('No active appointments yet', 'Use Book a visit to choose a company, department, date, and available time.') }}
       <div class="row-actions">
-        <a class="btn btn-primary btn-sm" href="{{ url_for('visitor.book_visit') }}">Book a visit</a>
-      </div>
-    </section>
-
-    <section class="panel stack" aria-labelledby="visitor-account-title">
-      <div class="feature-card-head">
-        <h2 id="visitor-account-title" class="card-title">Your visitor account</h2>
-        <span class="chip chip-approved">Active</span>
-      </div>
-      <dl class="detail-list">
-        <dt>Full name</dt><dd>{{ visitor.full_name }}</dd>
-        <dt>Email</dt><dd>{{ visitor.email }}</dd>
-        <dt>Phone</dt><dd>{{ visitor.phone or 'Not provided' }}</dd>
-      </dl>
-      <div class="row-actions">
-        <a class="btn btn-secondary btn-sm" href="{{ url_for('visitor.account') }}">Profile &amp; password security</a>
+        <a class="btn btn-primary" href="{{ url_for('visitor.book_visit') }}">Book a visit</a>
       </div>
     </section>
     {% endif %}
-  </div>
 
-  <section class="panel stack" aria-label="Visitor activity">
-    <div data-tabs-root>
-      <div class="login-tabs" role="tablist" aria-label="Activity views">
-        <button id="vtab-notifications" class="login-tab{% if active_tab == 'notifications' %} is-active{% endif %}" type="button" role="tab" data-vtab="notifications" aria-controls="vpanel-notifications" aria-selected="{{ 'true' if active_tab == 'notifications' else 'false' }}" tabindex="{{ '0' if active_tab == 'notifications' else '-1' }}">
-          Notifications{% if unread_count %} ({{ unread_count }} unread){% endif %}
-        </button>
-        <button id="vtab-appointments" class="login-tab{% if active_tab == 'appointments' %} is-active{% endif %}" type="button" role="tab" data-vtab="appointments" aria-controls="vpanel-appointments" aria-selected="{{ 'true' if active_tab == 'appointments' else 'false' }}" tabindex="{{ '0' if active_tab == 'appointments' else '-1' }}">
-          Appointments ({{ active_appointments|length }})
-        </button>
-        <button id="vtab-history" class="login-tab{% if active_tab == 'history' %} is-active{% endif %}" type="button" role="tab" data-vtab="history" aria-controls="vpanel-history" aria-selected="{{ 'true' if active_tab == 'history' else 'false' }}" tabindex="{{ '0' if active_tab == 'history' else '-1' }}">
-          Visit history ({{ past_appointments|length }})
-        </button>
-        <button id="vtab-applications" class="login-tab{% if active_tab == 'applications' %} is-active{% endif %}" type="button" role="tab" data-vtab="applications" aria-controls="vpanel-applications" aria-selected="{{ 'true' if active_tab == 'applications' else 'false' }}" tabindex="{{ '0' if active_tab == 'applications' else '-1' }}">
-          Job applications ({{ applications|length }})
-        </button>
-      </div>
-
-      <div id="vpanel-notifications" class="stack" role="tabpanel" aria-labelledby="vtab-notifications" data-vpanel="notifications"{% if active_tab != 'notifications' %} hidden{% endif %}>
-        {% if unread_count %}
-        <div class="section-head">
-          <p class="muted">You have <strong class="num">{{ unread_count }}</strong> unread notification{{ '' if unread_count == 1 else 's' }}.</p>
-          <form method="post" action="{{ url_for('visitor.notifications_read_all') }}">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            <button class="btn btn-secondary btn-sm" type="submit">Mark all read</button>
-          </form>
+    {% for job_app in applications if job_app.status == 'Offer sent' %}
+    <section class="panel pastel-mint stack" role="region" aria-label="Selection offer for {{ job_app.reference }}">
+      <div class="feature-card-head">
+        <div>
+          <strong>Selection offer: {{ job_app.target_title }}</strong>
+          <span class="muted"> · {{ job_app.company.display_name }}</span>
         </div>
-        {% endif %}
-        {% if notifications %}
-        <div class="notif-list">
-          {% for n in notifications %}
-          <article class="notif-item{% if not n.is_read %} is-unread{% endif %}">
-            <div>
-              <strong>{{ n.title }}</strong>
-              <span class="muted"> · {{ when_local(n.created_at) }}</span>
-              <p>{{ n.message }}</p>
-            </div>
-            {% if not n.is_read %}
-            <form method="post" action="{{ url_for('visitor.notification_read', notif_id=n.id) }}">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-              <button class="btn btn-secondary btn-sm" type="submit">Mark read</button>
-            </form>
-            {% else %}
-            <span class="pill">Read</span>
-            {% endif %}
-          </article>
-          {% endfor %}
-        </div>
-        {% else %}
-        {{ empty_state('No notifications yet', 'Updates on your appointment requests appear here.') }}
-        {% endif %}
+        {{ status_chip(job_app.status) }}
       </div>
-
-      <div id="vpanel-appointments" class="stack" role="tabpanel" aria-labelledby="vtab-appointments" data-vpanel="appointments"{% if active_tab != 'appointments' %} hidden{% endif %}>
-        {% if active_appointments %}
-        <div class="table-wrap"><table class="table">
-          <thead><tr><th>Reference</th><th>Date &amp; Time</th><th>Company</th><th>Department</th><th>Status</th><th>Actions</th></tr></thead>
-          <tbody>
-          {% for a in active_appointments %}
-            <tr>
-              <td class="num"><strong>{{ a.reference }}</strong></td>
-              <td class="num">{{ a.scheduled_date.isoformat() }} {{ a.start_time.strftime('%H:%M') }} <span class="muted">({{ a.company.timezone }})</span></td>
-              <td>{{ a.company.display_name }}</td>
-              <td>{{ a.department.name }}</td>
-              <td>{{ status_chip(a.display_status) }}</td>
-              <td>
-                <div class="row-actions">
-                  <a class="btn btn-secondary btn-sm" href="{{ url_for('visitor.appointment_detail', appt_id=a.id) }}">Details</a>
-                  <a class="btn btn-secondary btn-sm" href="{{ url_for('visitor.appointment_reschedule', appt_id=a.id) }}">Reschedule</a>
-                  <form method="post" action="{{ url_for('visitor.appointment_cancel', appt_id=a.id) }}" data-confirm="Cancel appointment {{ a.reference }}?">
-                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                    <button class="btn btn-no btn-sm" type="submit">Cancel</button>
-                  </form>
-                </div>
-              </td>
-            </tr>
-          {% endfor %}
-          </tbody>
-        </table></div>
-        {% else %}
-        {{ empty_state('No active appointments yet', 'Book a visit with an approved company to request an appointment slot.') }}
-        {% endif %}
+      <div class="row-actions">
+        <a class="btn btn-primary btn-sm" href="{{ url_for('visitor.dashboard', tab='applications') }}">Review selection offer</a>
       </div>
+    </section>
+    {% endfor %}
 
-      <div id="vpanel-history" class="stack" role="tabpanel" aria-labelledby="vtab-history" data-vpanel="history"{% if active_tab != 'history' %} hidden{% endif %}>
+    {% if active_appointments|length > 1 %}
+    <section class="panel stack" aria-label="More upcoming appointments">
+      <h2>Other upcoming appointments</h2>
+      <div class="table-wrap"><table class="table">
+        <thead><tr><th>Date &amp; Time</th><th>Company &amp; Department</th><th>Status</th><th>Details</th></tr></thead>
+        <tbody>
+        {% for a in active_appointments[1:] %}
+          <tr>
+            <td class="num">{{ a.scheduled_date|fmt_slot_window(a.start_time, a.end_time, a.company.timezone) }}</td>
+            <td>{{ a.company.display_name }} · {{ a.department_name }}</td>
+            <td>{{ status_chip(a.display_status) }}</td>
+            <td><a class="btn btn-secondary btn-sm" href="{{ url_for('visitor.appointment_detail', appt_id=a.id) }}">View details</a></td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table></div>
+    </section>
+    {% endif %}
+
+    <div class="stack" aria-label="Visit history">
+      <h2>History</h2>
+      <section class="panel stack">
         {% if past_appointments %}
         <div class="table-wrap"><table class="table">
-          <thead><tr><th>Reference</th><th>Date &amp; Time</th><th>Company</th><th>Department</th><th>Status</th><th>Details</th></tr></thead>
           <tbody>
           {% for a in past_appointments %}
             <tr>
-              <td class="num">{{ a.reference }}</td>
-              <td class="num">{{ a.scheduled_date.isoformat() }} {{ a.start_time.strftime('%H:%M') }}</td>
-              <td>{{ a.company.display_name }}</td>
-              <td>{{ a.department.name }}</td>
+              <td class="num">{{ a.scheduled_date|fmt_date }}</td>
+              <td>{{ a.company.display_name }} · {{ a.department_name }}</td>
               <td>{{ status_chip(a.display_status) }}</td>
               <td><a class="btn btn-secondary btn-sm" href="{{ url_for('visitor.appointment_detail', appt_id=a.id) }}">Details</a></td>
             </tr>
@@ -185,83 +137,10 @@
           </tbody>
         </table></div>
         {% else %}
-        {{ empty_state('No past visits yet', 'Completed, cancelled, expired, or declined requests appear here.') }}
+        {{ empty_state('No past visits yet', 'Completed, cancelled, expired, or declined visits appear here.') }}
         {% endif %}
-      </div>
-
-      <div id="vpanel-applications" class="stack" role="tabpanel" aria-labelledby="vtab-applications" data-vpanel="applications"{% if active_tab != 'applications' %} hidden{% endif %}>
-        <div class="row-actions">
-          <a class="btn btn-primary btn-sm" href="{{ url_for('public.jobs') }}">Browse open vacancies</a>
-        </div>
-        {% if applications %}
-        <div class="table-wrap"><table class="table">
-          <thead><tr><th>Reference</th><th>Position</th><th>Company</th><th>Status</th><th>CV</th><th>Submitted</th><th>Details</th></tr></thead>
-          <tbody>
-          {% for job_app in applications %}
-            <tr>
-              <td class="num"><strong>{{ job_app.reference }}</strong></td>
-              <td>{{ job_app.target_title }}{% if job_app.is_general_interest %} <span class="pill">General</span>{% endif %}</td>
-              <td>{{ job_app.company.display_name }}</td>
-              <td>{{ status_chip(job_app.status) }}</td>
-              <td>
-                {% if job_app.cv_file and job_app.cv_file.is_purged %}
-                  <span class="muted">Purged (90-day policy)</span>
-                {% elif job_app.cv_file %}
-                  {{ job_app.cv_file.original_filename }}
-                {% else %}—{% endif %}
-              </td>
-              <td class="num">{{ when_local(job_app.created_at) }}</td>
-              <td><a class="btn btn-secondary btn-sm" href="{{ url_for('visitor.application_detail', application_id=job_app.id) }}">View</a></td>
-            </tr>
-          {% endfor %}
-          </tbody>
-        </table></div>
-        {% else %}
-        {{ empty_state('No job applications yet', 'Browse published vacancies or send a general-interest CV to companies that accept them.') }}
-        {% endif %}
-      </div>
+      </section>
     </div>
-  </section>
-
-  <section class="panel stack" aria-labelledby="visitor-companies-title">
-    <div class="section-head">
-      <div>
-        <h2 id="visitor-companies-title">Active companies</h2>
-        <p class="muted">Select an approved company to choose a department and book a visit.</p>
-      </div>
-      <div class="row-actions">
-        <a class="btn btn-primary btn-sm" href="{{ url_for('visitor.book_visit') }}">Book a visit</a>
-        <a class="btn btn-secondary btn-sm" href="{{ url_for('public.companies') }}">Browse all companies</a>
-      </div>
-    </div>
-
-    {% if companies %}
-    <div class="g company-cards-grid">
-      {% for company in companies %}
-      {% set tint = ('pastel-mint', 'pastel-sand', 'pastel-peach', 'pastel-lavender')[loop.index0 % 4] %}
-      <a class="panel {{ tint }} company-card-link" href="{{ url_for('visitor.company_entry', slug=company.slug) }}">
-        <div class="company-card-head">
-          {% if company.logo_url %}
-          <img class="company-logo-thumb" src="{{ company.logo_url }}" width="44" height="44" alt="">
-          {% else %}
-          <span class="company-monogram" aria-hidden="true">{{ company.initials }}</span>
-          {% endif %}
-          <div class="company-card-head-text">
-            <h3 class="card-title">{{ company.name }}</h3>
-            {% if company.legal_name %}<p class="muted">{{ company.legal_name }}</p>{% endif %}
-          </div>
-          <span class="chip chip-approved">{{ company.status_label }}</span>
-        </div>
-        <div class="company-card-meta-row">
-          <span class="company-card-location">{{ company.location or 'Approved company' }}</span>
-          <span class="company-card-cta">Book a visit</span>
-        </div>
-      </a>
-      {% endfor %}
-    </div>
-    {% else %}
-    {{ empty_state('No active companies yet', 'Approved active companies will appear here once onboarded.') }}
-    {% endif %}
-  </section>
+  {% endif %}
 </div>
 {% endblock %}

@@ -25,6 +25,7 @@
 {% else %}
 <form class="panel form-panel stack" method="post" action="{{ url_for('public.register') }}" novalidate>
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="browser_timezone" value="" data-browser-tz>
   {{ field('Company Name', 'company_name', value=form.get('company_name', ''), error=errors.get('company_name', ''), required=True) }}
   {{ field('Company Code', 'company_code', value=form.get('company_code', ''), error=errors.get('company_code', ''), hint='Lowercase letters, numbers, and hyphens only (e.g. acme-corp). Used for sign-in.', required=True) }}
   {{ field('Company Admin Email Address', 'admin_email', type='email', value=form.get('admin_email', ''), error=errors.get('admin_email', ''), autocomplete='email', required=True) }}

@@ -121,7 +121,15 @@ def test_inactive_department_names_stay_reserved(client, acme, seed):
 
 def test_admin_edits_a_department_and_it_is_audited(client, acme, seed):
     dept = seed.department(acme, "Sales")
-    assert "Edit department" in page(client.get(f"{BASE}/departments?edit={dept}"))
+    other = seed.department(acme, "Support")
+    edit_html = page(client.get(f"{BASE}/departments?edit={dept}"))
+    # Only the chosen row becomes editable inline; unrelated rows stay static and Cancel exits edit mode
+    assert f'id="edit-dept-name-{dept}"' in edit_html
+    assert f'id="edit-dept-name-{other}"' not in edit_html
+    assert ">Save<" in edit_html and ">Cancel<" in edit_html
+    cancel_html = page(client.get(f"{BASE}/departments"))
+    assert f'id="edit-dept-name-{dept}"' not in cancel_html
+
     response = client.post(f"{BASE}/departments/{dept}", data={"name": "SALES", "description": "Revenue"})
     assert response.status_code == 302  # changing only the case of its own name is allowed
     saved = get(seed, Department, dept)
@@ -130,6 +138,11 @@ def test_admin_edits_a_department_and_it_is_audited(client, acme, seed):
     assert entry.detail == {"changed": ["name", "description"]}
     client.post(f"{BASE}/departments/{dept}", data={"name": "SALES", "description": "Revenue"})
     assert len(audit_rows(seed, "department.updated")) == 1  # nothing changed, nothing logged
+
+    # Validation errors re-open inline editing for that row with 422
+    bad_edit = client.post(f"{BASE}/departments/{dept}", data={"name": "   "})
+    assert bad_edit.status_code == 422
+    assert f'id="edit-dept-name-{dept}"' in page(bad_edit)
 
 
 def test_department_can_be_deactivated_and_reactivated_with_audit(client, acme, seed):
@@ -162,13 +175,33 @@ def test_deactivating_a_department_never_touches_its_inactive_employees(client, 
 
 def test_department_counts_come_from_real_records(client, acme, seed):
     dept = seed.department(acme, "Sales")
-    seed.department(acme, "Empty")
+    empty_dept = seed.department(acme, "Empty")
     seed.employee(acme, dept, "A")
     seed.employee(acme, dept, "B")
     seed.employee(acme, dept, "C", active=False)
+    # Set a different manual_employee_count to prove the Department table uses real Employee counts
+    client.post(f"{BASE}/employees/headcounts", data={f"headcount_{dept}": "99", f"headcount_{empty_dept}": "5"})
+
     html = page(client.get(f"{BASE}/departments"))
-    assert re.search(r'<td class="num">2</td>\s*<td class="num">3</td>', html)
-    assert re.search(r'<td class="num">0</td>\s*<td class="num">0</td>', html)
+    assert '<th>Department</th><th class="num">Employees</th><th>Status</th><th>Actions</th>' in html
+    assert "Active employees" not in html and "Total employees" not in html
+    assert re.search(r'<td class="num">\s*2\s*of\s*0\s*needed\s*</td>', html)
+    assert re.search(r'<td class="num">\s*0\s*of\s*0\s*needed\s*</td>', html)
+    assert ">99<" not in html
+    assert "data-confirm=\"Deactivate department Empty?" in html
+
+    # Company Admin sidebar omits Staffing and Employees navigation links
+    sidebar = html.split('<aside class="sidebar">', 1)[1].split("</aside>", 1)[0]
+    assert f'href="{BASE}/departments"' in sidebar
+    assert f'href="{BASE}/employees"' not in sidebar
+    assert f'href="{BASE}/staffing"' not in sidebar
+
+    # Clicking Employees from a department filters to only that department and shows empty state when 0
+    sales_emp_html = page(client.get(f"{BASE}/employees?department={dept}"))
+    assert "Sales employees" in sales_emp_html and "Back to departments" in sales_emp_html
+    assert ">A<" in sales_emp_html and ">B<" in sales_emp_html
+    empty_emp_html = page(client.get(f"{BASE}/employees?department={empty_dept}"))
+    assert "Empty employees" in empty_emp_html and "No employees in Empty" in empty_emp_html
 
 
 def test_department_search_and_status_filter(client, acme, seed):
@@ -406,7 +439,7 @@ def all_routes(dept, emp):
         ("get", f"{BASE}/departments"), ("post", f"{BASE}/departments"),
         ("get", f"{BASE}/departments?edit={dept}"), ("post", f"{BASE}/departments/{dept}"),
         ("post", f"{BASE}/departments/{dept}/activate"), ("post", f"{BASE}/departments/{dept}/deactivate"),
-        ("get", f"{BASE}/employees"), ("post", f"{BASE}/employees/staffing"),
+        ("get", f"{BASE}/employees"), ("post", f"{BASE}/employees/headcounts"), ("post", f"{BASE}/employees/staffing"),
         ("get", f"{BASE}/employees/new"), ("post", f"{BASE}/employees/new"),
         ("get", f"{BASE}/employees/{emp}"), ("get", f"{BASE}/employees/{emp}/edit"),
         ("post", f"{BASE}/employees/{emp}/edit"),
@@ -646,42 +679,140 @@ def test_employees_page_staffing_and_active_employee_stats(client, two, seed):
     seed.employee(acme_id, sales, "Bob Inactive", active=False)
     seed.employee(acme_id, support, "Cara Active", active=True)
 
-    # Active employees shows only active records (2), and Total employees is removed
+    # Summary shows real active employee directory records (2) grouped cleanly by real counts (no manual counter clutter)
     html = page(client.get(f"{BASE}/employees"))
-    assert "Active employees: <strong class=\"num\">2</strong>" in html
-    assert "Total employees" not in html
-    assert "Department staffing requirements" in html
-    assert "Employees needed" in html
+    assert 'Active employee records: <strong class="num">2</strong>' in html
+    assert "Department staffing requirements" not in html
+    assert "Total reported department headcount" not in html
+    assert "Department employee counts" not in html
+    assert "Employees needed" not in html
+    assert "Save staffing" not in html
+    assert 'role="search"' not in html
+    assert 'id="employee-search-hint"' not in html
+    assert "Employees by department" in html
+    assert "Sales" in html and "Support" in html
 
-    # Reject invalid staffing counts without updating database
-    for bad_val in ("-1", "10001", "abc", ""):
+    # Add employee CTA is upgraded and still points directly to /employees/new
+    assert 'class="btn btn-primary btn-add-employee"' in html
+    assert f'href="{BASE}/employees/new"' in html
+    assert "Add employee" in html
+
+    # Reject invalid headcount values (including Unicode digits / negatives / >10,000 / empty) without DB change
+    for bad_val in ("-1", "10001", "abc", "1.5", "+2", "²", ""):
         bad = client.post(
-            f"{BASE}/employees/staffing",
-            data={f"needed_{sales}": bad_val, f"needed_{support}": "3"},
+            f"{BASE}/employees/headcounts",
+            data={f"headcount_{sales}": bad_val, f"headcount_{support}": "3"},
         )
         assert bad.status_code == 422
-    assert get(seed, Department, sales).employees_needed is None
+    assert get(seed, Department, sales).manual_employee_count == 0
 
-    # Update staffing counts + verify cross-tenant field key is ignored cleanly
+    # Save boundary values (0 and 10000), update later, ignore cross-tenant fields, and leave employees/needed untouched
     saved = client.post(
-        f"{BASE}/employees/staffing",
-        data={f"needed_{sales}": "5", f"needed_{support}": "0", f"needed_{beta_dept}": "99"},
+        f"{BASE}/employees/headcounts",
+        data={f"headcount_{sales}": "10000", f"headcount_{support}": "0", f"headcount_{beta_dept}": "99"},
     )
     assert saved.status_code == 302
-    assert get(seed, Department, sales).employees_needed == 5
-    assert get(seed, Department, support).employees_needed == 0
-    assert get(seed, Department, beta_dept).employees_needed is None
-    assert client.post("/c/beta/app/employees/staffing", data={f"needed_{beta_dept}": "4"}).status_code == 403
+    assert get(seed, Department, sales).manual_employee_count == 10000
+    assert get(seed, Department, support).manual_employee_count == 0
+    assert get(seed, Department, sales).employees_needed is None
+    assert get(seed, Department, beta_dept).manual_employee_count == 0
+    assert client.post("/c/beta/app/employees/headcounts", data={f"headcount_{beta_dept}": "4"}).status_code == 403
 
-    # Reloaded page preserves exact saved staffing counts and active employee counts alongside search
-    reloaded = page(client.get(f"{BASE}/employees?q=Alice"))
-    assert 'name="needed_' + str(sales) + '"' in reloaded and 'value="5"' in reloaded
-    assert "Alice Active" in reloaded and "Cara Active" not in reloaded
-    assert 'class="filter-stack"' in reloaded
-    assert 'class="filter-hint" id="employee-search-hint"' in reloaded
-    # Search hint is placed outside .filter-bar so controls align on one baseline
-    assert reloaded.index('</button>') < reloaded.index('id="employee-search-hint"')
-    assert len(audit_rows(seed, "company.staffing_updated")) == 1
+    # Per-row Save updates one department cleanly without creating/deleting Employee records
+    row_saved = client.post(
+        f"{BASE}/employees/headcounts",
+        data={f"headcount_{sales}": "5", f"headcount_{support}": "bad", "save_department": str(sales)},
+    )
+    assert row_saved.status_code == 302
+    assert get(seed, Department, sales).manual_employee_count == 5
+    assert len(rows(seed, Employee)) == 4  # 3 in acme + 1 in beta; no fake Employee rows created
+
+    # Refresh preserves real active employee record count (2) without mixing in manual_employee_count (5)
+    reloaded = page(client.get(f"{BASE}/employees"))
+    assert 'Active employee records: <strong class="num">2</strong>' in reloaded
+    assert "Total reported department headcount" not in reloaded
+    assert len(audit_rows(seed, "company.department_headcount_updated")) == 2
+
+    # Company Admin overview displays real Employee record counts without mixing in manual_employee_count
+    overview_html = page(client.get(f"{BASE}/overview"))
+    assert "3 employee directory records" in overview_html
+    assert "2 active" in overview_html
+    assert "reported headcount" not in overview_html
+    assert f'href="{BASE}/employees"' in overview_html
+
+    # Company Knowledge explanatory text includes guidance categories while preserving admin-only protections
+    know_html = page(client.get(f"{BASE}/knowledge"))
+    for phrase in (
+        "office location",
+        "office working hours",
+        "department information",
+        "visitor check-in instructions",
+        "required documents",
+        "interview preparation",
+    ):
+        assert phrase in know_html.lower()
+
+    # Employee table records and View/Edit/Activate/Deactivate actions remain intact
+    for text in ("Alice Active", "Bob Inactive", "Cara Active", "View", "Edit", "Deactivate", "Activate"):
+        assert text in reloaded
+
+
+def test_employee_number_is_editable_and_validated_without_duplication(client, app, acme, seed):
+    sales = seed.department(acme, "Sales")
+    emp1 = seed.employee(acme, sales, "Hired Employee", employee_code="EMP-9001")
+    seed.employee(acme, sales, "Other Employee", employee_code="EMP-9002")
+
+    # Valid edit updates existing row without creating duplicates and records audit entry
+    res = client.post(
+        f"{BASE}/employees/{emp1}/edit",
+        data={
+            "full_name": "Hired Employee",
+            "employee_code": "EMP-CUSTOM-01",
+            "job_title": "",
+            "department_id": str(sales),
+            "work_email": "",
+            "work_phone": "",
+        },
+    )
+    assert res.status_code == 302
+    assert len(rows(seed, Employee)) == 2
+    saved = get(seed, Employee, emp1)
+    assert saved.employee_code == "EMP-CUSTOM-01" and saved.department_id == sales and saved.is_active is True
+    assert "EMP-CUSTOM-01" in page(client.get(f"{BASE}/employees/{emp1}"))
+    assert any("employee_code" in (e.detail.get("changed") or []) for e in audit_rows(seed, "employee.updated"))
+
+    # Duplicate (case-insensitive) and invalid lengths are rejected with 422
+    dup = client.post(
+        f"{BASE}/employees/{emp1}/edit",
+        data={"full_name": "Hired Employee", "employee_code": "emp-9002", "department_id": str(sales)},
+    )
+    assert dup.status_code == 422 and "already has this Employee ID" in page(dup)
+    assert get(seed, Employee, emp1).employee_code == "EMP-CUSTOM-01"
+
+    too_long = client.post(
+        f"{BASE}/employees/{emp1}/edit",
+        data={"full_name": "Hired Employee", "employee_code": "X" * 51, "department_id": str(sales)},
+    )
+    assert too_long.status_code == 422
+    assert get(seed, Employee, emp1).employee_code == "EMP-CUSTOM-01"
+
+    # Receptionist (403) and cross-company admin (404) cannot edit employee numbers
+    seed.staff(acme, None, "receptionist", name="Rec Only", login_id="recdesk")
+    rec_c = app.test_client()
+    login_staff(rec_c, "acme", login_id="recdesk", login_role="receptionist")
+    assert rec_c.post(
+        f"{BASE}/employees/{emp1}/edit",
+        data={"full_name": "Hired Employee", "employee_code": "EMP-HACK", "department_id": str(sales)},
+    ).status_code == 403
+
+    other_co = seed.company("beta-ed")
+    seed.staff(other_co, "admin@betaed.test", "company_admin", name="Beta Admin")
+    beta_c = app.test_client()
+    login_staff(beta_c, "beta-ed", "admin@betaed.test")
+    assert beta_c.post(
+        f"/c/beta-ed/app/employees/{emp1}/edit",
+        data={"full_name": "Hired Employee", "employee_code": "EMP-HACK", "department_id": str(sales)},
+    ).status_code == 404
 
 
 def test_truncate_still_works_for_test_cleanup_and_controlled_maintenance(app, seed):
@@ -690,8 +821,9 @@ def test_truncate_still_works_for_test_cleanup_and_controlled_maintenance(app, s
     with app.app_context(), platform_context():
         db.session.execute(
             db.text(
-                "TRUNCATE job_application_updates, job_application_files, job_applications, "
-                "job_vacancies, visits, appointment_history, appointments, employees, departments"
+                "TRUNCATE assistant_action_confirmations, job_application_updates, "
+                "job_application_files, job_applications, job_vacancies, visits, "
+                "appointment_history, appointments, employees, departments"
             )
         )
         db.session.commit()

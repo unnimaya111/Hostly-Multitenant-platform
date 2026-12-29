@@ -1,5 +1,5 @@
 {% extends "layouts/workspace.html" %}
-{% from "components/macros.html" import select_field, textarea_field, flash_messages, status_chip %}
+{% from "components/macros.html" import field, select_field, textarea_field, flash_messages, status_chip %}
 {% block title %}{{ application.reference }} | Recruitment | {{ company_name }}{% endblock %}
 {% block content %}
 <div class="stack">
@@ -20,9 +20,15 @@
         <dt>Email</dt><dd>{{ application.applicant_email }}</dd>
         <dt>Phone</dt><dd class="num">{{ application.applicant_phone or '—' }}</dd>
         <dt>Submission type</dt><dd>{{ 'General interest' if application.is_general_interest else 'Vacancy application' }}</dd>
+        {% if application.vacancy and application.vacancy.department %}
+        <dt>Vacancy department</dt><dd>{{ application.vacancy.department.name }}</dd>
+        {% endif %}
         <dt>Submitted</dt><dd class="num">{{ when(application.created_at) }}</dd>
         {% if application.cover_note %}
         <dt>Cover note</dt><dd>{{ application.cover_note }}</dd>
+        {% endif %}
+        {% if application.offer_message %}
+        <dt>Offer / selection note</dt><dd>{{ application.offer_message }}</dd>
         {% endif %}
         {% if application.cv_file %}
         <dt>CV file</dt>
@@ -42,19 +48,55 @@
     </section>
 
     <section class="panel stack">
-      <h2>Update status &amp; message applicant</h2>
+      {% if application.status in ('Received', 'In review', 'Shortlisted', 'Offer sent') %}
+      <h2>Recruitment actions</h2>
       {% if errors.get('_form') %}<div class="alert alert-error" role="alert">{{ errors.get('_form') }}</div>{% endif %}
-      <form method="post" action="{{ url_for('company.recruitment_application_update', application_id=application.id) }}" class="stack" novalidate>
+      <form id="detail-update-form" method="post" action="{{ url_for('company.recruitment_application_update', application_id=application.id) }}" class="stack" novalidate>
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        {{ select_field('Status', 'status', review_statuses, form.get('status', application.status), error=errors.get('status', '')) }}
-        {{ textarea_field('Message to applicant (optional)', 'message', rows=4, value=form.get('message', ''), error=errors.get('message', ''), hint='Messages are visible to the applicant and create an in-app notification.') }}
-        <div><button class="btn btn-primary" type="submit">Save update</button></div>
+        {{ select_field('Review status / Send offer', 'status', review_statuses, form.get('status', application.status), error=errors.get('status', '')) }}
+        {{ textarea_field('Message / offer letter note to applicant', 'message', rows=4, value=form.get('message', ''), error=errors.get('message', ''), hint='Required when sending an offer (Offer sent). Acceptance by the candidate completes hiring automatically.') }}
+        <div class="row-actions">
+          <button class="btn btn-primary btn-sm action-btn" type="submit">Save update</button>
+        </div>
       </form>
-      {% if application.status == 'Not selected' %}
-      <p class="hint">Closed on {{ when(application.closed_at) }}. Physical CV will be purged 90 days after closure while preserving this record.</p>
+
+      <hr>
+      <form method="post" action="{{ url_for('company.recruitment_application_reject', application_id=application.id) }}" class="stack" data-confirm="Reject {{ application.applicant_name }} ({{ application.reference }})? This closes the application as Not selected and prevents hiring." novalidate>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label for="reject-note"><strong>Reject offer / application</strong></label>
+        <textarea class="input" id="reject-note" name="message" rows="2" placeholder="Optional feedback note shown to applicant (defaults to Not selected)"></textarea>
+        <div class="row-actions"><button class="btn btn-no btn-sm action-btn" type="submit">Reject offer</button></div>
+      </form>
+      {% else %}
+      <h2>Application closed</h2>
+      <div class="alert alert-info">Closed as <strong>{{ application.status }}</strong> on {{ when(application.closed_at) }}. Further status updates, offers, or hiring actions are disabled.</div>
+      <p class="hint">Physical CV is purged 90 days after closure while preserving this record.</p>
       {% endif %}
     </section>
   </div>
+
+  {% if application.status == 'Hired' %}
+  <section class="panel pastel-sage stack" aria-label="Hired employee record">
+    <h2>Candidate hired</h2>
+    <dl class="detail-list">
+      <dt>Hired at</dt><dd class="num">{{ when(application.hired_at) }}</dd>
+      {% if application.hired_department %}
+      <dt>Department</dt><dd>{{ application.hired_department.name }}</dd>
+      {% endif %}
+      {% if application.hired_employee %}
+      <dt>Employee record</dt>
+      <dd>
+        <strong>{{ application.hired_employee.full_name }}</strong>
+        {% if application.hired_employee.employee_code %} (<code>{{ application.hired_employee.employee_code }}</code>){% endif %}
+        {% if is_company_admin %}
+          · <a href="{{ url_for('directory.employee_detail', employee_id=application.hired_employee.id) }}">View in Employees directory</a>
+          · <a href="{{ url_for('directory.employee_edit', employee_id=application.hired_employee.id) }}">Edit employee ID / number</a>
+        {% endif %}
+      </dd>
+      {% endif %}
+    </dl>
+  </section>
+  {% endif %}
 
   <section class="panel stack">
     <h2>History &amp; applicant messages</h2>

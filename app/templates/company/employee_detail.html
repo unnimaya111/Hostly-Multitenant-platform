@@ -20,7 +20,7 @@
   <section class="panel" aria-label="Employee record">
     <dl class="detail-list">
       <dt>Full name</dt><dd>{{ employee.full_name }}</dd>
-      <dt>Employee ID</dt><dd>{{ employee.employee_code or 'Not set' }}</dd>
+      <dt>Employee ID / Number</dt><dd>{{ employee.employee_code or 'Not set' }}</dd>
       <dt>Job title</dt><dd>{{ employee.job_title or 'Not set' }}</dd>
       <dt>Department</dt>
       <dd><a href="{{ url_for('directory.employees', department=employee.department_id) }}">{{ employee.department.name }}</a>{% if not employee.department.is_active %} <span class="muted">(department is inactive)</span>{% endif %}</dd>

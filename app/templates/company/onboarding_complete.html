@@ -12,6 +12,7 @@
 
   <form class="panel form-panel stack" method="post" action="{{ url_for('company.onboarding_complete') }}" enctype="multipart/form-data" novalidate>
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="browser_timezone" value="" data-browser-tz>
 
     <section class="stack" aria-labelledby="org-details">
       <h2 id="org-details">Organisation details</h2>
@@ -23,27 +24,31 @@
       {{ field('Website (optional)', 'website', type='url', value=form.get('website', ''), error=errors.get('website', ''), hint='Start with https:// or http://') }}
     </section>
 
-    <section class="stack" aria-labelledby="contact-details">
-      <h2 id="contact-details">Business contact and address</h2>
-      {{ field('Business email', 'business_email', type='email', value=form.get('business_email', ''), error=errors.get('business_email', ''), required=True) }}
-      {{ field('Business phone (optional)', 'business_phone', type='tel', value=form.get('business_phone', ''), error=errors.get('business_phone', '')) }}
-      {{ field('Country', 'country', value=form.get('country', ''), error=errors.get('country', ''), required=True) }}
-      {{ field('State or region (optional)', 'state_region', value=form.get('state_region', ''), error=errors.get('state_region', '')) }}
-      {{ field('City', 'city', value=form.get('city', ''), error=errors.get('city', ''), required=True) }}
+    <section class="stack" aria-labelledby="location-details" data-location-form data-locations-url="{{ locations_url }}">
+      <h2 id="location-details">Company location and contact</h2>
+      <div class="alert alert-error is-hidden" role="alert" data-location-error></div>
+      <div class="g g-3">
+        {{ select_field('Country', 'country', country_options, form.get('country', ''), error=errors.get('country', ''), required=True) }}
+        {{ select_field('State or region', 'state_region', state_options, form.get('state_region', ''), error=errors.get('state_region', ''), required=True) }}
+        {{ select_field('City', 'city', city_options, form.get('city', ''), error=errors.get('city', ''), required=True) }}
+      </div>
       {{ textarea_field('Street address', 'address', value=form.get('address', ''), error=errors.get('address', ''), required=True) }}
+      {{ field('Business phone (optional)', 'business_phone', type='tel', value=form.get('business_phone', ''), error=errors.get('business_phone', '')) }}
     </section>
 
-    <section class="stack" aria-labelledby="rep-details">
-      <h2 id="rep-details">Representative details</h2>
-      {{ field('Representative full name', 'rep_name', value=form.get('rep_name', ''), error=errors.get('rep_name', ''), required=True) }}
-      {{ field('Designation', 'rep_designation', value=form.get('rep_designation', ''), error=errors.get('rep_designation', ''), required=True) }}
-      {{ field('Representative email', 'rep_email', type='email', value=form.get('rep_email', ''), error=errors.get('rep_email', ''), required=True) }}
-      {{ field('Representative phone (optional)', 'rep_phone', type='tel', value=form.get('rep_phone', ''), error=errors.get('rep_phone', '')) }}
+    <section class="stack" aria-labelledby="admin-details">
+      <h2 id="admin-details">Administrator details</h2>
+      <p class="muted">Your primary administrator account email was captured in the first registration stage and is used as the representative contact.</p>
+      <div class="field">
+        <label for="admin-representative-email">Representative email</label>
+        <input class="input" id="admin-representative-email" type="email" value="{{ admin_email }}" readonly aria-readonly="true">
+        <span class="hint">Automatically carried over from step 1 registration.</span>
+      </div>
     </section>
 
     <section class="stack" aria-labelledby="ops-details">
-      <h2 id="ops-details">Planned departments, staffing and documents</h2>
-      {{ staffing_rows_editor(staffing_rows, departments_list, error=errors.get('departments', '')) }}
+      <h2 id="ops-details">Planned departments and documents</h2>
+      {{ staffing_rows_editor(staffing_rows, departments_list, error=errors.get('departments', ''), include_counts=False, allow_custom=True, custom_departments=custom_departments, custom_input=custom_dept_input, custom_error=custom_dept_error) }}
 
       {{ textarea_field('Additional staffing notes (optional)', 'staffing_needs', value=form.get('staffing_needs', ''), error=errors.get('staffing_needs', ''), hint='Optional notes about reception or department hiring needs.') }}
       {{ field('Approximate employee count', 'employee_count', type='number', value=form.get('employee_count', ''), error=errors.get('employee_count', ''), required=True) }}

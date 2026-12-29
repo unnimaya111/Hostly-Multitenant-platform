@@ -17,18 +17,29 @@
   <div class="login-tabs" role="tablist" aria-label="Recruitment sections">
     <a class="login-tab{% if tab == 'applications' %} is-active{% endif %}" href="{{ url_for('company.recruitment_home', tab='applications') }}">Applications ({{ applications|length }})</a>
     <a class="login-tab{% if tab == 'vacancies' %} is-active{% endif %}" href="{{ url_for('company.recruitment_home', tab='vacancies') }}">Vacancies &amp; settings ({{ vacancies|length }})</a>
+    <a class="login-tab{% if tab == 'history' %} is-active{% endif %}" href="{{ url_for('company.recruitment_home', tab='history') }}">History ({{ history_applications|length }})</a>
   </div>
+
+  {% if pipeline_counts %}
+  <div class="pipeline-strip" aria-label="Recruitment stage counts">
+    {% for stage, count in pipeline_counts.items() %}
+    <a class="pipeline-tile{% if tab == 'applications' and status_filter == stage %} is-active{% endif %}" href="{{ url_for('company.recruitment_home', tab='applications', status=stage) }}">
+      <span class="pipeline-tile-label">{{ 'New' if stage == 'Received' else stage }}</span>
+      <strong class="pipeline-tile-val num">{{ count }}</strong>
+    </a>
+    {% endfor %}
+  </div>
+  {% endif %}
 
   {% if tab == 'applications' %}
   <form class="filter-bar" method="get" action="{{ url_for('company.recruitment_home') }}" role="search">
     <input type="hidden" name="tab" value="applications">
+    {% if status_filter %}<input type="hidden" name="status" value="{{ status_filter }}">{% endif %}
     <div class="field field-grow">
-      <label for="rec-q">Search applicants</label>
-      <input class="input" id="rec-q" name="q" type="search" value="{{ q }}" placeholder="Applicant name, email, or reference" maxlength="100">
+      <label class="sr-only" for="rec-q">Search applicants</label>
+      <input class="input" id="rec-q" name="q" type="search" value="{{ q }}" placeholder="Search by name, email or reference" maxlength="100">
     </div>
-    {{ select_field('Submission type', 'kind', kind_options, kind_filter) }}
-    {{ select_field('Status', 'status', status_options, status_filter) }}
-    <button class="btn btn-secondary" type="submit">Filter</button>
+    <button class="btn btn-secondary" type="submit">Search</button>
     {% if q or kind_filter or status_filter %}
       <a class="btn btn-quiet" href="{{ url_for('company.recruitment_home', tab='applications') }}">Clear</a>
     {% endif %}
@@ -37,40 +48,41 @@
   {% if applications %}
   <div class="split-detail">
     <div class="table-wrap"><table class="table">
-      <thead><tr><th>Applicant</th><th>Position / Type</th><th>Status</th><th>Submitted</th><th>Actions</th></tr></thead>
+      <thead><tr><th>Applicant</th><th>Position</th><th>Status</th><th>Submitted</th></tr></thead>
       <tbody>
       {% for item in applications %}
-        <tr{% if selected_app and selected_app.id == item.id %} class="tr-selected"{% endif %}>
+        {% set is_sel = selected_app and selected_app.id == item.id %}
+        <tr{% if is_sel %} class="tr-selected" aria-current="true"{% endif %}>
           <td>
-            <strong>{{ item.applicant_name }}</strong>
-            <br><span class="hint num">{{ item.reference }}</span>
+            <a href="{{ url_for('company.recruitment_home', tab='applications', q=q or None, kind=kind_filter or None, status=status_filter or None, selected=item.id) }}#selected-application-panel">
+              <strong>{{ item.applicant_name }}</strong>
+            </a>
           </td>
           <td>{{ item.target_title }}{% if item.is_general_interest %} <span class="pill">General</span>{% endif %}</td>
           <td>{{ status_chip(item.status) }}</td>
           <td class="num">{{ when(item.created_at) }}</td>
-          <td>
-            <div class="row-actions">
-              <a class="btn btn-secondary btn-sm" href="{{ url_for('company.recruitment_home', tab='applications', q=q or None, kind=kind_filter or None, status=status_filter or None, selected=item.id) }}">Select</a>
-              <a class="btn btn-secondary btn-sm" href="{{ url_for('company.recruitment_application_detail', application_id=item.id) }}">Full review</a>
-            </div>
-          </td>
         </tr>
       {% endfor %}
       </tbody>
     </table></div>
 
     {% if selected_app %}
-    <aside class="panel stack" aria-label="Selected application review">
+    <aside id="selected-application-panel" class="panel stack" aria-label="Selected application review">
       <div class="feature-card-head">
         <div>
+          <span class="pill">Selected applicant</span>
           <h2>{{ selected_app.applicant_name }}</h2>
           <p class="muted">{{ selected_app.target_title }} · <span class="num">{{ selected_app.reference }}</span></p>
         </div>
         {{ status_chip(selected_app.status) }}
       </div>
       <dl class="detail-list">
-        <dt>Email</dt><dd>{{ selected_app.applicant_email }}</dd>
-        <dt>Phone</dt><dd class="num">{{ selected_app.applicant_phone or '—' }}</dd>
+        <dt>Email</dt><dd class="contact-no-break">{{ selected_app.applicant_email }}</dd>
+        <dt>Phone</dt><dd class="contact-no-break num">{{ selected_app.applicant_phone or '—' }}</dd>
+        {% if selected_app.vacancy and selected_app.vacancy.department %}
+        <dt>Department</dt><dd>{{ selected_app.vacancy.department.name }}</dd>
+        {% endif %}
+        <dt>Submitted</dt><dd class="num">{{ when(selected_app.created_at) }}</dd>
       </dl>
 
       {% if selected_app.cv_file %}
@@ -83,17 +95,64 @@
         {% endif %}
       {% endif %}
 
-      <form method="post" action="{{ url_for('company.recruitment_application_update', application_id=selected_app.id) }}" class="stack">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <input type="hidden" name="return_to" value="list">
-        {{ select_field('Status', 'status', review_statuses, selected_app.status) }}
-        {{ textarea_field('Message to applicant (optional)', 'message', rows=3) }}
-        <div class="row-actions">
-          <button class="btn btn-primary" type="submit">Save update</button>
-          <a class="btn btn-secondary btn-sm" href="{{ url_for('company.recruitment_application_detail', application_id=selected_app.id) }}">View history &amp; details</a>
+      {% if selected_app.status in ('Received', 'In review', 'Shortlisted', 'Offer sent') %}
+        {% if selected_app.status != 'Offer sent' %}
+        <form method="post" action="{{ url_for('company.recruitment_application_update', application_id=selected_app.id) }}" class="stack">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="return_to" value="list">
+          {{ select_field('Review stage', 'status', shortlist_statuses, selected_app.status) }}
+          {{ textarea_field('Review note (optional)', 'message', rows=2) }}
+          <div class="row-actions">
+            <button class="btn btn-secondary btn-sm action-btn" type="submit">Save review</button>
+          </div>
+        </form>
+
+        <form id="offer-form-{{ selected_app.id }}" method="post" action="{{ url_for('company.recruitment_application_update', application_id=selected_app.id) }}" class="stack" data-confirm="Send selection offer to {{ selected_app.applicant_name }} ({{ selected_app.reference }})? Accepting completes hiring automatically.">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="return_to" value="list">
+          <input type="hidden" name="status" value="Offer sent">
+          {{ textarea_field('Selection offer message', 'message', rows=2, required=True, hint='Acceptance by the candidate completes hiring automatically.') }}
+        </form>
+
+        <div class="row-actions action-pair" aria-label="Offer and reject actions">
+          <button class="btn btn-primary btn-sm action-btn" type="submit" form="offer-form-{{ selected_app.id }}">Send offer</button>
+          <form method="post" action="{{ url_for('company.recruitment_application_reject', slug=g.company.slug, application_id=selected_app.id) }}" data-confirm="Reject {{ selected_app.applicant_name }} ({{ selected_app.reference }})? This closes the application as Not selected.">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="return_to" value="list">
+            <button class="btn btn-no btn-sm action-btn" type="submit">Reject offer</button>
+          </form>
         </div>
-      </form>
+        <div class="row-actions">
+          <a class="btn btn-secondary btn-sm action-btn" href="{{ url_for('company.recruitment_application_detail', application_id=selected_app.id) }}">Full review</a>
+        </div>
+        {% else %}
+        <div class="alert alert-info">Selection offer sent. Waiting for the candidate to accept or reject. Accepting completes hiring automatically.</div>
+        <div class="row-actions action-pair">
+          <form method="post" action="{{ url_for('company.recruitment_application_reject', slug=g.company.slug, application_id=selected_app.id) }}" data-confirm="Reject {{ selected_app.applicant_name }} ({{ selected_app.reference }})? This closes the application as Not selected.">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="return_to" value="list">
+            <button class="btn btn-no btn-sm action-btn" type="submit">Reject offer</button>
+          </form>
+          <a class="btn btn-secondary btn-sm action-btn" href="{{ url_for('company.recruitment_application_detail', application_id=selected_app.id) }}">Full review</a>
+        </div>
+        {% endif %}
+      {% elif selected_app.status == 'Hired' %}
+        <div class="alert alert-success">Candidate accepted offer and was hired automatically{% if selected_app.hired_department %} into <strong>{{ selected_app.hired_department.name }}</strong>{% endif %}.</div>
+        <div class="row-actions">
+          <a class="btn btn-secondary btn-sm action-btn" href="{{ url_for('company.recruitment_application_detail', application_id=selected_app.id) }}">Full review</a>
+          {% if is_company_admin and selected_app.hired_employee %}
+          <a class="btn btn-primary btn-sm action-btn" href="{{ url_for('directory.employee_edit', employee_id=selected_app.hired_employee.id) }}">Edit employee ID</a>
+          {% endif %}
+        </div>
+      {% else %}
+        <div class="alert alert-info">Application closed as <strong>{{ selected_app.status }}</strong> ({{ when(selected_app.closed_at) }}). Further status or hire changes are locked.</div>
+        <div class="row-actions"><a class="btn btn-secondary btn-sm action-btn" href="{{ url_for('company.recruitment_application_detail', application_id=selected_app.id) }}">Full review</a></div>
+      {% endif %}
       <p class="hint">Only staff with recruitment permission can view applications or open CVs. Closed submissions retain CVs for 90 days before automatic purge.</p>
+    </aside>
+    {% else %}
+    <aside id="selected-application-panel" class="panel empty" aria-label="Selected application review">
+      Select an applicant to see their details.
     </aside>
     {% endif %}
   </div>
@@ -101,7 +160,7 @@
   <div class="panel">{{ empty_state('No applications yet', 'Submitted vacancy applications and general-interest CVs appear here.') }}</div>
   {% endif %}
 
-  {% else %}
+  {% elif tab == 'vacancies' %}
   <section class="panel stack" aria-labelledby="general-cv-setting-title">
     <div class="section-head">
       <div>
@@ -121,22 +180,58 @@
 
   {% if vacancies %}
   <div class="table-wrap"><table class="table">
-    <thead><tr><th>Vacancy</th><th>Department</th><th>Location</th><th>Type</th><th>Status</th><th>Actions</th></tr></thead>
+    <thead><tr><th>Vacancy</th><th>Department</th><th>Location</th><th>Type</th><th>Positions (Hired / Total)</th><th>Status</th><th>Actions</th></tr></thead>
     <tbody>
     {% for v in vacancies %}
+      {% set vcap = vacancy_capacities.get(v.id, {'positions_needed': v.positions_needed|default(1), 'hired_count': 0, 'remaining_positions': v.positions_needed|default(1), 'is_filled': False}) %}
       <tr>
         <td><strong>{{ v.title }}</strong></td>
         <td>{{ v.department.name if v.department else 'General' }}</td>
         <td>{{ v.location or '—' }}</td>
         <td>{{ v.employment_type }}</td>
+        <td class="num">
+          <strong>{{ vcap.hired_count }}</strong> / {{ vcap.positions_needed }} hired
+          · {% if vcap.is_filled %}<span class="chip chip-cancelled">Filled (0 left)</span>{% else %}{{ vcap.remaining_positions }} remaining{% endif %}
+        </td>
         <td>{{ status_chip(v.status_label) }}</td>
-        <td><a class="btn btn-secondary btn-sm" href="{{ url_for('company.recruitment_vacancy_edit', vacancy_id=v.id) }}">Edit</a></td>
+        <td>
+          <div class="row-actions">
+            {% if v.status == 'draft' %}
+            <form method="post" action="{{ url_for('company.recruitment_vacancy_publish', vacancy_id=v.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button class="btn btn-ok btn-sm" type="submit">Publish</button>
+            </form>
+            {% endif %}
+            <a class="btn btn-secondary btn-sm" href="{{ url_for('company.recruitment_vacancy_edit', vacancy_id=v.id) }}">Edit</a>
+          </div>
+        </td>
       </tr>
     {% endfor %}
     </tbody>
   </table></div>
   {% else %}
   <div class="panel">{{ empty_state('No vacancies created yet', 'Create your first draft or published vacancy using Add vacancy above.') }}</div>
+  {% endif %}
+  {% else %}
+  {% if history_applications %}
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th>Reference</th><th>Applicant</th><th>Role / type</th><th>Department</th><th>Outcome</th><th>Closed</th><th>Actions</th></tr></thead>
+    <tbody>
+    {% for a in history_applications %}
+      <tr>
+        <td class="num">{{ a.reference }}</td>
+        <td><strong>{{ a.applicant_name }}</strong><div class="muted">{{ a.applicant_email }}</div></td>
+        <td>{{ a.vacancy.title if a.vacancy else 'General interest CV' }}</td>
+        <td>{{ a.hired_department.name if a.hired_department else (a.vacancy.department.name if a.vacancy and a.vacancy.department else 'General') }}</td>
+        <td>{{ status_chip(a.status) }}</td>
+        <td class="num">{{ when(a.closed_at) }}</td>
+        <td><a class="btn btn-secondary btn-sm" href="{{ url_for('company.recruitment_application_detail', application_id=a.id) }}">Full review</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}
+  <div class="panel">{{ empty_state('No recruitment history yet', 'Applications closed as Hired or Not selected appear here.') }}</div>
   {% endif %}
   {% endif %}
 </div>

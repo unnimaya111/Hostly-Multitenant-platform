@@ -68,6 +68,9 @@ class Config:
     CONTACT_HOURS = (os.environ.get("CONTACT_HOURS") or "").strip() or None
     CONTACT_ADDRESS = (os.environ.get("CONTACT_ADDRESS") or "").strip() or None
     UPLOAD_FOLDER = (os.environ.get("UPLOAD_FOLDER") or "").strip() or None
+    ML_DATA_ROOT = os.environ.get("ML_DATA_ROOT") or "data/ml"
+    ML_ARTEFACT_ROOT = os.environ.get("ML_ARTEFACT_ROOT") or "ml_artefacts"
+    ML_CONFIDENCE_THRESHOLD = float(os.environ.get("ML_CONFIDENCE_THRESHOLD") or 0.35)
 
     @classmethod
     def validate(cls) -> None:
@@ -83,6 +86,8 @@ class Config:
 class DevelopmentConfig(Config):
     ENVIRONMENT = "development"
     DEBUG = True
+    TEMPLATES_AUTO_RELOAD = True
+    SEND_FILE_MAX_AGE_DEFAULT = 0
     SECRET_KEY = os.environ.get("SECRET_KEY") or "dev-only-not-for-production"
 
 

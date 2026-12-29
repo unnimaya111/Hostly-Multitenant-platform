@@ -3,18 +3,150 @@
 {% block title %}Platform audit | {{ config.PRODUCT_NAME }}{% endblock %}
 {% block content %}
 <div class="stack">
-  <h1>Platform audit log</h1>
-  <p class="muted">Platform and system events only. Company operational and staff-internal events remain restricted to each company.</p>
-  {% if rows %}
-  <div class="table-wrap"><table class="table">
-    <thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Target</th></tr></thead>
-    <tbody>
-    {% for entry in rows %}
+  <div class="section-head">
+    <div>
+      <span class="pill pill-platform">Platform Governance</span>
+      <h1>Platform audit log</h1>
+      <p class="muted">Platform and system events only. Company operational and staff-internal events remain isolated under row-level security.</p>
+    </div>
+    <span class="pill">{{ total }} matching event{{ '' if total == 1 else 's' }}</span>
+  </div>
+
+  {% if filter_errors %}
+    <div class="alert alert-warning" role="alert">{{ filter_errors | join(' ') }}</div>
+  {% endif %}
+
+  <section class="panel stack" aria-label="Filter audit events">
+    <form method="get" action="{{ url_for('platform.audit_log') }}" class="stack">
+      <div class="audit-filter-grid">
+        <div class="field">
+          <label for="audit-q">Search action, target, or IP</label>
+          <input class="input" id="audit-q" name="q" type="search" value="{{ filters.q }}" placeholder="e.g. login, approved, 127.0.0.1">
+        </div>
+        <div class="field">
+          <label for="audit-category">Category</label>
+          <select class="input" id="audit-category" name="category">
+            <option value="">All categories</option>
+            {% for cat_key, cat_label in category_options %}
+            <option value="{{ cat_key }}"{% if filters.category == cat_key %} selected{% endif %}>{{ cat_label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <label for="audit-action">Exact action</label>
+          <select class="input" id="audit-action" name="action">
+            <option value="">All actions</option>
+            {% for act in action_options %}
+            <option value="{{ act }}"{% if filters.action == act %} selected{% endif %}>{{ act|human_action }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <label for="audit-audience">Actor audience</label>
+          <select class="input" id="audit-audience" name="audience">
+            <option value="">All audiences</option>
+            {% for aud in audience_options %}
+            <option value="{{ aud }}"{% if filters.audience == aud %} selected{% endif %}>{{ aud.title() }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <label for="audit-company">Company scope</label>
+          <select class="input" id="audit-company" name="company_id">
+            <option value="">All companies</option>
+            <option value="none"{% if filters.company_id == 'none' %} selected{% endif %}>Platform / Global only</option>
+            {% for co in company_options %}
+            <option value="{{ co.id }}"{% if filters.company_id == (co.id|string) %} selected{% endif %}>{{ co.display_name }} ({{ co.slug }})</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <label for="audit-from">From date</label>
+          <input class="input" id="audit-from" name="date_from" type="date" value="{{ filters.date_from }}">
+        </div>
+        <div class="field">
+          <label for="audit-to">To date</label>
+          <input class="input" id="audit-to" name="date_to" type="date" value="{{ filters.date_to }}">
+        </div>
+      </div>
+      <div class="row-actions">
+        <button class="btn btn-primary btn-sm" type="submit">Apply filters</button>
+        {% if pagination_query %}
+        <a class="btn btn-secondary btn-sm" href="{{ url_for('platform.audit_log') }}">Clear filters</a>
+        {% endif %}
+      </div>
+    </form>
+  </section>
+
+  <div class="row-actions" role="navigation" aria-label="Quick audience filter">
+    <a class="btn {{ 'btn-primary' if not filters.audience else 'btn-secondary' }} btn-sm" href="{{ url_for('platform.audit_log') }}">All</a>
+    <a class="btn {{ 'btn-primary' if filters.audience == 'platform' else 'btn-secondary' }} btn-sm" href="{{ url_for('platform.audit_log', audience='platform') }}">Platform</a>
+    <a class="btn {{ 'btn-primary' if filters.audience == 'visitor' else 'btn-secondary' }} btn-sm" href="{{ url_for('platform.audit_log', audience='visitor') }}">Visitor</a>
+    <a class="btn {{ 'btn-primary' if filters.audience == 'staff' else 'btn-secondary' }} btn-sm" href="{{ url_for('platform.audit_log', audience='staff') }}">Staff</a>
+  </div>
+
+  {% if enriched_rows %}
+  <div class="table-wrap"><table class="table audit-table">
+    <thead>
       <tr>
-        <td>{{ when(entry.created_at) }}</td>
-        <td>{{ entry.actor_audience or 'system' }}</td>
-        <td><code>{{ entry.action }}</code></td>
-        <td>{{ entry.target_type or '—' }}</td>
+        <th>When</th>
+        <th>Who</th>
+        <th>What happened</th>
+        <th>Company</th>
+      </tr>
+    </thead>
+    <tbody>
+    {% for item in enriched_rows %}
+      {% set entry = item.entry %}
+      <tr>
+        <td class="num audit-time-cell">
+          <time datetime="{{ entry.created_at.isoformat() if entry.created_at else '' }}" title="{{ when_exact(entry.created_at) }}">{{ when(entry.created_at) }}</time>
+        </td>
+        <td>
+          <div class="audit-actor-cell">
+            <span class="pill pill-platform">{{ (entry.actor_audience or 'system')|title }}</span>
+            {% if item.actor_name %}
+              <span class="hint">{{ item.actor_name }}</span>
+            {% endif %}
+          </div>
+        </td>
+        <td>
+          <div class="audit-target-cell">
+            <strong>{{ item.action_label }}</strong>
+            {% if entry.target_id or entry.ip_address or item.detail_items or item.company_slug or (entry.company_id and not item.company_name) %}
+            <details class="audit-detail-toggle">
+              <summary>Details{% if item.detail_items %} ({{ item.detail_items|length }}){% endif %}</summary>
+              <dl class="audit-detail-dl">
+                <dt>Category</dt><dd>{{ item.category_label }}</dd>
+                <dt>Target</dt><dd>{{ (entry.target_type or '—')|replace('_', ' ')|title }}</dd>
+                {% if item.company_slug %}
+                <dt>Company code</dt><dd><code>{{ item.company_slug }}</code></dd>
+                {% elif entry.company_id %}
+                <dt>Company ID</dt><dd><code>{{ entry.company_id }}</code></dd>
+                {% endif %}
+                {% if entry.target_id %}
+                <dt>Target ID</dt><dd><code>{{ entry.target_id }}</code></dd>
+                {% endif %}
+                {% if entry.ip_address %}
+                <dt>Source IP</dt><dd class="num">{{ entry.ip_address }}</dd>
+                {% endif %}
+                {% for k, v in item.detail_items %}
+                <dt>{{ k.replace('_', ' ')|title }}</dt><dd>{{ v }}</dd>
+                {% endfor %}
+              </dl>
+            </details>
+            {% endif %}
+          </div>
+        </td>
+        <td>
+          {% if item.company_name %}
+            <strong>{{ item.company_name }}</strong>
+          {% elif entry.company_id %}
+            <span class="muted">Company record</span>
+          {% else %}
+            <span class="muted">Platform</span>
+          {% endif %}
+        </td>
       </tr>
     {% endfor %}
     </tbody>
@@ -23,13 +155,15 @@
   <nav class="pagination" aria-label="Audit pages">
     <span class="muted">Page {{ page }} of {{ pages }} ({{ total }} events)</span>
     <div class="row-actions">
-      {% if page > 1 %}<a class="btn btn-secondary btn-sm" href="{{ url_for('platform.audit_log', page=page - 1) }}">Previous</a>{% endif %}
-      {% if page < pages %}<a class="btn btn-secondary btn-sm" href="{{ url_for('platform.audit_log', page=page + 1) }}">Next</a>{% endif %}
+      {% if page > 1 %}<a class="btn btn-secondary btn-sm" href="{{ url_for('platform.audit_log', page=page - 1, **pagination_query) }}">Previous</a>{% endif %}
+      {% if page < pages %}<a class="btn btn-secondary btn-sm" href="{{ url_for('platform.audit_log', page=page + 1, **pagination_query) }}">Next</a>{% endif %}
     </div>
   </nav>
   {% endif %}
   {% else %}
-  <div class="panel">{{ empty_state('No audit events yet', 'Platform actions will appear here.') }}</div>
+  <div class="panel">
+    {{ empty_state('No matching audit events' if pagination_query else 'No audit events yet', 'Try adjusting or clearing the active filters.' if pagination_query else 'Platform actions will appear here.') }}
+  </div>
   {% endif %}
 </div>
 {% endblock %}

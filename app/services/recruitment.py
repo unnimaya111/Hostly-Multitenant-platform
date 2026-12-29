@@ -8,7 +8,7 @@ from pathlib import Path
 
 from flask import current_app
 from sqlalchemy import func, or_, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import joinedload
 
 from app.extensions import db
@@ -16,8 +16,9 @@ from app.models.accounts import AccountStatus, StaffUser, Visitor
 from app.models.appointments import VisitorNotification
 from app.models.base import utcnow
 from app.models.company import ApplicationStatus, Company, CompanyApplication, CompanyStatus
-from app.models.directory import Department
+from app.models.directory import Department, Employee
 from app.models.recruitment import (
+    CLOSED_RECRUITMENT_STATUSES,
     CV_MAX_BYTES,
     CV_RETENTION_DAYS,
     DOCX_MIME,
@@ -29,6 +30,7 @@ from app.models.recruitment import (
     RecruitmentUpdateKind,
     VacancyStatus,
 )
+from app.models.system import AuditLog
 from app.security.tenancy import tenant_context, visitor_context
 from app.services import audit, onboarding
 from app.services.directory import CONTROL_CHARS, PHONE_PATTERN, like_pattern, parse_uuid
@@ -45,10 +47,19 @@ ALLOWED_CV_FORMATS = {
 }
 VACANCY_STATUS_VALUES = tuple(item.value for item in VacancyStatus)
 APPLICATION_STATUS_VALUES = tuple(item.value for item in RecruitmentApplicationStatus)
+STAFF_REVIEW_STATUS_VALUES = (
+    RecruitmentApplicationStatus.RECEIVED.value,
+    RecruitmentApplicationStatus.IN_REVIEW.value,
+    RecruitmentApplicationStatus.SHORTLISTED.value,
+    RecruitmentApplicationStatus.OFFER_SENT.value,
+    RecruitmentApplicationStatus.NOT_SELECTED.value,
+)
 ACTIVE_APPLICATION_STATUS_SET = {
     RecruitmentApplicationStatus.RECEIVED.value,
     RecruitmentApplicationStatus.IN_REVIEW.value,
     RecruitmentApplicationStatus.SHORTLISTED.value,
+    RecruitmentApplicationStatus.OFFER_SENT.value,
+    RecruitmentApplicationStatus.OFFER_ACCEPTED.value,
 }
 
 
@@ -234,22 +245,82 @@ def list_public_vacancies(
             rows = db.session.scalars(
                 stmt.order_by(JobVacancy.published_at.desc().nullslast(), JobVacancy.created_at.desc())
             ).all()
+            cap_map = vacancy_capacity_map(company.id, [v.id for v in rows], vacancies=rows)
             for v in rows:
+                cap = cap_map[v.id]
                 items.append(
                     {
                         "id": v.id,
                         "title": v.title,
                         "company_name": company.display_name,
                         "company_slug": company.slug,
+                        "company_initials": "".join(p[:1].upper() for p in (company.display_name or "").split()[:2]) or company.slug[:2].upper(),
                         "department_name": v.department.name if v.department else None,
                         "location": v.location,
                         "employment_type": v.employment_type,
+                        "positions_needed": cap["positions_needed"],
+                        "hired_count": cap["hired_count"],
+                        "remaining_positions": cap["remaining_positions"],
+                        "is_filled": cap["is_filled"],
                         "published_at": v.published_at or v.created_at,
                     }
                 )
                 if len(items) >= limit:
                     return items
     return items
+
+
+def vacancy_capacity_map(
+    company_id,
+    vacancy_ids: list,
+    *,
+    vacancies: list[JobVacancy] | None = None,
+) -> dict:
+    """Calculate hired positions strictly from linked Employee records for each vacancy."""
+    if not vacancy_ids:
+        return {}
+    if vacancies is None:
+        vacancies = list(
+            db.session.scalars(
+                select(JobVacancy).where(
+                    JobVacancy.company_id == company_id,
+                    JobVacancy.id.in_(vacancy_ids),
+                )
+            ).all()
+        )
+    needed_map = {v.id: max(1, int(getattr(v, "positions_needed", 1) or 1)) for v in vacancies}
+    hired_rows = db.session.execute(
+        select(JobApplication.vacancy_id, func.count(Employee.id))
+        .join(
+            Employee,
+            (Employee.company_id == JobApplication.company_id)
+            & (Employee.job_application_id == JobApplication.id),
+        )
+        .where(
+            JobApplication.company_id == company_id,
+            JobApplication.vacancy_id.in_(vacancy_ids),
+            JobApplication.status == RecruitmentApplicationStatus.HIRED.value,
+        )
+        .group_by(JobApplication.vacancy_id)
+    ).all()
+    hired_map = {vid: int(cnt) for vid, cnt in hired_rows}
+    out = {}
+    for vid in vacancy_ids:
+        needed = needed_map.get(vid, 1)
+        hired = hired_map.get(vid, 0)
+        rem = max(0, needed - hired)
+        out[vid] = {
+            "positions_needed": needed,
+            "hired_count": hired,
+            "remaining_positions": rem,
+            "is_filled": hired >= needed,
+        }
+    return out
+
+
+def vacancy_capacity_summary(company_id, vacancy: JobVacancy) -> dict[str, int | bool]:
+    with tenant_context(company_id):
+        return vacancy_capacity_map(company_id, [vacancy.id], vacancies=[vacancy])[vacancy.id]
 
 
 def list_company_public_vacancies(company: Company) -> list[JobVacancy]:
@@ -286,16 +357,35 @@ def get_public_vacancy(vacancy_id) -> tuple[Company | None, JobVacancy | None]:
     return None, None
 
 
-def visitor_has_active_vacancy_application(company_id, vacancy_id, visitor_id) -> JobApplication | None:
+def visitor_vacancy_application(company_id, vacancy_id, visitor_id) -> JobApplication | None:
+    """Return any existing application by this visitor for this vacancy (permanent per-vacancy limit)."""
     with tenant_context(company_id), visitor_context(visitor_id):
         return db.session.scalar(
             select(JobApplication).where(
                 JobApplication.company_id == company_id,
                 JobApplication.vacancy_id == vacancy_id,
                 JobApplication.visitor_id == visitor_id,
-                JobApplication.status != RecruitmentApplicationStatus.NOT_SELECTED.value,
             )
         )
+
+
+def visitor_has_active_vacancy_application(company_id, vacancy_id, visitor_id) -> JobApplication | None:
+    """Permanent per-vacancy application check (preserves call-site signature cleanly)."""
+    return visitor_vacancy_application(company_id, vacancy_id, visitor_id)
+
+
+def visitor_applied_vacancies_map(visitor_id) -> dict:
+    """Return {vacancy_id: JobApplication} across all applications owned by visitor_id."""
+    if visitor_id is None:
+        return {}
+    with visitor_context(visitor_id):
+        rows = db.session.scalars(
+            select(JobApplication).where(
+                JobApplication.visitor_id == visitor_id,
+                JobApplication.vacancy_id.is_not(None),
+            )
+        ).all()
+    return {row.vacancy_id: row for row in rows if row.vacancy_id is not None}
 
 
 def visitor_has_active_general_submission(company_id, visitor_id) -> JobApplication | None:
@@ -305,7 +395,7 @@ def visitor_has_active_general_submission(company_id, visitor_id) -> JobApplicat
                 JobApplication.company_id == company_id,
                 JobApplication.visitor_id == visitor_id,
                 JobApplication.is_general_interest.is_(True),
-                JobApplication.status != RecruitmentApplicationStatus.NOT_SELECTED.value,
+                JobApplication.status.notin_(CLOSED_RECRUITMENT_STATUSES),
             )
         )
 
@@ -352,11 +442,12 @@ def submit_vacancy_application(
     if not consent:
         errors["consent"] = "You must confirm that authorised HR staff at this company may open your CV."
 
-    if visitor_has_active_vacancy_application(company.id, vacancy.id, visitor.id) is not None:
-        errors["_form"] = (
-            "You already have an active application for this vacancy. "
-            "You can submit a new application only if a previous one is closed as Not selected."
-        )
+    cap = vacancy_capacity_summary(company.id, vacancy)
+    if cap["is_filled"]:
+        return None, {"_form": "All positions for this vacancy have been filled."}
+
+    if visitor_vacancy_application(company.id, vacancy.id, visitor.id) is not None:
+        errors["_form"] = "You have already applied for this job at this company."
     if errors:
         return None, errors
 
@@ -440,7 +531,7 @@ def submit_vacancy_application(
         db.session.rollback()
         remove_cv_file(stored["stored_name"])
         return None, {
-            "_form": "You already have an active application for this vacancy."
+            "_form": "You have already applied for this job at this company."
         }
     except Exception:
         db.session.rollback()
@@ -477,7 +568,7 @@ def submit_general_cv(
     if visitor_has_active_general_submission(company.id, visitor.id) is not None:
         errors["_form"] = (
             f"You already have an active general-interest submission with {company.display_name}. "
-            "You can submit another only after the current one is closed as Not selected."
+            "You can submit another only after the current one is closed."
         )
     if errors:
         return None, errors
@@ -571,27 +662,68 @@ def submit_general_cv(
 
 def list_visitor_applications(visitor_id) -> list[JobApplication]:
     with visitor_context(visitor_id):
-        return list(
+        apps = list(
             db.session.scalars(
                 select(JobApplication)
                 .options(
                     joinedload(JobApplication.company),
-                    joinedload(JobApplication.vacancy),
                     joinedload(JobApplication.cv_file),
                 )
                 .where(JobApplication.visitor_id == visitor_id)
                 .order_by(JobApplication.created_at.desc())
-            ).all()
+            ).unique().all()
         )
+    _hydrate_visitor_application_refs(apps)
+    return apps
+
+
+def _hydrate_visitor_application_refs(apps: list[JobApplication]) -> None:
+    """Safely hydrate vacancy and department details for a visitor's own applications."""
+    by_company: dict = {}
+    for row in apps:
+        if row.vacancy_id is not None or row.hired_department_id is not None:
+            by_company.setdefault(row.company_id, []).append(row)
+    for company_id, comp_apps in by_company.items():
+        with tenant_context(company_id):
+            vac_ids = {a.vacancy_id for a in comp_apps if a.vacancy_id is not None}
+            vacs = (
+                {
+                    v.id: v
+                    for v in db.session.scalars(
+                        select(JobVacancy)
+                        .options(joinedload(JobVacancy.department))
+                        .where(JobVacancy.company_id == company_id, JobVacancy.id.in_(vac_ids))
+                    ).unique().all()
+                }
+                if vac_ids
+                else {}
+            )
+            dept_ids = {a.hired_department_id for a in comp_apps if a.hired_department_id is not None}
+            depts = (
+                {
+                    d.id: d
+                    for d in db.session.scalars(
+                        select(Department).where(
+                            Department.company_id == company_id, Department.id.in_(dept_ids)
+                        )
+                    ).all()
+                }
+                if dept_ids
+                else {}
+            )
+            for row in comp_apps:
+                if row.vacancy_id is not None and row.vacancy_id in vacs:
+                    row.vacancy = vacs[row.vacancy_id]
+                if row.hired_department_id is not None and row.hired_department_id in depts:
+                    row.hired_department = depts[row.hired_department_id]
 
 
 def get_visitor_application(visitor_id, application_id) -> JobApplication | None:
     with visitor_context(visitor_id):
-        return db.session.scalars(
+        app_row = db.session.scalars(
             select(JobApplication)
             .options(
                 joinedload(JobApplication.company),
-                joinedload(JobApplication.vacancy),
                 joinedload(JobApplication.cv_file),
                 joinedload(JobApplication.updates),
             )
@@ -600,6 +732,9 @@ def get_visitor_application(visitor_id, application_id) -> JobApplication | None
                 JobApplication.visitor_id == visitor_id,
             )
         ).unique().one_or_none()
+    if app_row is not None:
+        _hydrate_visitor_application_refs([app_row])
+    return app_row
 
 
 # ---- Company HR / Recruitment staff operations ----
@@ -633,6 +768,17 @@ def _validate_vacancy_fields(company: Company, form_data) -> tuple[dict | None, 
     description = _clean_text(form_data.get("description"), 5000)
     status = (form_data.get("status") or VacancyStatus.DRAFT.value).strip().lower()
     raw_dept = (form_data.get("department_id") or "").strip()
+    raw_positions = (form_data.get("positions_needed") or "").strip()
+
+    positions_needed = 1
+    if raw_positions:
+        try:
+            positions_needed = int(raw_positions)
+        except ValueError:
+            errors["positions_needed"] = "Enter a whole number between 1 and 1000."
+        else:
+            if positions_needed < 1 or positions_needed > 1000:
+                errors["positions_needed"] = "Positions needed must be between 1 and 1000."
 
     if not title:
         errors["title"] = "Vacancy title is required."
@@ -668,6 +814,7 @@ def _validate_vacancy_fields(company: Company, form_data) -> tuple[dict | None, 
         "title": title,
         "location": location,
         "employment_type": emp_type,
+        "positions_needed": positions_needed,
         "description": description,
         "status": status,
         "department_id": dept_id,
@@ -687,6 +834,7 @@ def create_vacancy(company: Company, staff_user: StaffUser, form_data) -> tuple[
         title=cleaned["title"],
         location=cleaned["location"],
         employment_type=cleaned["employment_type"],
+        positions_needed=cleaned["positions_needed"],
         description=cleaned["description"],
         status=cleaned["status"],
         published_at=now_utc if cleaned["status"] == VacancyStatus.PUBLISHED.value else None,
@@ -721,12 +869,21 @@ def update_vacancy(
     if errors or cleaned is None:
         return errors
 
+    cap = vacancy_capacity_summary(company.id, vacancy)
+    if cleaned["positions_needed"] < cap["hired_count"]:
+        return {
+            "positions_needed": (
+                f"Positions needed cannot be less than {cap['hired_count']} already hired employee(s)."
+            )
+        }
+
     old_status = vacancy.status
     now_utc = utcnow()
     vacancy.department_id = cleaned["department_id"]
     vacancy.title = cleaned["title"]
     vacancy.location = cleaned["location"]
     vacancy.employment_type = cleaned["employment_type"]
+    vacancy.positions_needed = cleaned["positions_needed"]
     vacancy.description = cleaned["description"]
     vacancy.status = cleaned["status"]
     if cleaned["status"] == VacancyStatus.PUBLISHED.value and vacancy.published_at is None:
@@ -747,6 +904,30 @@ def update_vacancy(
     )
     db.session.commit()
     return {}
+
+
+def publish_vacancy(company: Company, staff_user: StaffUser, vacancy: JobVacancy) -> str | None:
+    """Publish a draft/closed company vacancy onto public listings after verifying ownership."""
+    _require_recruitment_staff(staff_user, company)
+    if vacancy.company_id != company.id:
+        raise PermissionError("Cross-company vacancy update denied.")
+    old_status = vacancy.status
+    if old_status == VacancyStatus.PUBLISHED.value:
+        return None
+    vacancy.status = VacancyStatus.PUBLISHED.value
+    vacancy.published_at = vacancy.published_at or utcnow()
+    vacancy.closed_at = None
+    audit.record(
+        "recruitment.vacancy_updated",
+        actor_audience="staff",
+        actor_id=staff_user.id,
+        company_id=company.id,
+        target_type="job_vacancy",
+        target_id=vacancy.id,
+        detail={"from_status": old_status, "to_status": vacancy.status},
+    )
+    db.session.commit()
+    return None
 
 
 def set_accepts_general_cvs(company: Company, staff_user: StaffUser, enabled: bool) -> None:
@@ -806,9 +987,11 @@ def get_company_application(company: Company, staff_user: StaffUser, application
     return db.session.scalars(
         select(JobApplication)
         .options(
-            joinedload(JobApplication.vacancy),
+            joinedload(JobApplication.vacancy).joinedload(JobVacancy.department),
             joinedload(JobApplication.cv_file),
             joinedload(JobApplication.updates),
+            joinedload(JobApplication.hired_department),
+            joinedload(JobApplication.hired_employee),
         )
         .where(
             JobApplication.id == application_id,
@@ -825,7 +1008,7 @@ def update_application_and_message(
     new_status: str | None,
     message_text: str | None,
 ) -> dict[str, str]:
-    """Update recruitment status and/or send an applicant message with visitor notification."""
+    """Update recruitment review status / send selection offer or message with visitor notification."""
     _require_recruitment_staff(staff_user, company)
     if application.company_id != company.id:
         raise PermissionError("Cross-company recruitment update denied.")
@@ -834,13 +1017,23 @@ def update_application_and_message(
     msg = _clean_text(message_text, 2000) or None
     errors: dict[str, str] = {}
 
-    if target_status not in APPLICATION_STATUS_VALUES:
-        errors["status"] = "Choose a valid application status."
+    if application.status in CLOSED_RECRUITMENT_STATUSES and target_status != application.status:
+        errors["status"] = f"Closed applications ('{application.status}') cannot be reopened."
+    elif application.status == RecruitmentApplicationStatus.OFFER_ACCEPTED.value and target_status != application.status:
+        errors["status"] = (
+            "The candidate already accepted the offer. Complete hiring or keep status unchanged."
+        )
+    elif target_status != application.status and target_status not in STAFF_REVIEW_STATUS_VALUES:
+        errors["status"] = "Choose a valid recruitment review status."
+    elif target_status == RecruitmentApplicationStatus.OFFER_SENT.value and target_status != application.status and not msg:
+        errors["message"] = "Enter the selection/offer message for the candidate before sending an offer."
     elif (
-        application.status == RecruitmentApplicationStatus.NOT_SELECTED.value
-        and target_status != RecruitmentApplicationStatus.NOT_SELECTED.value
+        target_status == RecruitmentApplicationStatus.OFFER_SENT.value
+        and target_status != application.status
+        and application.vacancy is not None
+        and vacancy_capacity_summary(company.id, application.vacancy)["is_filled"]
     ):
-        errors["status"] = "Closed applications ('Not selected') cannot be reopened."
+        errors["status"] = "All positions for this vacancy have been filled."
 
     status_changed = target_status != application.status
     if not status_changed and not msg and not errors:
@@ -857,6 +1050,9 @@ def update_application_and_message(
         application.status = target_status
         if target_status == RecruitmentApplicationStatus.NOT_SELECTED.value:
             application.closed_at = application.closed_at or now_utc
+        elif target_status == RecruitmentApplicationStatus.OFFER_SENT.value:
+            application.offer_message = msg
+            application.offer_sent_at = now_utc
         db.session.add(
             JobApplicationUpdate(
                 company_id=company.id,
@@ -871,7 +1067,11 @@ def update_application_and_message(
                 created_at=now_utc,
             )
         )
-        notif_title = f"Application update: {application.target_title}"
+        notif_title = (
+            f"Selection offer: {application.target_title}"
+            if target_status == RecruitmentApplicationStatus.OFFER_SENT.value
+            else f"Application update: {application.target_title}"
+        )
         notif_body = (
             f"Your application {application.reference} at {company.display_name} moved from "
             f"{old_status} to {target_status}."
@@ -899,7 +1099,7 @@ def update_application_and_message(
                 "reference": application.reference,
                 "from_status": old_status,
                 "to_status": target_status,
-                "closed": target_status == RecruitmentApplicationStatus.NOT_SELECTED.value,
+                "closed": target_status in CLOSED_RECRUITMENT_STATUSES,
             },
         )
     elif msg:
@@ -941,6 +1141,509 @@ def update_application_and_message(
 
     db.session.commit()
     return {}
+
+
+def _create_hired_employee_in_tx(
+    company: Company,
+    application: JobApplication,
+    dept: Department,
+    *,
+    final_code: str,
+    job_title: str | None,
+) -> Employee:
+    """Create and flush the new active Employee record inside the caller's transaction."""
+    emp = Employee(
+        company_id=company.id,
+        department_id=dept.id,
+        job_application_id=application.id,
+        full_name=application.applicant_name[:120],
+        employee_code=final_code,
+        job_title=job_title,
+        work_email=application.applicant_email,
+        work_phone=application.applicant_phone,
+        is_active=True,
+    )
+    db.session.add(emp)
+    db.session.flush()
+    return emp
+
+
+def _complete_hire_in_tx(
+    company: Company,
+    application: JobApplication,
+    dept: Department,
+    *,
+    from_status: str,
+    final_code: str,
+    job_title: str | None,
+    actor_audience: str,
+    actor_id,
+    staff_user: StaffUser | None = None,
+    note: str | None = None,
+    now_utc: datetime | None = None,
+) -> tuple[Employee | None, dict[str, str]]:
+    """Create Employee first, then close application as Hired in one atomic transaction."""
+    ts = now_utc or utcnow()
+    if application.vacancy_id is not None:
+        locked_vacancy = db.session.scalar(
+            select(JobVacancy)
+            .where(
+                JobVacancy.company_id == company.id,
+                JobVacancy.id == application.vacancy_id,
+            )
+            .with_for_update()
+        )
+        if locked_vacancy is not None:
+            hired_cnt = (
+                db.session.scalar(
+                    select(func.count(Employee.id))
+                    .join(
+                        JobApplication,
+                        (Employee.company_id == JobApplication.company_id)
+                        & (Employee.job_application_id == JobApplication.id),
+                    )
+                    .where(
+                        JobApplication.company_id == company.id,
+                        JobApplication.vacancy_id == locked_vacancy.id,
+                        JobApplication.status == RecruitmentApplicationStatus.HIRED.value,
+                    )
+                )
+                or 0
+            )
+            if int(hired_cnt) >= int(locked_vacancy.positions_needed or 1):
+                db.session.rollback()
+                return None, {"_form": "All positions for this vacancy have been filled."}
+    try:
+        emp = _create_hired_employee_in_tx(
+            company,
+            application,
+            dept,
+            final_code=final_code,
+            job_title=job_title,
+        )
+    except IntegrityError as exc_err:
+        db.session.rollback()
+        err_msg = str(exc_err.orig).lower() if getattr(exc_err, "orig", None) else ""
+        if "uq_employees_company_employee_code" in err_msg:
+            return None, {"employee_code": f"Employee ID '{final_code}' is already in use."}
+        return None, {"_form": "An employee record already exists for this application."}
+    except SQLAlchemyError:
+        db.session.rollback()
+        return None, {"_form": "Hiring could not be completed. Please try again."}
+
+    application.status = RecruitmentApplicationStatus.HIRED.value
+    application.hired_at = ts
+    application.hired_department_id = dept.id
+    application.closed_at = ts
+    if staff_user is not None:
+        application.reviewed_by_staff_id = staff_user.id
+        application.reviewed_at = ts
+    if from_status == RecruitmentApplicationStatus.OFFER_SENT.value:
+        application.offer_responded_at = ts
+
+    vacancy_title = application.target_title
+    base_msg = f"Hired automatically in {dept.name} (Employee ID: {final_code})." if actor_audience == "visitor" else f"Hiring completed in {dept.name} (Employee ID: {final_code})."
+    update_msg = f"{note} {base_msg}" if note else base_msg
+
+    db.session.add(
+        JobApplicationUpdate(
+            company_id=company.id,
+            application_id=application.id,
+            visitor_id=application.visitor_id,
+            kind=RecruitmentUpdateKind.STATUS_CHANGED.value,
+            from_status=from_status,
+            to_status=RecruitmentApplicationStatus.HIRED.value,
+            message=update_msg,
+            actor_audience=actor_audience,
+            actor_id=actor_id,
+            created_at=ts,
+        )
+    )
+    db.session.add(
+        VisitorNotification(
+            visitor_id=application.visitor_id,
+            company_id=company.id,
+            appointment_id=None,
+            category="recruitment",
+            title=f"Welcome aboard: {company.display_name}"[:160],
+            message=(
+                f"Your hiring for {vacancy_title} at {company.display_name} "
+                f"({dept.name}, Employee ID {final_code}) has been completed."
+            ),
+        )
+    )
+    try:
+        db.session.flush()
+    except IntegrityError as exc_err:
+        db.session.rollback()
+        err_msg = str(exc_err.orig).lower() if getattr(exc_err, "orig", None) else ""
+        if "uq_employees_company_employee_code" in err_msg:
+            return None, {"employee_code": f"Employee ID '{final_code}' is already in use."}
+        return None, {"_form": "Hiring could not be completed for this application."}
+    except SQLAlchemyError:
+        db.session.rollback()
+        return None, {"_form": "Hiring could not be completed. Please try again."}
+
+    audit.record(
+        "employee.created",
+        actor_audience=actor_audience,
+        actor_id=actor_id,
+        company_id=company.id,
+        target_type="employee",
+        target_id=emp.id,
+        detail={"source": "recruitment", "application_id": str(application.id)},
+    )
+    audit.record(
+        "recruitment.candidate_hired",
+        actor_audience=actor_audience,
+        actor_id=actor_id,
+        company_id=company.id,
+        target_type="job_application",
+        target_id=application.id,
+        detail={
+            "reference": application.reference,
+            "employee_id": str(emp.id),
+            "employee_code": emp.employee_code,
+            "department_id": str(dept.id),
+        },
+    )
+    if actor_audience == "visitor":
+        audit.record(
+            "recruitment.offer_accepted",
+            actor_audience="visitor",
+            actor_id=actor_id,
+            company_id=company.id,
+            target_type="job_application",
+            target_id=application.id,
+            detail={
+                "reference": application.reference,
+                "applicant_name": application.applicant_name,
+                "vacancy_title": vacancy_title,
+                "department_id": str(dept.id),
+                "department_name": dept.name,
+                "decision": "accepted_hired",
+                "employee_id": str(emp.id),
+                "employee_code": emp.employee_code,
+            },
+        )
+    db.session.commit()
+    return emp, {}
+
+
+def respond_to_offer(
+    visitor: Visitor,
+    application_id,
+    decision: str | None,
+    *,
+    note: str | None = None,
+) -> tuple[bool, str]:
+    """Candidate accepts (auto-hiring atomically) or rejects their 'Offer sent' application."""
+    clean_decision = (decision or "").strip().lower()
+    if clean_decision not in ("accept", "decline", "reject"):
+        return False, "Choose Accept offer or Reject offer."
+    is_accept = clean_decision == "accept"
+    clean_note = _clean_text(note, 500) or None
+
+    with visitor_context(visitor.id):
+        existing = db.session.scalar(
+            select(JobApplication).where(
+                JobApplication.id == application_id,
+                JobApplication.visitor_id == visitor.id,
+            )
+        )
+        if existing is None:
+            return False, "Application not found."
+        if existing.status != RecruitmentApplicationStatus.OFFER_SENT.value:
+            return False, f"Offer response is not available while status is {existing.status}."
+
+        company_id = existing.company_id
+        with tenant_context(company_id):
+            application = db.session.scalar(
+                select(JobApplication)
+                .where(
+                    JobApplication.id == application_id,
+                    JobApplication.visitor_id == visitor.id,
+                    JobApplication.company_id == company_id,
+                )
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            if application is None:
+                return False, "Application not found."
+            if application.status != RecruitmentApplicationStatus.OFFER_SENT.value:
+                return False, f"Offer response is not available while status is {application.status}."
+
+            company = db.session.get(Company, company_id)
+            if company is None or company.status != CompanyStatus.ACTIVE.value:
+                db.session.rollback()
+                return False, "This company is not currently active."
+
+            vacancy = (
+                db.session.get(JobVacancy, application.vacancy_id)
+                if application.vacancy_id is not None
+                else None
+            )
+            now_utc = utcnow()
+
+            if not is_accept:
+                dept_name = "General"
+                dept_id_str = None
+                if vacancy is not None and vacancy.department_id is not None:
+                    v_dept = db.session.scalar(
+                        select(Department).where(
+                            Department.company_id == company.id,
+                            Department.id == vacancy.department_id,
+                        )
+                    )
+                    if v_dept is not None:
+                        dept_name = v_dept.name
+                        dept_id_str = str(v_dept.id)
+
+                application.status = RecruitmentApplicationStatus.OFFER_DECLINED.value
+                application.offer_responded_at = now_utc
+                application.closed_at = now_utc
+                db.session.add(
+                    JobApplicationUpdate(
+                        company_id=application.company_id,
+                        application_id=application.id,
+                        visitor_id=visitor.id,
+                        kind=RecruitmentUpdateKind.STATUS_CHANGED.value,
+                        from_status=RecruitmentApplicationStatus.OFFER_SENT.value,
+                        to_status=RecruitmentApplicationStatus.OFFER_DECLINED.value,
+                        message=clean_note or "Candidate rejected the offer.",
+                        actor_audience="visitor",
+                        actor_id=visitor.id,
+                        created_at=now_utc,
+                    )
+                )
+                audit.record(
+                    "recruitment.offer_declined",
+                    actor_audience="visitor",
+                    actor_id=visitor.id,
+                    company_id=application.company_id,
+                    target_type="job_application",
+                    target_id=application.id,
+                    detail={
+                        "reference": application.reference,
+                        "applicant_name": application.applicant_name,
+                        "vacancy_title": vacancy.title if vacancy is not None else "General interest CV",
+                        "department_id": dept_id_str,
+                        "department_name": dept_name,
+                        "decision": "declined",
+                    },
+                )
+                db.session.commit()
+                return True, "You rejected the offer."
+
+            # Accept offer -> automatic atomic hiring in ONE transaction
+            existing_emp = db.session.scalar(
+                select(Employee).where(
+                    Employee.company_id == company.id,
+                    Employee.job_application_id == application.id,
+                )
+            )
+            if existing_emp is not None:
+                db.session.rollback()
+                return False, "An employee record already exists for this application."
+
+            dept = None
+            if vacancy is not None and vacancy.department_id is not None:
+                dept = db.session.scalar(
+                    select(Department).where(
+                        Department.company_id == company.id,
+                        Department.id == vacancy.department_id,
+                        Department.is_active.is_(True),
+                    )
+                )
+                if dept is None:
+                    db.session.rollback()
+                    return False, "Hiring could not be completed because the vacancy department is inactive."
+            else:
+                dept = db.session.scalar(
+                    select(Department)
+                    .where(
+                        Department.company_id == company.id,
+                        Department.is_active.is_(True),
+                    )
+                    .order_by(func.lower(Department.name), Department.id)
+                    .limit(1)
+                )
+                if dept is None:
+                    db.session.rollback()
+                    return False, "Hiring could not be completed because no active department is available."
+
+            final_code = _generate_unique_employee_code(company.id)
+            clean_title = vacancy.title[:120] if vacancy is not None else None
+            emp, hire_errors = _complete_hire_in_tx(
+                company,
+                application,
+                dept,
+                from_status=RecruitmentApplicationStatus.OFFER_SENT.value,
+                final_code=final_code,
+                job_title=clean_title,
+                actor_audience="visitor",
+                actor_id=visitor.id,
+                note=clean_note,
+                now_utc=now_utc,
+            )
+            if emp is None or hire_errors:
+                return False, next(iter(hire_errors.values()), "Hiring could not be completed.")
+            return (
+                True,
+                f"Offer accepted. You are now hired in {dept.name} (Employee ID: {emp.employee_code}).",
+            )
+
+
+def list_offer_decision_notices(company_id, *, limit: int = 10) -> list[dict]:
+    """Return company-scoped recruitment offer acceptance/rejection notices for staff dashboards."""
+    rows = db.session.scalars(
+        select(AuditLog)
+        .where(
+            AuditLog.company_id == company_id,
+            AuditLog.action.in_(("recruitment.offer_accepted", "recruitment.offer_declined")),
+        )
+        .order_by(AuditLog.created_at.desc())
+        .limit(limit)
+    ).all()
+    notices: list[dict] = []
+    for row in rows:
+        detail = row.detail or {}
+        is_accepted = row.action == "recruitment.offer_accepted"
+        notices.append(
+            {
+                "id": row.id,
+                "application_id": parse_uuid(row.target_id),
+                "created_at": row.created_at,
+                "action": row.action,
+                "applicant_name": detail.get("applicant_name") or "Candidate",
+                "vacancy_title": detail.get("vacancy_title") or "Recruitment application",
+                "department_name": detail.get("department_name") or "General",
+                "reference": detail.get("reference") or "—",
+                "decision": detail.get("decision") or ("accepted_hired" if is_accepted else "declined"),
+                "decision_label": "Accepted · Hired" if is_accepted else "Offer rejected",
+                "is_accepted": is_accepted,
+                "employee_code": detail.get("employee_code"),
+            }
+        )
+    return notices
+
+
+def _generate_unique_employee_code(company_id) -> str:
+    for _ in range(12):
+        candidate = f"EMP-{secrets.token_hex(3).upper()}"
+        exists = db.session.scalar(
+            select(Employee.id).where(
+                Employee.company_id == company_id,
+                func.lower(Employee.employee_code) == candidate.lower(),
+            )
+        )
+        if exists is None:
+            return candidate
+    return f"EMP-{secrets.token_hex(5).upper()}"
+
+
+def complete_hiring(
+    company: Company,
+    staff_user: StaffUser,
+    application_id,
+    *,
+    department_id=None,
+    employee_code: str | None = None,
+    job_title: str | None = None,
+) -> tuple[Employee | None, dict[str, str]]:
+    """Fallback manual hiring handler; normal offers now auto-hire when accepted."""
+    if (
+        staff_user is None
+        or staff_user.company_id != company.id
+        or staff_user.role != "company_admin"
+        or company.status != CompanyStatus.ACTIVE.value
+    ):
+        raise PermissionError("Only an active Company Admin can complete hiring.")
+
+    with tenant_context(company.id):
+        application = db.session.scalar(
+            select(JobApplication)
+            .where(
+                JobApplication.id == application_id,
+                JobApplication.company_id == company.id,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if application is None:
+            return None, {"_form": "Application not found."}
+        if application.status == RecruitmentApplicationStatus.HIRED.value:
+            return None, {"_form": "This candidate has already been hired."}
+        if application.status != RecruitmentApplicationStatus.OFFER_ACCEPTED.value:
+            return None, {
+                "_form": "Hiring can only be completed after the candidate has accepted the offer."
+            }
+
+        existing_emp = db.session.scalar(
+            select(Employee).where(
+                Employee.company_id == company.id,
+                Employee.job_application_id == application.id,
+            )
+        )
+        if existing_emp is not None:
+            return None, {"_form": "An employee record already exists for this application."}
+
+        errors: dict[str, str] = {}
+        assigned_dept_id = application.vacancy.department_id if application.vacancy else None
+        posted_dept_id = parse_uuid(department_id)
+        if assigned_dept_id is not None:
+            if posted_dept_id is not None and posted_dept_id != assigned_dept_id:
+                errors["department_id"] = "Hiring department must match the vacancy department."
+            target_dept_id = assigned_dept_id
+        else:
+            target_dept_id = posted_dept_id
+        dept = None
+        if target_dept_id is None:
+            errors["department_id"] = "Select an active department for the new employee."
+        else:
+            dept = db.session.scalar(
+                select(Department).where(
+                    Department.company_id == company.id,
+                    Department.id == target_dept_id,
+                    Department.is_active.is_(True),
+                )
+            )
+            if dept is None:
+                errors["department_id"] = "Select an active department belonging to this company."
+
+        raw_code = _clean_line(employee_code, 50)
+        if raw_code:
+            code_exists = db.session.scalar(
+                select(Employee.id).where(
+                    Employee.company_id == company.id,
+                    func.lower(Employee.employee_code) == raw_code.lower(),
+                )
+            )
+            if code_exists is not None:
+                errors["employee_code"] = f"Employee ID '{raw_code}' is already in use."
+            final_code = raw_code
+        else:
+            final_code = _generate_unique_employee_code(company.id)
+
+        default_title = (
+            application.vacancy.title if application.vacancy is not None else None
+        )
+        clean_title = _clean_line(job_title, 120) or (default_title[:120] if default_title else None)
+
+        if errors or dept is None:
+            return None, errors
+
+        return _complete_hire_in_tx(
+            company,
+            application,
+            dept,
+            from_status=RecruitmentApplicationStatus.OFFER_ACCEPTED.value,
+            final_code=final_code,
+            job_title=clean_title,
+            actor_audience="staff",
+            actor_id=staff_user.id,
+            staff_user=staff_user,
+        )
 
 
 def authorize_cv_download(
@@ -1001,7 +1704,7 @@ def purge_expired_cvs(*, now_utc: datetime | None = None) -> int:
                 .where(
                     JobApplicationFile.company_id == company.id,
                     JobApplicationFile.is_purged.is_(False),
-                    JobApplication.status == RecruitmentApplicationStatus.NOT_SELECTED.value,
+                    JobApplication.status.in_(CLOSED_RECRUITMENT_STATUSES),
                     JobApplication.closed_at.is_not(None),
                     JobApplication.closed_at <= cutoff,
                 )
@@ -1055,3 +1758,45 @@ def purge_expired_cvs(*, now_utc: datetime | None = None) -> int:
                 purged_total += changed
 
     return purged_total
+
+
+def company_overview_counts(company_id) -> dict:
+    """Return real DB counts for published/draft vacancies and application pipeline stages for one company."""
+    vac_published = (
+        db.session.scalar(
+            select(func.count(JobVacancy.id)).where(
+                JobVacancy.company_id == company_id,
+                JobVacancy.status == VacancyStatus.PUBLISHED.value,
+            )
+        )
+        or 0
+    )
+    vac_draft = (
+        db.session.scalar(
+            select(func.count(JobVacancy.id)).where(
+                JobVacancy.company_id == company_id,
+                JobVacancy.status == VacancyStatus.DRAFT.value,
+            )
+        )
+        or 0
+    )
+    rows = db.session.execute(
+        select(JobApplication.status, func.count(JobApplication.id))
+        .where(JobApplication.company_id == company_id)
+        .group_by(JobApplication.status)
+    ).all()
+    by_status = {status: int(cnt) for status, cnt in rows}
+    return {
+        "vac_published": int(vac_published),
+        "vac_draft": int(vac_draft),
+        "app_total": sum(by_status.values()),
+        "stage_counts": {
+            "Received": by_status.get(RecruitmentApplicationStatus.RECEIVED.value, 0),
+            "In review": by_status.get(RecruitmentApplicationStatus.IN_REVIEW.value, 0),
+            "Shortlisted": by_status.get(RecruitmentApplicationStatus.SHORTLISTED.value, 0),
+            "Offer sent": by_status.get(RecruitmentApplicationStatus.OFFER_SENT.value, 0),
+            "Hired": by_status.get(RecruitmentApplicationStatus.HIRED.value, 0),
+            "Not selected": by_status.get(RecruitmentApplicationStatus.NOT_SELECTED.value, 0),
+            "Offer declined": by_status.get(RecruitmentApplicationStatus.OFFER_DECLINED.value, 0),
+        },
+    }

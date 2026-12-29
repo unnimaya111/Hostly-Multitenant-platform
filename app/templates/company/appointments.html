@@ -8,15 +8,15 @@
       <h1>Appointments</h1>
       <p class="muted">
         {% if is_receptionist %}
-          Review visitor requests, manage approvals, request reschedules, and view the schedule ({{ company.timezone }}).
+          Review visitor requests, manage approvals, request reschedules, and view the schedule ({{ company.timezone|short_tz }}).
         {% else %}
-          Read-only oversight of all {{ company_name }} appointments and statuses ({{ company.timezone }}). Receptionists manage approvals and rejections.
+          Read-only oversight of all {{ company_name }} appointments and statuses ({{ company.timezone|short_tz }}). Receptionists manage approvals and rejections.
         {% endif %}
       </p>
     </div>
     <div class="login-tabs" role="navigation" aria-label="Appointments view">
-      <a class="login-tab{% if view_mode == 'list' %} is-active{% endif %}" href="{{ url_for('company.appointments_list', view='list', status=status or None, department=department or None, q=q or None) }}"{% if view_mode == 'list' %} aria-current="page"{% endif %}>List</a>
-      <a class="login-tab{% if view_mode == 'week' %} is-active{% endif %}" href="{{ url_for('company.appointments_list', view='week', status=status or None, department=department or None, q=q or None) }}"{% if view_mode == 'week' %} aria-current="page"{% endif %}>Week</a>
+      <a class="login-tab{% if view_mode == 'list' %} is-active{% endif %}" href="{{ url_for('company.appointments_list', view='list', status=status or None, department=department or None, appt_date=appt_date or None, q=q or None) }}"{% if view_mode == 'list' %} aria-current="page"{% endif %}>List</a>
+      <a class="login-tab{% if view_mode == 'week' %} is-active{% endif %}" href="{{ url_for('company.appointments_list', view='week', status=status or None, department=department or None, appt_date=appt_date or None, q=q or None) }}"{% if view_mode == 'week' %} aria-current="page"{% endif %}>Week</a>
     </div>
   </div>
   {{ flash_messages() }}
@@ -25,8 +25,8 @@
   <section class="panel stack" aria-label="Weekly schedule">
     <div class="section-head">
       <div>
-        <h2>Week of {{ schedule.monday.isoformat() }} to {{ schedule.sunday.isoformat() }}</h2>
-        <p class="muted">All times shown in {{ company.timezone }}.</p>
+        <h2>Week of {{ schedule.monday|fmt_date }} to {{ schedule.sunday|fmt_date }}</h2>
+        <p class="muted">All times shown in {{ company.timezone|short_tz }}.</p>
       </div>
       <div class="row-actions">
         <a class="btn btn-secondary btn-sm" href="{{ url_for('company.appointments_list', view='week', week=schedule.prev_week) }}">Previous week</a>
@@ -45,9 +45,9 @@
         {% if day.appointments %}
           {% for a in day.appointments %}
           <a class="week-appt-link" href="{{ url_for('company.appointment_detail', appt_id=a.id) }}">
-            <span class="num"><strong>{{ a.start_time.strftime('%H:%M') }}</strong> · {{ a.department.name }}</span>
+            <span class="num"><strong>{{ a.start_time|fmt_time_12h }}</strong> · {{ a.department.name }}</span>
             <span>{{ a.visitor.full_name if a.visitor else a.reference }}</span>
-            <span>{{ status_chip(a.display_status) }}</span>
+            <span>{{ status_chip(a.progress_status) }}</span>
           </a>
           {% endfor %}
         {% else %}
@@ -58,6 +58,12 @@
     </div>
   </section>
   {% else %}
+  <div class="row-actions" role="navigation" aria-label="Date range presets">
+    <a class="btn {{ 'btn-primary' if not scope and not appt_date else 'btn-secondary' }} btn-sm" href="{{ url_for('company.appointments_list', view='list', status=status or None, department=department or None, q=q or None) }}">All dates</a>
+    <a class="btn {{ 'btn-primary' if scope == 'today' else 'btn-secondary' }} btn-sm" href="{{ url_for('company.appointments_list', view='list', scope='today', status=status or None, department=department or None, q=q or None) }}">Today</a>
+    <a class="btn {{ 'btn-primary' if scope == 'upcoming' else 'btn-secondary' }} btn-sm" href="{{ url_for('company.appointments_list', view='list', scope='upcoming', status=status or None, department=department or None, q=q or None) }}">Upcoming</a>
+    <span class="hint">Dates use the company&#39;s time zone ({{ company.timezone|short_tz }}).</span>
+  </div>
   <form class="filter-bar" method="get" action="{{ url_for('company.appointments_list') }}" role="search">
     <input type="hidden" name="view" value="list">
     <div class="field field-grow">
@@ -66,6 +72,10 @@
     </div>
     {{ select_field('Department', 'department', department_options, department) }}
     {{ select_field('Status', 'status', status_options, status) }}
+    <div class="field">
+      <label for="appt_date">Date</label>
+      <input class="input" id="appt_date" name="appt_date" type="date" value="{{ appt_date or '' }}">
+    </div>
     <button class="btn btn-secondary" type="submit">Filter</button>
     {% if filtered %}<a class="btn btn-quiet" href="{{ url_for('company.appointments_list', view='list') }}">Clear</a>{% endif %}
   </form>
@@ -76,16 +86,20 @@
       <thead><tr><th>Date &amp; Time</th><th>Reference</th><th>Visitor</th><th>Department</th><th>Status</th><th>Action</th></tr></thead>
       <tbody>
       {% for a in rows %}
-        <tr{% if selected_appt and selected_appt.id == a.id %} class="tr-selected"{% endif %}>
-          <td class="num">{{ a.scheduled_date.isoformat() }} {{ a.start_time.strftime('%H:%M') }}</td>
-          <td class="num"><strong>{{ a.reference }}</strong></td>
+        {% set is_sel = selected_appt and selected_appt.id == a.id %}
+        <tr{% if is_sel %} class="tr-selected" aria-current="true"{% endif %}>
+          <td class="num">{{ a.scheduled_date|fmt_date }} {{ a.start_time|fmt_time_12h }}</td>
+          <td class="num">
+            <strong>{{ a.reference }}</strong>
+            {% if is_sel %}<span class="pill">Selected</span>{% endif %}
+          </td>
           <td>{{ a.visitor.full_name if a.visitor else '—' }}</td>
           <td>{{ a.department.name }}</td>
-          <td>{{ status_chip(a.display_status) }}</td>
+          <td>{{ status_chip(a.progress_status) }}</td>
           <td>
-            <div class="row-actions">
-              <a class="btn btn-secondary btn-sm" href="{{ url_for('company.appointments_list', view='list', status=status or None, department=department or None, q=q or None, page=page if page > 1 else None, selected=a.id) }}">Select</a>
-              <a class="btn btn-quiet btn-sm" href="{{ url_for('company.appointment_detail', appt_id=a.id) }}">Details</a>
+            <div class="row-actions action-pair">
+              <a class="btn btn-secondary btn-sm action-btn{% if is_sel %} is-selected{% endif %}" href="{{ url_for('company.appointments_list', view='list', status=status or None, department=department or None, appt_date=appt_date or None, q=q or None, page=page if page > 1 else None, selected=a.id) }}#selected-appointment-panel" aria-pressed="{{ 'true' if is_sel else 'false' }}">Select</a>
+              <a class="btn btn-secondary btn-sm action-btn" href="{{ url_for('company.appointment_detail', appt_id=a.id) }}">View details</a>
             </div>
           </td>
         </tr>
@@ -94,14 +108,28 @@
     </table></div>
 
     {% if selected_appt %}
-    <aside class="panel stack" aria-label="Selected appointment">
+    <aside id="selected-appointment-panel" class="panel stack" aria-label="Selected appointment">
       <div class="feature-card-head">
-        <strong class="num">{{ selected_appt.reference }}</strong>
-        {{ status_chip(selected_appt.display_status) }}
+        <div>
+          <span class="pill">Selected appointment</span>
+          <strong class="num">{{ selected_appt.reference }}</strong>
+        </div>
+        {{ status_chip(selected_appt.progress_status) }}
       </div>
       <h2>{{ selected_appt.visitor.full_name if selected_appt.visitor else 'Visitor' }}</h2>
-      <p class="muted">{{ selected_appt.department.name }} · {{ selected_appt.scheduled_date.isoformat() }} at {{ selected_appt.start_time.strftime('%H:%M') }} ({{ company.timezone }})</p>
+      <p class="muted">{{ selected_appt.department.name }} · {{ selected_appt.scheduled_date|fmt_slot_window(selected_appt.start_time, selected_appt.end_time, company.timezone) }}</p>
       <p>{{ selected_appt.purpose }}</p>
+      {% if selected_visit %}
+      <dl class="detail-list">
+        <dt>Checked in</dt><dd class="num">{{ when_local(selected_visit.checked_in_at) }}</dd>
+        {% if selected_visit.meeting_started_at %}
+        <dt>Meeting started</dt><dd class="num">{{ when_local(selected_visit.meeting_started_at) }}</dd>
+        {% endif %}
+        {% if selected_visit.checked_out_at %}
+        <dt>Checked out</dt><dd class="num">{{ when_local(selected_visit.checked_out_at) }}</dd>
+        {% endif %}
+      </dl>
+      {% endif %}
       {% if selected_appt.decision_reason %}
       <div class="alert alert-info">{{ selected_appt.decision_reason }}</div>
       {% endif %}
@@ -112,34 +140,34 @@
             {% if selected_appt.status == 'Pending' %}
             <form method="post" action="{{ url_for('company.appointment_approve', appt_id=selected_appt.id) }}">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-              <button class="btn btn-ok btn-sm" type="submit">Approve</button>
+              <button class="btn btn-ok btn-sm action-btn" type="submit">Approve</button>
             </form>
             {% endif %}
             {% if selected_appt.status in ('Pending', 'Reschedule Requested') %}
-            <a class="btn btn-no btn-sm" href="{{ url_for('company.appointment_reject', appt_id=selected_appt.id) }}">Reject</a>
+            <a class="btn btn-no btn-sm action-btn" href="{{ url_for('company.appointment_reject', appt_id=selected_appt.id) }}">Reject</a>
             {% endif %}
-            {% if selected_appt.status == 'Approved' %}
+            {% if selected_appt.status == 'Approved' and not selected_visit %}
             <form method="post" action="{{ url_for('company.appointment_not_attended', appt_id=selected_appt.id) }}" data-confirm="Mark {{ selected_appt.reference }} as Not Attended?">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-              <button class="btn btn-secondary btn-sm" type="submit">Mark Not Attended</button>
+              <button class="btn btn-secondary btn-sm action-btn" type="submit">Mark Not Attended</button>
             </form>
             {% endif %}
-            <a class="btn btn-secondary btn-sm" href="{{ url_for('company.appointment_detail', appt_id=selected_appt.id) }}">Full review</a>
+            <a class="btn btn-secondary btn-sm action-btn" href="{{ url_for('company.appointment_detail', appt_id=selected_appt.id) }}">Full review</a>
           </div>
-          {% if selected_appt.status in ('Pending', 'Approved') %}
+          {% if selected_appt.status in ('Pending', 'Approved') and not selected_visit %}
           <form method="post" action="{{ url_for('company.appointment_reschedule', appt_id=selected_appt.id) }}" class="stack" novalidate>
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <div class="field">
               <label for="aside-reschedule-reason">Request reschedule note</label>
               <input class="input" id="aside-reschedule-reason" name="reason" placeholder="Reason or suggested times" required>
             </div>
-            <div><button class="btn btn-secondary btn-sm" type="submit">Reschedule</button></div>
+            <div class="row-actions action-pair"><button class="btn btn-secondary btn-sm action-btn" type="submit">Reschedule</button></div>
           </form>
           {% endif %}
         </div>
       {% else %}
-        <p class="muted">Read-only oversight view. Receptionists approve, reschedule, or reject requests.</p>
-        <div><a class="btn btn-secondary btn-sm" href="{{ url_for('company.appointment_detail', appt_id=selected_appt.id) }}">View history &amp; details</a></div>
+        <p class="muted">Read-only oversight view. Receptionists manage approvals, check-in, and checkout.</p>
+        <div><a class="btn btn-secondary btn-sm action-btn" href="{{ url_for('company.appointment_detail', appt_id=selected_appt.id) }}">View details</a></div>
       {% endif %}
     </aside>
     {% endif %}
@@ -148,8 +176,8 @@
   {% if pages > 1 %}
   <nav class="row-actions" aria-label="Pages">
     <span class="muted">page {{ page }} of {{ pages }} ({{ total }} total)</span>
-    {% if page > 1 %}<a class="btn btn-secondary btn-sm" href="{{ url_for('company.appointments_list', view='list', q=q or None, department=department or None, status=status or None, page=page - 1) }}">Previous</a>{% endif %}
-    {% if page < pages %}<a class="btn btn-secondary btn-sm" href="{{ url_for('company.appointments_list', view='list', q=q or None, department=department or None, status=status or None, page=page + 1) }}">Next</a>{% endif %}
+    {% if page > 1 %}<a class="btn btn-secondary btn-sm" href="{{ url_for('company.appointments_list', view='list', q=q or None, department=department or None, status=status or None, appt_date=appt_date or None, page=page - 1) }}">Previous</a>{% endif %}
+    {% if page < pages %}<a class="btn btn-secondary btn-sm" href="{{ url_for('company.appointments_list', view='list', q=q or None, department=department or None, status=status or None, appt_date=appt_date or None, page=page + 1) }}">Next</a>{% endif %}
   </nav>
   {% endif %}
   {% elif filtered %}

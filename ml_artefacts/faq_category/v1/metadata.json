@@ -1,0 +1,245 @@
+{
+  "task": "faq_category",
+  "display_name": "FAQ category classification",
+  "description": "Categorises questions into 8 Hostly FAQ domains alongside retrieval.",
+  "advisory_note": "Advisory categorisation only; never bypasses tenant or knowledge visibility rules.",
+  "algorithm": "LinearSVC",
+  "version": "v1",
+  "trained_at": "2026-12-22T08:38:18.563029+00:00",
+  "dataset_source": "synthetic_hostly_curated_v1",
+  "dataset_version": "1.0",
+  "is_synthetic": true,
+  "dataset_size": 144,
+  "class_labels": [
+    "Appointments",
+    "Company information",
+    "Departments",
+    "Working hours",
+    "Recruitment",
+    "Reception",
+    "Visitor guidance",
+    "General information"
+  ],
+  "class_distribution": {
+    "Appointments": 18,
+    "Company information": 18,
+    "Departments": 18,
+    "Working hours": 18,
+    "Recruitment": 18,
+    "Reception": 18,
+    "Visitor guidance": 18,
+    "General information": 18
+  },
+  "split": {
+    "train_size": 115,
+    "test_size": 29,
+    "test_ratio": 0.2,
+    "stratified": true,
+    "random_seed": 42
+  },
+  "cv_method": "5-fold StratifiedKFold on training split (macro averaging)",
+  "cv_comparison": {
+    "LogisticRegression": {
+      "accuracy_mean": 0.5043,
+      "accuracy_std": 0.0806,
+      "precision_macro_mean": 0.5504,
+      "recall_macro_mean": 0.5,
+      "f1_macro_mean": 0.4896,
+      "f1_macro_std": 0.0778,
+      "f1_weighted_mean": 0.4971
+    },
+    "MultinomialNB": {
+      "accuracy_mean": 0.487,
+      "accuracy_std": 0.0748,
+      "precision_macro_mean": 0.5268,
+      "recall_macro_mean": 0.4792,
+      "f1_macro_mean": 0.4629,
+      "f1_macro_std": 0.0824,
+      "f1_weighted_mean": 0.4699
+    },
+    "LinearSVC": {
+      "accuracy_mean": 0.5739,
+      "accuracy_std": 0.0748,
+      "precision_macro_mean": 0.5986,
+      "recall_macro_mean": 0.5667,
+      "f1_macro_mean": 0.5571,
+      "f1_macro_std": 0.0904,
+      "f1_weighted_mean": 0.5652
+    }
+  },
+  "held_out_metrics": {
+    "averaging": "macro (primary multiclass metric; equal weight per class) and weighted",
+    "accuracy": 0.5862,
+    "precision_macro": 0.5938,
+    "recall_macro": 0.5625,
+    "f1_macro": 0.5568,
+    "precision_weighted": 0.6149,
+    "recall_weighted": 0.5862,
+    "f1_weighted": 0.5777
+  },
+  "classification_report": {
+    "Appointments": {
+      "precision": 0.5,
+      "recall": 0.3333333333333333,
+      "f1-score": 0.4,
+      "support": 3.0
+    },
+    "Company information": {
+      "precision": 0.3333333333333333,
+      "recall": 0.3333333333333333,
+      "f1-score": 0.3333333333333333,
+      "support": 3.0
+    },
+    "Departments": {
+      "precision": 0.75,
+      "recall": 0.75,
+      "f1-score": 0.75,
+      "support": 4.0
+    },
+    "Working hours": {
+      "precision": 1.0,
+      "recall": 0.5,
+      "f1-score": 0.6666666666666666,
+      "support": 4.0
+    },
+    "Recruitment": {
+      "precision": 0.3333333333333333,
+      "recall": 0.3333333333333333,
+      "f1-score": 0.3333333333333333,
+      "support": 3.0
+    },
+    "Reception": {
+      "precision": 0.5,
+      "recall": 0.75,
+      "f1-score": 0.6,
+      "support": 4.0
+    },
+    "Visitor guidance": {
+      "precision": 0.6666666666666666,
+      "recall": 0.5,
+      "f1-score": 0.5714285714285714,
+      "support": 4.0
+    },
+    "General information": {
+      "precision": 0.6666666666666666,
+      "recall": 1.0,
+      "f1-score": 0.8,
+      "support": 4.0
+    },
+    "accuracy": 0.5862068965517241,
+    "macro avg": {
+      "precision": 0.59375,
+      "recall": 0.5625,
+      "f1-score": 0.556845238095238,
+      "support": 29.0
+    },
+    "weighted avg": {
+      "precision": 0.6149425287356322,
+      "recall": 0.5862068965517241,
+      "f1-score": 0.5776683087027915,
+      "support": 29.0
+    }
+  },
+  "confusion_matrix": {
+    "labels": [
+      "Appointments",
+      "Company information",
+      "Departments",
+      "Working hours",
+      "Recruitment",
+      "Reception",
+      "Visitor guidance",
+      "General information"
+    ],
+    "matrix": [
+      [
+        1,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        1
+      ],
+      [
+        0,
+        1,
+        1,
+        0,
+        1,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        3,
+        0,
+        0,
+        1,
+        0,
+        0
+      ],
+      [
+        1,
+        1,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        1,
+        0,
+        0,
+        1,
+        0,
+        1,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        3,
+        0,
+        1
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        2,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        4
+      ]
+    ]
+  },
+  "limitations": [
+    "Curated synthetic English FAQ prompts only.",
+    "Advisory categorization never relaxes tenant isolation, visibility rules, or audience permissions."
+  ],
+  "language_coverage": [
+    "en"
+  ],
+  "sha256": "e0a6a89220849b3d56556770db116582a39610c30098af221f88518240bdd621"
+}

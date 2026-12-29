@@ -87,8 +87,14 @@ def staff_context(company_id, staff_user_id):
         getattr(g, "tenant_id", None),
         getattr(g, "platform_access", False),
         getattr(g, "staff_user_id", None),
+        getattr(g, "platform_manager_id", None),
     )
-    g.tenant_id, g.platform_access, g.staff_user_id = company_id, False, staff_user_id
+    g.tenant_id, g.platform_access, g.staff_user_id, g.platform_manager_id = (
+        company_id,
+        False,
+        staff_user_id,
+        None,
+    )
     _apply_now()
     try:
         yield
@@ -96,7 +102,7 @@ def staff_context(company_id, staff_user_id):
         db.session.rollback()
         raise
     finally:
-        g.tenant_id, g.platform_access, g.staff_user_id = previous
+        g.tenant_id, g.platform_access, g.staff_user_id, g.platform_manager_id = previous
         _apply_now()
 
 

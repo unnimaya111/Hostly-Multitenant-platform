@@ -3,9 +3,14 @@
 {% block title %}Profile &amp; security | {{ config.PRODUCT_NAME }}{% endblock %}
 {% block content %}
 <div class="stack">
-  <div>
-    <h1>Profile &amp; password security</h1>
-    <p class="muted">Manage your personal details and password for your global visitor account.</p>
+  <div class="section-head">
+    <div>
+      <h1>Profile &amp; password security</h1>
+      <p class="muted">Manage your personal details and password for your global visitor account.</p>
+    </div>
+    <div class="row-actions">
+      <a class="btn btn-secondary btn-sm" href="{{ url_for('visitor.dashboard') }}">Back to dashboard</a>
+    </div>
   </div>
   {{ flash_messages() }}
 

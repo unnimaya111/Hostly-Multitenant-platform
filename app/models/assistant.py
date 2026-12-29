@@ -260,3 +260,73 @@ class AssistantUsage(UUIDMixin, TimestampMixin, db.Model):
             name="ck_assistant_usage_non_neg",
         ),
     )
+
+
+class ActionConfirmationStatus(str, enum.Enum):
+    PENDING = "pending"
+    CONFIRMED = "confirmed"
+    CANCELLED = "cancelled"
+    EXPIRED = "expired"
+
+
+class AssistantActionConfirmation(UUIDMixin, TimestampMixin, db.Model):
+    """Persistent single-use confirmation token for visitor AI assistant mutating actions."""
+
+    __tablename__ = "assistant_action_confirmations"
+
+    scope: Mapped[str] = mapped_column(String(20), nullable=False, default=AssistantScope.VISITOR.value)
+    visitor_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("visitors.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    company_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("companies.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    conversation_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("assistant_conversations.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    appointment_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True, index=True)
+    result_appointment_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("appointments.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    action_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
+    target_state_hash: Mapped[str] = mapped_column(String(128), nullable=False)
+    summary_title: Mapped[str] = mapped_column(String(160), nullable=False)
+    payload_json: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default=ActionConfirmationStatus.PENDING.value, index=True
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["company_id", "appointment_id"],
+            ["appointments.company_id", "appointments.id"],
+            name="fk_action_conf_appointment",
+            ondelete="CASCADE",
+        ),
+        CheckConstraint("scope = 'visitor'", name="ck_action_conf_scope"),
+        CheckConstraint(
+            "action_name IN ('request_appointment', 'reschedule_appointment', 'cancel_appointment')",
+            name="ck_action_conf_action_name",
+        ),
+        CheckConstraint(
+            check_in("status", ActionConfirmationStatus),
+            name="ck_action_conf_status",
+        ),
+        CheckConstraint(
+            "(status = 'pending' AND resolved_at IS NULL) OR "
+            "(status != 'pending' AND resolved_at IS NOT NULL)",
+            name="ck_action_conf_resolved_pair",
+        ),
+        CheckConstraint(
+            "(action_name = 'request_appointment' AND appointment_id IS NULL) OR "
+            "(action_name IN ('reschedule_appointment', 'cancel_appointment') AND appointment_id IS NOT NULL)",
+            name="ck_action_conf_target_appt",
+        ),
+        CheckConstraint(
+            "expires_at > created_at",
+            name="ck_action_conf_expiry_after_create",
+        ),
+    )

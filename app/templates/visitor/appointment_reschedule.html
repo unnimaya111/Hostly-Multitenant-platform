@@ -6,7 +6,7 @@
   <div class="section-head">
     <div>
       <h1>Reschedule {{ appt.reference }}</h1>
-      <p class="muted">{{ company.display_name }} · Current: {{ appt.scheduled_date.isoformat() }} at {{ appt.start_time.strftime('%H:%M') }} ({{ company.timezone }})</p>
+      <p class="muted">{{ company.display_name }} · Current: {{ appt.scheduled_date|fmt_slot_window(appt.start_time, appt.end_time, company.timezone) }}</p>
     </div>
     {{ status_chip(appt.display_status) }}
   </div>
@@ -16,6 +16,7 @@
     {% if appt.decision_reason %}
     <div class="alert alert-info"><strong>Note from reception:</strong> {{ appt.decision_reason }}</div>
     {% endif %}
+    <p class="muted">All times shown in <strong>{{ tz_short }}</strong>.</p>
     {% if errors.get('_form') %}<div class="alert alert-error" role="alert">{{ errors.get('_form') }}</div>{% endif %}
 
     <form
@@ -24,6 +25,7 @@
       class="stack"
       data-booking-form
       data-slots-url="{{ url_for('visitor.company_slots', slug=company.slug) }}"
+      data-tz-short="{{ tz_short }}"
       novalidate
     >
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -37,16 +39,41 @@
         {% if errors.get('scheduled_date') %}<span class="error" id="scheduled_date-error">{{ errors.get('scheduled_date') }}</span>{% endif %}
       </div>
 
-      <div class="row-actions">
-        <button class="btn btn-secondary btn-sm" type="submit" name="intent" value="check_slots">Check available slots</button>
-        <span class="muted" data-slot-status>{% if slot_msg %}{{ slot_msg }}{% else %}{{ slots|length }} time slot(s) available.{% endif %}</span>
+      <div class="alert alert-info" role="status" data-closed-banner{% if not is_closed_day %} hidden{% endif %}>
+        <span data-closed-text>{{ slot_msg or '' }}</span>
+        {% if is_closed_day and next_open_date %}
+        <div class="next-open-row">
+          <span>Next open day: <strong class="num">{{ next_open_label }}</strong></span>
+          <button class="btn btn-secondary btn-sm" type="button" data-use-next-date="{{ next_open_date }}">Use {{ next_open_label }}</button>
+        </div>
+        {% endif %}
       </div>
 
-      {{ select_field('New time slot', 'slot_time', slot_options, selected_slot, error=errors.get('slot_time', ''), required=True) }}
+      <div class="row-actions" data-slots-check-row{% if is_closed_day %} hidden{% endif %}>
+        <button class="btn btn-secondary btn-sm" type="submit" name="intent" value="check_slots">Check available times</button>
+        <span class="muted" data-slot-status>{% if slot_msg %}{{ slot_msg }}{% else %}{{ slot_chips|length }} start time{{ '' if slot_chips|length == 1 else 's' }} available ({{ tz_short }}).{% endif %}</span>
+      </div>
 
-      <div class="row-actions">
-        <button class="btn btn-primary" type="submit" name="intent" value="submit">Submit rescheduled slot</button>
-        <a class="btn btn-secondary" href="{{ url_for('visitor.appointment_detail', appt_id=appt.id) }}">Cancel</a>
+      <div class="field" data-slot-field-wrap{% if is_closed_day %} hidden{% endif %}>
+        <span class="label-text">New start time ({{ tz_short }})</span>
+        <div class="slot-chips-grid" data-slot-chips role="radiogroup" aria-label="Available start times">
+          {% for sc in slot_chips %}
+          <label class="slot-chip{% if sc.value == selected_slot %} is-selected{% endif %}">
+            <input type="radio" name="slot_time" value="{{ sc.value }}"{% if sc.value == selected_slot %} checked{% endif %}>
+            <span class="num">{{ sc.label }}</span>
+          </label>
+          {% endfor %}
+        </div>
+        <div class="next-open-row" data-no-slots-suggestion{% if is_closed_day or slot_chips or not next_open_date %} hidden{% endif %}>
+          <span>Next open day: <strong class="num" data-next-open-label>{{ next_open_label or '' }}</strong></span>
+          <button class="btn btn-secondary btn-sm" type="button" data-use-next-date="{{ next_open_date or '' }}">Use {{ next_open_label or 'next open day' }}</button>
+        </div>
+        {% if errors.get('slot_time') %}<span class="error" id="slot_time-error">{{ errors.get('slot_time') }}</span>{% endif %}
+      </div>
+
+      <div class="row-actions action-pair">
+        <button class="btn btn-primary btn-sm action-btn" type="submit" name="intent" value="submit">Submit rescheduled time</button>
+        <a class="btn btn-secondary btn-sm action-btn" href="{{ url_for('visitor.appointment_detail', appt_id=appt.id) }}">Cancel</a>
       </div>
     </form>
   </section>

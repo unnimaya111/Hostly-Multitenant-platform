@@ -3,25 +3,57 @@
 {% block title %}Companies | {{ config.PRODUCT_NAME }}{% endblock %}
 {% block content %}
 <div class="stack">
-  <h1>Companies</h1>
+  <div class="section-head">
+    <div>
+      <h1>Companies</h1>
+      <p class="muted">Registered companies, onboarding approval states, and activation status across {{ config.PRODUCT_NAME }}.</p>
+    </div>
+    <a class="btn btn-secondary btn-sm" href="{{ url_for('platform.applications') }}">Onboarding applications</a>
+  </div>
   {{ flash_messages() }}
 
-  <form class="filter-bar" method="get" action="{{ url_for('platform.companies') }}">
+  {% if summary is defined %}
+  <div class="row-actions" aria-label="Company status totals">
+    <span class="pill pill-platform num">Total: {{ summary.total_companies }}</span>
+    <span class="chip chip-approved num">Active: {{ summary.active_companies }}</span>
+    <span class="chip chip-cancelled num">Inactive: {{ summary.inactive_companies }}</span>
+    <span class="chip chip-rejected num">Suspended: {{ summary.suspended_companies }}</span>
+  </div>
+  {% endif %}
+
+  <form class="filter-bar" method="get" action="{{ url_for('platform.companies') }}" role="search">
+    <div class="field field-grow">
+      <label for="platform-co-q">Search companies</label>
+      <input class="input" id="platform-co-q" name="q" type="search" value="{{ q or '' }}" placeholder="Display name, legal name, or company code" maxlength="100">
+    </div>
     {{ select_field('Status', 'status', status_options, status) }}
+    {{ select_field('Approval', 'approval', approval_options, approval) }}
     <button class="btn btn-secondary" type="submit">Filter</button>
-    {% if status != 'all' %}<a class="btn btn-quiet" href="{{ url_for('platform.companies') }}">Clear</a>{% endif %}
+    {% if filtered %}<a class="btn btn-quiet" href="{{ url_for('platform.companies') }}">Clear</a>{% endif %}
   </form>
 
   {% if rows %}
   <div class="table-wrap"><table class="table">
-    <thead><tr><th>Company</th><th>Address</th><th>Status</th><th>Activated</th><th>Action</th></tr></thead>
+    <thead><tr><th>Company</th><th>Code</th><th>Registered</th><th>Approval</th><th>Activation</th><th>Activated</th><th>Action</th></tr></thead>
     <tbody>
     {% for c in rows %}
       <tr>
-        <td><a href="{{ url_for('platform.company_detail', company_id=c.id) }}"><strong>{{ c.display_name }}</strong></a><br><span class="muted">{{ c.legal_name }}</span></td>
+        <td>
+          <a href="{{ url_for('platform.company_detail', company_id=c.id) }}"><strong>{{ c.display_name }}</strong></a>
+          {% if c.legal_name != c.display_name %}<br><span class="muted">{{ c.legal_name }}</span>{% endif %}
+          {% if c.application %}<br><span class="hint">{{ c.application.city }}{% if c.application.country %}, {{ c.application.country }}{% endif %}{% if c.application.industry %} · {{ c.application.industry }}{% endif %}</span>{% endif %}
+        </td>
         <td><code>/c/{{ c.slug }}</code></td>
+        <td class="num">{{ when(c.created_at) }}</td>
+        <td>
+          {% if c.application %}
+            <a href="{{ url_for('platform.application_detail', application_id=c.application.id) }}">
+              <span class="chip chip-{{ 'approved' if c.application.status == 'approved' else ('rejected' if c.application.status == 'rejected' else ('cancelled' if c.application.status == 'cancelled' else 'pending')) }}">{{ status_labels.get(c.application.status, c.application.status) }}</span>
+            </a>
+          {% else %}—{% endif %}
+        </td>
         <td><span class="chip chip-{{ 'approved' if c.status == 'active' else ('rejected' if c.status == 'suspended' else 'cancelled') }}">{{ c.status.title() }}</span></td>
-        <td>{{ when(c.activated_at) }}</td>
+        <td class="num">{{ when(c.activated_at) }}</td>
         <td><a class="btn btn-secondary btn-sm" href="{{ url_for('platform.company_detail', company_id=c.id) }}">Manage</a></td>
       </tr>
     {% endfor %}
@@ -31,13 +63,13 @@
   <nav class="pagination" aria-label="Companies pages">
     <span class="muted">Page {{ page }} of {{ pages }} ({{ total }} total)</span>
     <div class="row-actions">
-      {% if page > 1 %}<a class="btn btn-secondary btn-sm" href="{{ url_for('platform.companies', status=status, page=page - 1) }}">Previous</a>{% endif %}
-      {% if page < pages %}<a class="btn btn-secondary btn-sm" href="{{ url_for('platform.companies', status=status, page=page + 1) }}">Next</a>{% endif %}
+      {% if page > 1 %}<a class="btn btn-secondary btn-sm" href="{{ url_for('platform.companies', q=q or None, status=status if status != 'all' else None, approval=approval if approval != 'all' else None, page=page - 1) }}">Previous</a>{% endif %}
+      {% if page < pages %}<a class="btn btn-secondary btn-sm" href="{{ url_for('platform.companies', q=q or None, status=status if status != 'all' else None, approval=approval if approval != 'all' else None, page=page + 1) }}">Next</a>{% endif %}
     </div>
   </nav>
   {% endif %}
   {% else %}
-  <div class="panel">{{ empty_state('No companies found', 'Companies appear here once registered or approved.') }}</div>
+  <div class="panel">{{ empty_state('No companies found', 'Try adjusting your search query or filters.') }}</div>
   {% endif %}
 </div>
 {% endblock %}

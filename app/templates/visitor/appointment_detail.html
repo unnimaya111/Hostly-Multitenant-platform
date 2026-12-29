@@ -1,93 +1,60 @@
 {% extends "layouts/workspace.html" %}
 {% from "components/macros.html" import flash_messages, status_chip %}
-{% block title %}{{ appt.reference }} | {{ config.PRODUCT_NAME }}{% endblock %}
+{% block title %}Visit details | {{ config.PRODUCT_NAME }}{% endblock %}
 {% block content %}
 <div class="stack">
   <div class="section-head">
-    <div>
-      <h1>Appointment {{ appt.reference }}</h1>
-      <p class="muted">{{ appt.company.display_name }} · {{ appt.department.name }}</p>
-    </div>
-    {{ status_chip(appt.display_status) }}
+    <h1>Visit details</h1>
   </div>
   {{ flash_messages() }}
 
   <div class="g g-2">
     <section class="panel stack" aria-labelledby="appt-summary-title">
-      <h2 id="appt-summary-title">Visit details</h2>
+      <h2 id="appt-summary-title" class="sr-only">Visit details</h2>
       <dl class="detail-list">
         <dt>Company</dt><dd>{{ appt.company.display_name }}</dd>
-        <dt>Department</dt><dd>{{ appt.department.name }}</dd>
-        <dt>Date &amp; time</dt><dd class="num">{{ appt.scheduled_date.isoformat() }}, {{ appt.start_time.strftime('%H:%M') }} – {{ appt.end_time.strftime('%H:%M') }} ({{ appt.company.timezone }})</dd>
+        <dt>Department</dt><dd>{{ appt.department_name }}</dd>
+        <dt>Date &amp; time</dt><dd class="num">{{ appt.scheduled_date|fmt_slot_window(appt.start_time, appt.end_time, appt.company.timezone) }}</dd>
         <dt>Purpose</dt><dd>{{ appt.purpose }}</dd>
         {% if appt.status == 'Pending' and appt.expires_at %}
-        <dt>Pending expires</dt><dd class="num">{{ when_local(appt.expires_at, appt.company.timezone) }} ({{ appt.company.timezone }})</dd>
+        <dt>Pending until</dt><dd class="num">{{ appt.expires_at|fmt_friendly_dt(appt.company.timezone) }}</dd>
         {% endif %}
         {% if appt.decision_reason %}
-        <dt>Note / reason</dt><dd>{{ appt.decision_reason }}</dd>
+        <dt>Note</dt><dd>{{ appt.decision_reason }}</dd>
         {% endif %}
       </dl>
 
-      {% if can_modify %}
-      <div class="row-actions">
-        <a class="btn btn-primary" href="{{ url_for('visitor.appointment_reschedule', appt_id=appt.id) }}">Reschedule</a>
+      <div class="row-actions action-pair action-triple">
+        {% if can_modify %}
+        <a class="btn btn-primary action-btn" href="{{ url_for('visitor.appointment_reschedule', appt_id=appt.id) }}">Reschedule</a>
         <form method="post" action="{{ url_for('visitor.appointment_cancel', appt_id=appt.id) }}" data-confirm="Cancel appointment {{ appt.reference }}?">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <button class="btn btn-no" type="submit">Cancel appointment</button>
+          <button class="btn btn-no action-btn" type="submit">Cancel appointment</button>
         </form>
+        {% endif %}
+        <a class="btn btn-secondary action-btn" href="{{ url_for('visitor.dashboard') }}">Back to dashboard</a>
       </div>
-      {% endif %}
-      <div><a class="btn btn-secondary btn-sm" href="{{ url_for('visitor.dashboard', tab='appointments') }}">Back to dashboard</a></div>
     </section>
 
     <section class="panel stack" aria-labelledby="appt-arrival-title">
       <div class="feature-card-head">
-        <h2 id="appt-arrival-title">Arrival Information</h2>
+        <h2 id="appt-arrival-title" class="card-title">Arrival information</h2>
         {{ status_chip(appt.display_status) }}
       </div>
       <div class="token-box">
         <span>Appointment reference</span>
         <code class="ref-code-text num">{{ appt.reference }}</code>
-        <span class="hint">Date &amp; time: <strong class="num">{{ appt.scheduled_date.isoformat() }}, {{ appt.start_time.strftime('%H:%M') }} – {{ appt.end_time.strftime('%H:%M') }}</strong> ({{ appt.company.timezone }})</span>
       </div>
-      {% if appt.status == 'Approved' and not visit %}
-        <p class="muted">Present reference <strong class="num">{{ appt.reference }}</strong> at {{ appt.company.display_name }} reception when you arrive for manual lookup and check-in.</p>
-      {% elif appt.status == 'Pending' %}
-        <p class="muted">Waiting for reception approval. Present reference <strong class="num">{{ appt.reference }}</strong> at reception once approved.</p>
-      {% elif appt.status == 'Reschedule Requested' %}
-        <p class="muted">Reception requested another time slot. Reschedule before arriving at {{ appt.company.display_name }}.</p>
-      {% endif %}
-
       {% if visit %}
-      <h3>Reception visit progress</h3>
-      <dl class="detail-list">
-        <dt>Visit status</dt><dd>{{ status_chip(visit.status_label) }}</dd>
-        <dt>Checked in</dt><dd class="num">{{ when_local(visit.checked_in_at, appt.company.timezone) }}</dd>
-        {% if visit.meeting_started_at %}
-        <dt>Meeting started</dt><dd class="num">{{ when_local(visit.meeting_started_at, appt.company.timezone) }}</dd>
-        {% endif %}
-        {% if visit.checked_out_at %}
-        <dt>Checked out</dt><dd class="num">{{ when_local(visit.checked_out_at, appt.company.timezone) }}</dd>
-        {% endif %}
-      </dl>
+        <p class="muted"><strong>{{ visit.status_label }}</strong> · Checked in on <span class="num">{{ when_local(visit.checked_in_at, appt.company.timezone) }}</span>.</p>
+      {% elif appt.status == 'Approved' %}
+        <p class="muted">Show this reference at reception when you arrive for check-in.</p>
+      {% elif appt.status == 'Pending' %}
+        <p class="muted">Waiting for reception approval. Show this reference at reception once approved.</p>
+      {% elif appt.status == 'Reschedule Requested' %}
+        <p class="muted">Reception requested another time slot. Choose a new time before arriving.</p>
       {% endif %}
     </section>
   </div>
-
-  <section class="panel stack" aria-labelledby="appt-history-title">
-    <h2 id="appt-history-title">Status history</h2>
-    <div class="table-wrap"><table class="table">
-      <thead><tr><th>When</th><th>Status</th><th>Note</th></tr></thead>
-      <tbody>
-      {% for h in appt.history %}
-        <tr>
-          <td class="num">{{ when_local(h.created_at, appt.company.timezone) }}</td>
-          <td>{{ status_chip(h.to_status) }}</td>
-          <td>{{ h.note or '—' }}</td>
-        </tr>
-      {% endfor %}
-      </tbody>
-    </table></div>
-  </section>
 </div>
 {% endblock %}

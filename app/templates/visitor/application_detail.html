@@ -31,7 +31,56 @@
         {% if application.cover_note %}
         <dt>Cover note</dt><dd>{{ application.cover_note }}</dd>
         {% endif %}
+        {% if application.offer_message %}
+        <dt>Selection / offer message</dt><dd>{{ application.offer_message }}</dd>
+        {% endif %}
+        {% if application.offer_sent_at %}
+        <dt>Offer sent</dt><dd class="num">{{ when_local(application.offer_sent_at) }}</dd>
+        {% endif %}
+        {% if application.offer_responded_at %}
+        <dt>Offer responded</dt><dd class="num">{{ when_local(application.offer_responded_at) }}</dd>
+        {% endif %}
+        {% if application.hired_at %}
+        <dt>Hired</dt><dd class="num">{{ when_local(application.hired_at) }}{% if application.hired_department %} · {{ application.hired_department.name }}{% endif %}</dd>
+        {% endif %}
       </dl>
+
+      {% if application.status == 'Offer sent' %}
+      <div class="panel pastel-mint stack" role="region" aria-label="Respond to offer">
+        <h3>Respond to selection offer</h3>
+        <p class="muted">You have received an offer for <strong>{{ application.target_title }}</strong> at {{ application.company.display_name }}. Accepting completes your hiring automatically in the company directory.</p>
+        {% if application.offer_message %}
+        <div class="alert alert-info"><strong>Offer message:</strong> {{ application.offer_message }}</div>
+        {% endif %}
+        {% if offer_error %}
+        <div class="alert alert-error" role="alert">{{ offer_error }}</div>
+        {% endif %}
+        <div class="row-actions action-pair">
+          <form method="post" action="{{ url_for('visitor.application_offer_response', application_id=application.id) }}" data-confirm="Accept this selection offer from {{ application.company.display_name }}? Your hiring will be completed automatically." novalidate>
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="decision" value="accept">
+            <button class="btn btn-ok btn-sm action-btn" type="submit">Accept offer</button>
+          </form>
+          <form method="post" action="{{ url_for('visitor.application_offer_response', application_id=application.id) }}" data-confirm="Reject this selection offer from {{ application.company.display_name }}? This closes the application." novalidate>
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="decision" value="decline">
+            <button class="btn btn-no btn-sm action-btn" type="submit">Reject offer</button>
+          </form>
+        </div>
+      </div>
+      {% elif application.status == 'Offer accepted' %}
+      {% if offer_error %}<div class="alert alert-error" role="alert">{{ offer_error }}</div>{% endif %}
+      <div class="alert alert-info">You accepted this offer.</div>
+      {% elif application.status == 'Offer declined' %}
+      {% if offer_error %}<div class="alert alert-error" role="alert">{{ offer_error }}</div>{% endif %}
+      <div class="alert alert-warning">You rejected this offer. This application is now closed.</div>
+      {% elif application.status == 'Hired' %}
+      {% if offer_error %}<div class="alert alert-error" role="alert">{{ offer_error }}</div>{% endif %}
+      <div class="alert alert-success">Offer accepted &amp; hired{% if application.hired_department %} in <strong>{{ application.hired_department.name }}</strong>{% endif %}.</div>
+      {% else %}
+      {% if offer_error %}<div class="alert alert-error" role="alert">{{ offer_error }}</div>{% endif %}
+      {% endif %}
+
       <div><a class="btn btn-secondary btn-sm" href="{{ url_for('visitor.dashboard', tab='applications') }}">Back to job applications</a></div>
     </section>
 

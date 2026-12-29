@@ -1,11 +1,21 @@
 {% extends "layouts/base.html" %}
-{% from "components/macros.html" import brand %}
+{% from "components/macros.html" import brand, history_nav %}
 {# Shared shell for Platform Manager, Company Admin and Receptionist. Set `nav_items` and `active` in the route. #}
 {% block body_class %}{{ shell_class|default('') }}{% endblock %}
 {% block body %}
+{% set ns_top = namespace(title=topbar_title|default(page_title|default('', true), true)) %}
+{% if not ns_top.title %}
+  {% for item in nav_items|default([]) %}
+    {% if item.key == active and not ns_top.title %}
+      {% set ns_top.title = item.label %}
+    {% endif %}
+  {% endfor %}
+{% endif %}
+{% if not ns_top.title %}{% set ns_top.title = company_name|default(config.PRODUCT_NAME, true) %}{% endif %}
+{% set bell = bell_ctx|default({'unread_count': 0, 'items': [], 'can_mark_read': False, 'mark_all_url': None, 'next_url': None}) %}
 <div class="shell">
   <aside class="sidebar">
-    <div class="row">
+    <div class="row sidebar-head">
       {{ brand() }}
       <button class="btn btn-secondary menu" type="button" aria-expanded="false" aria-controls="workspace-nav">Menu</button>
     </div>
@@ -16,7 +26,11 @@
           <p class="sidebar-group">{{ item.group }}</p>
           {% set ns.last_group = item.group %}
         {% endif %}
+        {% if item.action|default('') == 'open_assistant' %}
+        <a href="{{ item.href }}" data-open-assistant>{{ item.label }}</a>
+        {% else %}
         <a href="{{ item.href }}"{% if item.key == active %} aria-current="page"{% endif %}>{{ item.label }}</a>
+        {% endif %}
       {% endfor %}
     </nav>
     {% if logout_url is defined %}
@@ -29,6 +43,99 @@
     </div>
     {% endif %}
   </aside>
-  <main id="main" class="workspace-main">{% block content %}{% endblock %}</main>
+  <div class="workspace-body">
+    <header class="workspace-topbar" aria-label="Workspace top bar">
+      <div class="workspace-topbar-left">
+        {{ history_nav() }}
+        <span class="workspace-topbar-title">{{ ns_top.title }}</span>
+        {% if company_name is defined and company_name %}
+        <span class="workspace-topbar-company muted">{{ company_name }}</span>
+        {% endif %}
+      </div>
+      <div class="workspace-topbar-actions">
+        <div class="notif-bell-wrap">
+          <button
+            class="btn btn-secondary notif-bell-btn"
+            id="notif-bell-btn"
+            type="button"
+            aria-haspopup="dialog"
+            aria-expanded="false"
+            aria-controls="notif-bell-panel"
+            aria-label="Notifications{% if bell.unread_count %} ({{ bell.unread_count }} unread){% else %} (no unread notifications){% endif %}"
+          >
+            <svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/>
+              <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
+            </svg>
+            {% if bell.unread_count %}
+            <span class="notif-bell-badge num" aria-hidden="true">{{ bell.unread_count }}</span>
+            {% endif %}
+          </button>
+          <section class="panel notif-bell-panel" id="notif-bell-panel" role="dialog" aria-label="Notifications" hidden>
+            <div class="notif-bell-head">
+              <strong>Notifications</strong>
+              {% if bell.can_mark_read and bell.mark_all_url and bell.unread_count %}
+              <form method="post" action="{{ bell.mark_all_url }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                {% if bell.next_url %}<input type="hidden" name="next" value="{{ bell.next_url }}">{% endif %}
+                <button class="btn btn-secondary btn-sm" type="submit">Mark all as read</button>
+              </form>
+              {% endif %}
+            </div>
+            {% if bell['items'] %}
+            <ul class="notif-bell-list">
+              {% for n in bell['items'] %}
+              <li class="notif-bell-item{% if not n.is_read %} is-unread{% endif %}"{% if n.thread_id %} data-msg-thread="{{ n.thread_id }}"{% endif %}>
+                <div class="notif-bell-item-head">
+                  <strong>{{ n.title }}</strong>
+                  <span class="pill">{{ 'Unread' if not n.is_read else 'Read' }}</span>
+                </div>
+                <p>{{ n.message }}</p>
+                <div class="notif-bell-item-foot">
+                  <span class="hint num">{{ n.created_label }}</span>
+                  <div class="row-actions">
+                    {% if n.href %}
+                    <a class="btn btn-secondary btn-sm" href="{{ n.href }}">Open</a>
+                    {% endif %}
+                    {% if bell.can_mark_read and not n.is_read and n.mark_read_url %}
+                    <form method="post" action="{{ n.mark_read_url }}">
+                      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                      {% if bell.next_url %}<input type="hidden" name="next" value="{{ bell.next_url }}">{% endif %}
+                      <button class="btn btn-quiet btn-sm" type="submit">Mark read</button>
+                    </form>
+                    {% endif %}
+                  </div>
+                </div>
+              </li>
+              {% endfor %}
+            </ul>
+            {% else %}
+            <div class="notif-bell-empty muted">You are all caught up.</div>
+            {% endif %}
+          </section>
+        </div>
+        {% if user_name is defined %}
+        {% if account_url|default('') %}
+        <a class="workspace-user-pill" href="{{ account_url }}" aria-label="Signed in account settings" title="Account &amp; security">
+          <span class="workspace-user-avatar" aria-hidden="true">{{ user_name[:1]|upper }}</span>
+          <span class="workspace-user-meta">
+            <strong>{{ user_name }}</strong>
+            <span>{{ user_role|default('Member', true) }}</span>
+          </span>
+        </a>
+        {% else %}
+        <div class="workspace-user-pill" aria-label="Signed in account">
+          <span class="workspace-user-avatar" aria-hidden="true">{{ user_name[:1]|upper }}</span>
+          <span class="workspace-user-meta">
+            <strong>{{ user_name }}</strong>
+            <span>{{ user_role|default('Member', true) }}</span>
+          </span>
+        </div>
+        {% endif %}
+        {% endif %}
+      </div>
+    </header>
+    <main id="main" class="workspace-main">{% block content %}{% endblock %}</main>
+  </div>
 </div>
 {% endblock %}

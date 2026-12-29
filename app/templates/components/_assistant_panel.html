@@ -1,7 +1,16 @@
-<button class="ha-fab" id="ha-fab" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="ha-panel">
-  <span class="ha-fab-mark" aria-hidden="true">AI</span>
+<button class="ha-fab{{ ' has-unread' if assistant_ctx.unread_messages_count else '' }}" id="ha-fab" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="ha-panel">
+  <span class="ha-fab-emblem" aria-hidden="true">
+    <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+      <path d="M4 29V15a12 12 0 0124 0v14z" class="ha-emblem-arch"/>
+      <rect x="9" y="14" width="3" height="9" rx="1.5" class="ha-emblem-bar"/>
+      <rect x="14.5" y="10" width="3" height="17" rx="1.5" class="ha-emblem-bar"/>
+      <rect x="20" y="14" width="3" height="9" rx="1.5" class="ha-emblem-bar"/>
+    </svg>
+  </span>
   <span class="ha-fab-lbl">Ask Hostly</span>
+  <span class="ha-fab-badge" id="ha-fab-badge"{% if not assistant_ctx.unread_messages_count %} hidden{% endif %}>{{ assistant_ctx.unread_messages_count if assistant_ctx.unread_messages_count else '' }}</span>
 </button>
+{% set _ha_lang = session.get('assistant_lang_mode', 'auto') if session is defined else 'auto' %}
 <aside
   class="ha-panel"
   id="ha-panel"
@@ -10,38 +19,144 @@
   data-endpoint="{{ assistant_ctx.endpoint }}"
   data-csrf="{{ csrf_token() }}"
   data-persisted="{{ 'true' if assistant_ctx.persist_history else 'false' }}"
+  data-feed-url="{{ assistant_ctx.conversations_feed_url }}"
+  data-unread-url="{{ assistant_ctx.unread_url }}"
+  data-role="{{ assistant_ctx.role }}"
+  data-lang="{{ _ha_lang }}"
+  data-greeting="{{ assistant_ctx.greeting }}"
   hidden
 >
   <div class="ha-h">
-    <span class="ha-h-badge" aria-hidden="true">AI</span>
-    <strong>Hostly AI Assistant</strong>
+    <span class="ha-h-emblem" aria-hidden="true">
+      <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+        <path d="M4 29V15a12 12 0 0124 0v14z" class="ha-emblem-arch-inv"/>
+        <rect x="9" y="14" width="3" height="9" rx="1.5" class="ha-emblem-bar-inv"/>
+        <rect x="14.5" y="10" width="3" height="17" rx="1.5" class="ha-emblem-bar-inv"/>
+        <rect x="20" y="14" width="3" height="9" rx="1.5" class="ha-emblem-bar-inv"/>
+      </svg>
+    </span>
+    <div class="ha-h-titles">
+      <strong>Hostly AI Assistant</strong>
+      <span class="ha-h-sub">Role-aware guidance</span>
+    </div>
     <span class="ha-sp"></span>
     <button id="ha-close" type="button" aria-label="Close assistant">×</button>
   </div>
-  <div class="ha-ctx">
-    <span>{{ assistant_ctx.context_tag }}</span>
-    <button id="ha-acc-btn" type="button" aria-expanded="false" aria-controls="ha-acc">What can I access?</button>
+
+  {% if assistant_ctx.conversations_feed_url %}
+  <div class="ha-tabs" role="tablist" aria-label="Assistant sections">
+    <button type="button" role="tab" class="ha-tab is-active" id="ha-tab-assistant" data-ha-tab="assistant" aria-selected="true" aria-controls="ha-pane-assistant">Assistant</button>
+    <button type="button" role="tab" class="ha-tab" id="ha-tab-conversations" data-ha-tab="conversations" aria-selected="false" aria-controls="ha-pane-conversations">
+      Conversations
+      <span class="ha-tab-badge" id="ha-conv-badge"{% if not assistant_ctx.unread_messages_count %} hidden{% endif %}>{{ assistant_ctx.unread_messages_count if assistant_ctx.unread_messages_count else '' }}</span>
+    </button>
   </div>
-  <div class="ha-acc" id="ha-acc" hidden>
-    <strong>I can use</strong>
-    <ul>{% for item in assistant_ctx.can_access %}<li>{{ item }}</li>{% endfor %}</ul>
-    <strong>I cannot access</strong>
-    <ul>{% for item in assistant_ctx.cannot_access %}<li>{{ item }}</li>{% endfor %}</ul>
-    <p class="hint">The server resolves permissions before anything reaches the assistant.</p>
+  {% endif %}
+
+  <div class="ha-pane" id="ha-pane-assistant"{% if assistant_ctx.conversations_feed_url %} role="tabpanel" aria-labelledby="ha-tab-assistant"{% endif %}>
+    <div class="ha-ctx">
+      <span>{{ assistant_ctx.context_tag }}</span>
+      <button id="ha-acc-btn" type="button" aria-expanded="false" aria-controls="ha-acc">What can I access?</button>
+    </div>
+    <div class="ha-lang" id="ha-lang" role="group" aria-label="Assistant language">
+      <span class="ha-lang-lbl">Language:</span>
+      {% for _code, _label in [('auto', 'Auto'), ('en', 'English'), ('ml', 'മലയാളം'), ('manglish', 'Manglish')] %}
+      <button
+        type="button"
+        class="ha-lang-btn{{ ' is-active' if _ha_lang == _code else '' }}"
+        data-ha-lang="{{ _code }}"
+        aria-pressed="{{ 'true' if _ha_lang == _code else 'false' }}"
+      >{{ _label }}</button>
+      {% endfor %}
+    </div>
+    <div class="ha-acc" id="ha-acc" hidden>
+      <strong>I can use</strong>
+      <ul>{% for item in assistant_ctx.can_access %}<li>{{ item }}</li>{% endfor %}</ul>
+      <strong>I cannot access</strong>
+      <ul>{% for item in assistant_ctx.cannot_access %}<li>{{ item }}</li>{% endfor %}</ul>
+      <p class="hint">The server resolves permissions before anything reaches the assistant.</p>
+    </div>
+    <div class="ha-log" id="ha-log" role="log" aria-live="polite" aria-busy="false">
+      <div class="ha-m a">{{ assistant_ctx.greeting }}</div>
+    </div>
+    {% if assistant_ctx.human_options %}
+    <div class="ha-human-bar" role="group" aria-label="Human support options">
+      {% for hopt in assistant_ctx.human_options %}
+        {% if hopt.kind == 'drawer' %}
+        <button
+          type="button"
+          class="ha-human-btn"
+          id="ha-human-trigger-{{ loop.index }}"
+          data-ha-human-open
+          data-ha-channel="{{ hopt.channel }}"
+          {% if hopt.start_url %}data-start-url="{{ hopt.start_url }}"{% endif %}
+          {% if hopt.history_url %}data-history-url="{{ hopt.history_url }}"{% endif %}
+          {% if hopt.company_id %}data-company-id="{{ hopt.company_id }}"{% endif %}
+          {% if hopt.company_slug %}data-company-slug="{{ hopt.company_slug }}"{% endif %}
+          {% if hopt.company_name %}data-company-name="{{ hopt.company_name }}"{% endif %}
+          aria-expanded="false"
+          aria-controls="ha-human-drawer"
+        >{{ hopt.label }}</button>
+        {% endif %}
+      {% endfor %}
+    </div>
+    {% endif %}
+    <div class="ha-chips" id="ha-chips">
+      {% for prompt in assistant_ctx.quick_prompts %}
+        <button type="button" data-ha-prompt="{{ prompt }}">{{ prompt }}</button>
+      {% endfor %}
+    </div>
+    <div class="ha-comp" id="ha-form" role="group" aria-label="Message assistant">
+      <input id="ha-input" type="text" placeholder="Type a message" aria-label="Message" maxlength="1000" autocomplete="off">
+      <button id="ha-send" type="button" aria-label="Send">➤</button>
+    </div>
+    <div class="ha-foot">
+      <span>{% if assistant_ctx.persist_history %}Stored up to {{ assistant_ctx.retention_days }} days for your account.{% else %}Stateless assistant · Not stored.{% endif %}</span>
+      <button id="ha-reset" type="button" class="ha-reset-btn">New chat</button>
+    </div>
   </div>
-  <div class="ha-log" id="ha-log" role="log" aria-live="polite">
-    <div class="ha-m a">{{ assistant_ctx.greeting }}</div>
+
+  {% if assistant_ctx.conversations_feed_url %}
+  <div class="ha-pane ha-conv-pane" id="ha-pane-conversations" role="tabpanel" aria-labelledby="ha-tab-conversations" hidden>
+    <div class="ha-conv-top">
+      <div class="ha-conv-channels" id="ha-conv-channels" role="group" aria-label="Conversation channels"></div>
+      <div class="ha-conv-actions">
+        <button type="button" class="ha-human-close" id="ha-conv-new" hidden>New</button>
+      </div>
+    </div>
+    <div class="ha-conv-list" id="ha-conv-list" aria-label="Conversations list" hidden></div>
+    <div class="ha-human-drawer" id="ha-human-drawer">
+      <div class="ha-human-head">
+        <strong id="ha-human-title">Conversation</strong>
+        <button type="button" class="ha-human-close" id="ha-human-close-thread" hidden>Close</button>
+      </div>
+      {% if assistant_ctx.role == 'visitor' %}
+        {% if not assistant_ctx.selected_company and assistant_ctx.contact_companies|length > 1 %}
+        <div class="ha-human-company-wrap" id="ha-human-company-wrap">
+          <label for="ha-human-company">Select company</label>
+          <select class="input" id="ha-human-company" name="company_id" required>
+            <option value="">Choose a company</option>
+            {% for c in assistant_ctx.contact_companies %}
+            <option value="{{ c.id }}" data-slug="{{ c.slug }}">{{ c.display_name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        {% elif assistant_ctx.selected_company %}
+        <input type="hidden" id="ha-human-company" name="company_id" value="{{ assistant_ctx.selected_company.id }}" data-slug="{{ assistant_ctx.selected_company.slug }}">
+        {% endif %}
+      {% elif assistant_ctx.role == 'super_admin' %}
+      <div class="ha-human-company-wrap" id="ha-human-company-wrap" hidden>
+        <label for="ha-human-company">Select company</label>
+        <select class="input" id="ha-human-company" name="company_id"></select>
+      </div>
+      {% endif %}
+      <div class="ha-human-msgs" id="ha-human-msgs" aria-live="polite"></div>
+      <p class="hint ha-human-err" id="ha-human-err" role="alert" hidden></p>
+      <div class="ha-human-comp">
+        <input id="ha-human-input" type="text" placeholder="Write a message" maxlength="2000" autocomplete="off">
+        <button id="ha-human-send" type="button">Send</button>
+      </div>
+    </div>
   </div>
-  <div class="ha-chips" id="ha-chips">
-    {% for prompt in assistant_ctx.quick_prompts %}
-      <button type="button" data-ha-prompt="{{ prompt }}">{{ prompt }}</button>
-    {% endfor %}
-  </div>
-  <div class="ha-comp" id="ha-form" role="group" aria-label="Message assistant">
-    <input id="ha-input" type="text" placeholder="Type a message" aria-label="Message" maxlength="1000" autocomplete="off">
-    <button id="ha-send" type="button" aria-label="Send">➤</button>
-  </div>
-  <div class="ha-foot">
-    <span>{% if assistant_ctx.persist_history %}Stored up to {{ assistant_ctx.retention_days }} days for your account.{% else %}Stateless assistant · Not stored.{% endif %}</span>
-  </div>
+  {% endif %}
 </aside>

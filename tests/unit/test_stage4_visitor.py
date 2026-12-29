@@ -260,7 +260,7 @@ def test_visitor_company_discovery_and_active_only_entry_points(client, seed):
     entry_acme = client.get("/visitor/companies/acme")
     assert entry_acme.status_code == 200
     entry_html = entry_acme.get_data(as_text=True)
-    assert "Acme Corp" in entry_html and "Sales" in entry_html and "09:00" in entry_html
+    assert "Acme Corp" in entry_html and "Sales" in entry_html and "9:00 AM" in entry_html
     assert "Request an appointment" in entry_html
     assert "Hidden Secret Employee" not in entry_html
     assert "secret-emp@acme.test" not in entry_html

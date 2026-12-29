@@ -3,79 +3,116 @@
 {% block title %}Platform overview | {{ config.PRODUCT_NAME }}{% endblock %}
 {% block content %}
 <div class="stack">
-  <h1>Platform overview</h1>
+  <div class="section-head">
+    <div>
+      <h1>Platform overview</h1>
+      <p class="muted">Organisation onboarding, company status governance, and platform audit oversight.</p>
+    </div>
+    <div class="row-actions">
+      <a class="btn btn-primary btn-sm" href="{{ url_for('platform.applications') }}">Review applications</a>
+      <a class="btn btn-secondary btn-sm" href="{{ url_for('platform.companies') }}">Manage companies</a>
+      <a class="btn btn-secondary btn-sm" href="{{ url_for('platform.audit_log') }}">Audit log</a>
+    </div>
+  </div>
+
   {% if total_companies == 0 %}
   <div class="panel">{{ empty_state('No companies yet', 'Company applications will appear here as organisations register.') }}</div>
   {% else %}
-  <div class="table-wrap"><table class="table">
-    <thead><tr><th>Measure</th><th class="num">Count</th></tr></thead>
-    <tbody>
-      <tr>
-        <td><a href="{{ url_for('platform.companies') }}">Total companies</a></td>
-        <td class="num"><a href="{{ url_for('platform.companies') }}">{{ total_companies }}</a></td>
-      </tr>
-      <tr>
-        <td><a href="{{ url_for('platform.companies', status='active') }}">Active companies</a></td>
-        <td class="num"><a href="{{ url_for('platform.companies', status='active') }}">{{ active_companies }}</a></td>
-      </tr>
-      <tr>
-        <td><a href="{{ url_for('platform.companies', status='suspended') }}">Suspended companies</a></td>
-        <td class="num"><a href="{{ url_for('platform.companies', status='suspended') }}">{{ suspended_companies }}</a></td>
-      </tr>
-      <tr>
-        <td><a href="{{ url_for('platform.applications', status='pending') if pending_applications else url_for('platform.applications') }}">Applications waiting for review</a></td>
-        <td class="num"><a href="{{ url_for('platform.applications', status='pending') if pending_applications else url_for('platform.applications') }}">{{ waiting }}</a></td>
-      </tr>
-    </tbody>
-  </table></div>
+  <div class="g g-4 platform-kpi-grid">
+    <a class="panel pastel-mint stat-card platform-stat-card" href="{{ url_for('platform.companies') }}">
+      <div class="feature-card-head">
+        <span class="pill pill-platform">Total</span>
+      </div>
+      <h2 class="card-title">Registered companies</h2>
+      <p class="stat-value num">{{ total_companies }}</p>
+      <span class="muted">{{ total_companies }} in total</span>
+    </a>
 
-  {% if recent_applications %}
-  <section class="panel stack" aria-label="Recent company applications">
-    <div class="section-head">
-      <h2>Recent applications</h2>
-      <a class="btn btn-secondary btn-sm" href="{{ url_for('platform.applications') }}">All applications</a>
-    </div>
-    <div class="table-wrap"><table class="table">
-      <thead><tr><th>Reference</th><th>Company</th><th>Status</th><th>Submitted</th></tr></thead>
-      <tbody>
-      {% for app_row in recent_applications %}
-        <tr>
-          <td class="num"><a href="{{ url_for('platform.application_detail', application_id=app_row.id) }}">{{ app_row.reference }}</a></td>
-          <td><a href="{{ url_for('platform.application_detail', application_id=app_row.id) }}"><strong>{{ app_row.company.display_name }}</strong></a></td>
-          <td><span class="chip chip-{{ 'approved' if app_row.status == 'approved' else ('rejected' if app_row.status == 'rejected' else ('cancelled' if app_row.status == 'cancelled' else 'pending')) }}">{{ status_labels[app_row.status] }}</span></td>
-          <td>{{ when(app_row.submitted_at or app_row.created_at) }}</td>
-        </tr>
-      {% endfor %}
-      </tbody>
-    </table></div>
-  </section>
-  {% endif %}
+    <a class="panel pastel-sand stat-card platform-stat-card" href="{{ url_for('platform.applications', status='pending') if pending_applications else url_for('platform.applications') }}">
+      <div class="feature-card-head">
+        <span class="pill">Queue</span>
+        <span class="chip chip-pending">{{ pending_applications }} new</span>
+      </div>
+      <h2 class="card-title">Waiting for review</h2>
+      <p class="stat-value num">{{ waiting }}</p>
+      <span class="muted">{{ 'No new applications' if waiting == 0 else 'Pending, under review, or info requested' }}</span>
+    </a>
 
-  {% if recent_companies %}
-  <section class="panel stack" aria-label="Recent companies">
-    <div class="section-head">
-      <h2>Recent companies</h2>
-      <a class="btn btn-secondary btn-sm" href="{{ url_for('platform.companies') }}">All companies</a>
-    </div>
-    <div class="table-wrap"><table class="table">
-      <thead><tr><th>Company</th><th>Code</th><th>Status</th></tr></thead>
-      <tbody>
-      {% for c in recent_companies %}
-        <tr>
-          <td><a href="{{ url_for('platform.company_detail', company_id=c.id) }}"><strong>{{ c.display_name }}</strong></a></td>
-          <td><code>/c/{{ c.slug }}</code></td>
-          <td><span class="chip chip-{{ 'approved' if c.status == 'active' else ('rejected' if c.status == 'suspended' else 'cancelled') }}">{{ c.status.title() }}</span></td>
-        </tr>
-      {% endfor %}
-      </tbody>
-    </table></div>
-  </section>
-  {% endif %}
+    <a class="panel pastel-mint stat-card platform-stat-card" href="{{ url_for('platform.companies', status='active') }}">
+      <div class="feature-card-head">
+        <span class="pill">Workspace</span>
+        <span class="chip chip-approved">Live</span>
+      </div>
+      <h2 class="card-title">Active companies</h2>
+      <p class="stat-value num">{{ active_companies }}</p>
+      <span class="muted">Approved and live</span>
+    </a>
 
-  <div class="row-actions">
-    <a class="btn btn-primary" href="{{ url_for('platform.applications') }}">Review applications</a>
-    <a class="btn btn-secondary" href="{{ url_for('platform.companies') }}">Manage companies</a>
-    <a class="btn btn-secondary" href="{{ url_for('platform.audit_log') }}">Platform audit log</a>
+    <a class="panel stat-card platform-stat-card" href="{{ url_for('platform.companies', status='suspended' if suspended_companies else 'inactive') }}">
+      <div class="feature-card-head">
+        <span class="pill">Restricted</span>
+        <span class="chip chip-rejected">{{ suspended_companies }} suspended</span>
+      </div>
+      <h2 class="card-title">Inactive or suspended</h2>
+      <p class="stat-value num">{{ inactive_companies + suspended_companies }}</p>
+      <span class="muted">{{ inactive_companies }} inactive · {{ suspended_companies }} suspended</span>
+    </a>
+  </div>
+  <p class="muted">{{ total_companies }} companies = {{ active_companies }} active + {{ inactive_companies + suspended_companies }} inactive/suspended{% if cancelled_companies %} + {{ cancelled_companies }} cancelled{% endif %}. Every number comes from the same status definitions.</p>
+
+  <div class="g g-2">
+    <section class="panel stack" aria-label="Recent company applications">
+      <div class="section-head">
+        <h2>Recent applications</h2>
+        <a class="btn btn-secondary btn-sm" href="{{ url_for('platform.applications') }}">All applications</a>
+      </div>
+      {% if recent_applications %}
+      <div class="table-wrap"><table class="table">
+        <thead><tr><th>Reference</th><th>Company</th><th>Status</th><th>Submitted</th></tr></thead>
+        <tbody>
+        {% for app_row in recent_applications %}
+          <tr>
+            <td class="num"><a href="{{ url_for('platform.application_detail', application_id=app_row.id) }}">{{ app_row.reference }}</a></td>
+            <td><a href="{{ url_for('platform.application_detail', application_id=app_row.id) }}"><strong>{{ app_row.company.display_name }}</strong></a></td>
+            <td><span class="chip chip-{{ 'approved' if app_row.status == 'approved' else ('rejected' if app_row.status == 'rejected' else ('cancelled' if app_row.status == 'cancelled' else 'pending')) }}">{{ status_labels[app_row.status] }}</span></td>
+            <td class="num">{{ when(app_row.submitted_at or app_row.created_at) }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table></div>
+      {% else %}
+      <p class="muted">No applications submitted yet.</p>
+      {% endif %}
+    </section>
+
+    <section class="panel stack" aria-label="Recent companies">
+      <div class="section-head">
+        <h2>Recent companies</h2>
+        <a class="btn btn-secondary btn-sm" href="{{ url_for('platform.companies') }}">All companies</a>
+      </div>
+      {% if recent_companies %}
+      <div class="table-wrap"><table class="table">
+        <thead><tr><th>Company</th><th>Code</th><th>Registered</th><th>Status</th></tr></thead>
+        <tbody>
+        {% for c in recent_companies %}
+          <tr>
+            <td><a href="{{ url_for('platform.company_detail', company_id=c.id) }}"><strong>{{ c.display_name }}</strong></a></td>
+            <td><code>/c/{{ c.slug }}</code></td>
+            <td class="num">{{ when(c.created_at) }}</td>
+            <td><span class="chip chip-{{ 'approved' if c.status == 'active' else ('rejected' if c.status == 'suspended' else 'cancelled') }}">{{ c.status.title() }}</span></td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table></div>
+      {% else %}
+      <p class="muted">No companies recorded yet.</p>
+      {% endif %}
+    </section>
+  </div>
+
+  <div class="panel pastel-lavender stack" aria-label="Platform governance boundary">
+    <strong>Tenant data privacy boundary</strong>
+    <p class="muted">Platform governance is scoped strictly to company registration, Company Admin identity recovery, schedule oversight, and audit logs. Individual company appointments, visitor visits, employee records, recruitment applications, and CVs remain private under forced database RLS.</p>
   </div>
   {% endif %}
 </div>

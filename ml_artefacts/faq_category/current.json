@@ -1,0 +1,10 @@
+{
+  "task": "faq_category",
+  "version": "v1",
+  "model_file": "v1/model.joblib",
+  "metadata_file": "v1/metadata.json",
+  "confusion_matrix_csv": "v1/confusion_matrix.csv",
+  "model_sha256": "e0a6a89220849b3d56556770db116582a39610c30098af221f88518240bdd621",
+  "metadata_sha256": "259b838962a04121feee2ff3d8f7a52deae6b689e164ce5c6ac40af871331a93",
+  "updated_at": "2026-12-22T08:38:18.563029+00:00"
+}

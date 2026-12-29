@@ -1,0 +1,12 @@
+{
+  "task": "department_category",
+  "dataset_version": "1.0",
+  "source": "synthetic_hostly_curated_v1",
+  "is_synthetic": true,
+  "description": "Balanced synthetic inquiries mapped to 5 generic office department categories.",
+  "language_coverage": ["en"],
+  "limitations": [
+    "Curated synthetic English text; does not include tenant-private directory records.",
+    "Maps generic categories to a company's active DB departments only with server-side tenant checks and safe General fallback."
+  ]
+}

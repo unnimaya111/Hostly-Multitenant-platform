@@ -46,19 +46,19 @@ def _complete_reg_payload(
     departments=None,
     logo=None,
     cover=None,
+    country="India",
+    state_region="Kerala",
+    city="Kochi",
 ):
     data = {
         "legal_name": "Acme New Pvt Ltd",
         "display_name": "Acme New",
         "company_type": "Private limited",
         "industry": "Software & Technology",
-        "business_email": "office@acme-new.test",
-        "country": "India",
-        "city": "Kochi",
+        "country": country,
+        "state_region": state_region,
+        "city": city,
         "address": "101 Marine Drive",
-        "rep_name": "Asha Nair",
-        "rep_designation": "Director",
-        "rep_email": "asha@acme-new.test",
         "departments": ["Human Resources", "Engineering"] if departments is None else departments,
         "staffing_needs": "1 front desk receptionist",
         "employee_count": "25",
@@ -395,7 +395,7 @@ def test_logo_cover_uploads_per_route_10mb_limits_and_cleanup(client, seed, app)
         f"/register/respond/{resp_token}",
         data={
             "reference": ref,
-            "rep_email": "asha@acme-new.test",
+            "rep_email": "img@up.test",
             "message": "Oversize attachment",
             "document": (io.BytesIO(PDF_BYTES + b"x" * (10 * 1024 * 1024)), "huge.pdf"),
         },
@@ -406,7 +406,7 @@ def test_logo_cover_uploads_per_route_10mb_limits_and_cleanup(client, seed, app)
         f"/register/respond/{resp_token}",
         data={
             "reference": ref,
-            "rep_email": "asha@acme-new.test",
+            "rep_email": "img@up.test",
             "message": "3 MB PDF attached.",
             "document": (io.BytesIO(PDF_BYTES + b"x" * (3 * 1024 * 1024)), "extra.pdf"),
         },
@@ -621,7 +621,7 @@ def test_platform_review_approval_retains_initial_admin_password_and_unlocks_wor
     overview_html = fresh_admin.get("/c/alpha-co/app/overview").get_data(as_text=True)
     assert "Acme New overview" in overview_html
     assert "Departments" in overview_html and "Receptionists" in overview_html
-    assert "Planned" in overview_html
+    assert "Hours &amp; holidays" in overview_html
 
 
 def test_request_information_one_time_168h_link_and_verification(client, seed, app):
@@ -727,7 +727,7 @@ def test_rejection_cancellation_and_suspension_revokes_sessions(client, seed, ap
     assert rej_dash.status_code == 200
     assert "Company Registration Rejected" in rej_html
     assert "Document unreadable." in rej_html
-    assert "UTC" in rej_html
+    assert "IST" in rej_html
     assert "Complete Registration" not in rej_html
     assert rej_staff.get("/c/rej-co/onboarding/complete").status_code == 302
     assert rej_staff.get("/c/rej-co/app/overview").status_code == 403
@@ -790,7 +790,17 @@ def test_receptionist_direct_creation_first_login_reset_disable_enable(client, s
             "confirm_password": PASSWORD,
         },
     )
-    assert created.status_code == 302
+    assert created.status_code == 200
+    assert created.headers.get("Cache-Control") == "no-store"
+    created_html = created.get_data(as_text=True)
+    assert "acme" in created_html
+    assert "rita.desk_1" in created_html
+    assert PASSWORD in created_html
+
+    # Password is displayed ONCE at creation and never shown on subsequent reloads
+    reloaded = client.get("/c/acme/app/receptionists")
+    assert reloaded.status_code == 200 and reloaded.headers.get("Cache-Control") == "no-store"
+    assert PASSWORD not in reloaded.get_data(as_text=True)
 
     # Duplicate login ID (ignoring case) rejected
     dup = client.post(
@@ -804,12 +814,13 @@ def test_receptionist_direct_creation_first_login_reset_disable_enable(client, s
     )
     assert dup.status_code == 422 and "already exists" in dup.get_data(as_text=True)
 
-    # Stored without email, active, must_change_password=True, zero invite tokens, no plaintext password in logs
+    # Stored without email, active, must_change_password=False, zero invite tokens, no plaintext password in DB/logs
     def check_rec():
         u = db.session.scalars(
             select(StaffUser).where(StaffUser.company_id == a, StaffUser.login_id == "rita.desk_1")
         ).one()
-        assert u.email is None and u.status == "active" and u.must_change_password is True
+        assert u.email is None and u.status == "active" and u.must_change_password is False
+        assert PASSWORD not in u.password_hash and u.password_hash.startswith("scrypt:")
         assert db.session.scalars(select(StaffToken).where(StaffToken.staff_user_id == u.id)).all() == []
         audits = " ".join(str(row.detail) for row in db.session.scalars(select(AuditLog)))
         assert PASSWORD not in audits
@@ -817,30 +828,20 @@ def test_receptionist_direct_creation_first_login_reset_disable_enable(client, s
 
     rita_id = seed.read(check_rec, company_id=a)
 
-    # First login redirects to Change Password and blocks /app/today until updated
+    # Receptionist logs directly into /app/today and CANNOT change the admin-created password
     rec_client = app.test_client()
     first_login = login_staff(
         rec_client, "acme", login_id="rita.desk_1", password=PASSWORD, login_role="receptionist", company_code="acme"
     )
-    assert first_login.status_code == 302 and first_login.headers["Location"].endswith("/c/acme/app/account/password")
-    blocked_today = rec_client.get("/c/acme/app/today")
-    assert blocked_today.status_code == 302 and blocked_today.headers["Location"].endswith("/c/acme/app/account/password")
-
-    # Cannot reuse the temporary password
-    same_pw = rec_client.post(
+    assert first_login.status_code == 302 and first_login.headers["Location"].endswith("/c/acme/app/today")
+    today_res = rec_client.get("/c/acme/app/today")
+    assert today_res.status_code == 200
+    assert "/app/account/password" not in today_res.get_data(as_text=True)
+    assert rec_client.get("/c/acme/app/account/password").status_code == 403
+    assert rec_client.post(
         "/c/acme/app/account/password",
-        data={"current_password": PASSWORD, "new_password": PASSWORD, "confirm_password": PASSWORD},
-    )
-    assert same_pw.status_code == 422
-
-    # Changing password unlocks /app/today and clears must_change_password
-    rec_pw = "desk chosen passphrase 77"
-    changed = rec_client.post(
-        "/c/acme/app/account/password",
-        data={"current_password": PASSWORD, "new_password": rec_pw, "confirm_password": rec_pw},
-    )
-    assert changed.status_code == 302 and changed.headers["Location"].endswith("/c/acme/app/today")
-    assert rec_client.get("/c/acme/app/today").status_code == 200
+        data={"current_password": PASSWORD, "new_password": "new passphrase 12", "confirm_password": "new passphrase 12"},
+    ).status_code == 403
     assert rec_client.get("/c/acme/app/receptionists").status_code == 403
     assert rec_client.get("/c/acme/app/staffing").status_code == 403
 
@@ -849,25 +850,31 @@ def test_receptionist_direct_creation_first_login_reset_disable_enable(client, s
     assert client.post(f"/c/acme/app/receptionists/{b_rec}/enable").status_code == 404
     assert client.post(f"/c/beta/app/receptionists/{b_rec}/disable").status_code == 403
 
-    # Admin password reset sets temporary password, revokes sessions, and forces password change
+    # Admin password reset sets new temporary password, displays it ONCE, invalidates old password, and revokes sessions
     temp_pw = "admin reset secret phrase 88"
     assert client.get(f"/c/acme/app/receptionists/{rita_id}/reset").status_code == 200
     rst = client.post(
         f"/c/acme/app/receptionists/{rita_id}/reset",
         data={"password": temp_pw, "confirm_password": temp_pw},
     )
-    assert rst.status_code == 302
-    assert temp_pw not in rst.get_data(as_text=True)
-    # Old receptionist session was revoked immediately
+    assert rst.status_code == 200 and rst.headers.get("Cache-Control") == "no-store"
+    rst_html = rst.get_data(as_text=True)
+    assert temp_pw in rst_html and "rita.desk_1" in rst_html
+    assert temp_pw not in client.get("/c/acme/app/receptionists").get_data(as_text=True)
+
+    # Old receptionist session was revoked and old password no longer works
     assert rec_client.get("/c/acme/app/today").status_code == 302
-    # Logging in with temporary password forces change before /app/today
+    assert login_staff(app.test_client(), "acme", login_id="rita.desk_1", password=PASSWORD, login_role="receptionist").status_code == 401
+
+    # Logging in with new temporary password goes straight to /app/today
     rec2 = app.test_client()
     rlogin = login_staff(rec2, "acme", login_id="rita.desk_1", password=temp_pw, login_role="receptionist")
-    assert rlogin.status_code == 302 and rlogin.headers["Location"].endswith("/c/acme/app/account/password")
+    assert rlogin.status_code == 302 and rlogin.headers["Location"].endswith("/c/acme/app/today")
+    assert rec2.get("/c/acme/app/today").status_code == 200
 
     # Disable revokes sessions immediately and blocks sign-in; enable restores sign-in
     assert client.post(f"/c/acme/app/receptionists/{rita_id}/disable").status_code == 302
-    assert rec2.get("/c/acme/app/account/password").status_code == 302
+    assert rec2.get("/c/acme/app/today").status_code == 302
     assert login_staff(app.test_client(), "acme", login_id="rita.desk_1", password=temp_pw, login_role="receptionist").status_code == 401
     assert client.post(f"/c/acme/app/receptionists/{rita_id}/enable").status_code == 302
     assert login_staff(app.test_client(), "acme", login_id="rita.desk_1", password=temp_pw, login_role="receptionist").status_code == 302
@@ -991,31 +998,39 @@ def test_dynamic_department_staffing_onboarding_and_workspace(client, seed, app)
     admin_client = app.test_client()
     login_staff(admin_client, "staff-co", "asha@acme-new.test", login_role="company_admin", company_code="staff-co")
 
-    # Non-JS Add/Remove row submission works without saving yet
+    # Stage 2 registration collects planned departments WITHOUT asking for employees needed
+    reg_html = admin_client.get("/c/staff-co/onboarding/complete").get_data(as_text=True)
+    assert 'name="staff_dept"' in reg_html
+    assert 'name="staff_needed"' not in reg_html
+    assert "Employees needed" not in reg_html
+    assert "staffing-row-depts-only" in reg_html
+
+    # Non-JS Add/Remove row submission works for planned departments without counts
     added = admin_client.post(
         "/c/staff-co/onboarding/complete",
-        data={"staff_dept": ["Engineering"], "staff_needed": ["3"], "staff_action": "add"},
+        data={"staff_dept": ["Engineering"], "staff_action": "add"},
     )
     assert added.status_code == 200
-    assert added.get_data(as_text=True).count('name="staff_dept"') == 2
+    added_html = added.get_data(as_text=True)
+    assert added_html.count('name="staff_dept"') == 2
+    assert 'name="staff_needed"' not in added_html
 
     # Duplicate department rejected on server
     dup_payload = _complete_reg_payload()
     dup_payload.pop("departments")
     dup_payload["staff_dept"] = ["Engineering", "Engineering"]
-    dup_payload["staff_needed"] = ["2", "4"]
     dup = admin_client.post("/c/staff-co/onboarding/complete", data=dup_payload)
     assert dup.status_code == 422 and "only once" in dup.get_data(as_text=True)
 
-    # Valid dynamic staffing rows save and appear after approval on /app/staffing
+    # Submitting planned departments without any staff_needed succeeds cleanly
     good_payload = _complete_reg_payload()
     good_payload.pop("departments")
+    good_payload.pop("staffing_needs", None)
     good_payload["staff_dept"] = ["Engineering", "Sales"]
-    good_payload["staff_needed"] = ["4", "0"]
     ok = admin_client.post("/c/staff-co/onboarding/complete", data=good_payload)
     assert ok.status_code == 302
 
-    # Approve via Platform Manager
+    # Approve via Platform Manager; department_staffing JSON stays unused (None)
     seed.manager()
     pm = app.test_client()
     login_platform(pm)
@@ -1024,19 +1039,23 @@ def test_dynamic_department_staffing_onboarding_and_workspace(client, seed, app)
             select(CompanyApplication.id).where(CompanyApplication.proposed_departments == "Engineering, Sales")
         ).one()
     )
+    assert seed.read(lambda: db.session.get(CompanyApplication, app_id).department_staffing) is None
     assert pm.post(f"/platform/applications/{app_id}/approve").status_code == 302
 
-    # Overview seeds departments + staffing counts and renders staffing link
-    assert "Engineering (4)" in admin_client.get("/c/staff-co/app/overview").get_data(as_text=True)
+    # Overview seeds departments cleanly and lists planned departments without fake (0) counts
+    overview_html = admin_client.get("/c/staff-co/app/overview").get_data(as_text=True)
+    assert "Engineering, Sales" in overview_html
     staff_html = admin_client.get("/c/staff-co/app/staffing").get_data(as_text=True)
-    assert "Engineering" in staff_html and "Sales" in staff_html
+    assert "Engineering" in staff_html and "Sales" in staff_html and 'name="staff_needed"' in staff_html
 
-    # Admin updates staffing (removing Sales, updating Engineering to 12, adding Finance = 2) and reloads
+    # Admin can still manage department staffing later in workspace
     saved = admin_client.post(
         "/c/staff-co/app/staffing",
         data={"staff_dept": ["Engineering", "Finance"], "staff_needed": ["12", "2"]},
     )
     assert saved.status_code == 302
+    ov_after_save = admin_client.get("/c/staff-co/app/overview").get_data(as_text=True)
+    assert "Engineering · 12 needed" in ov_after_save and "Finance · 2 needed" in ov_after_save
     reloaded = admin_client.get("/c/staff-co/app/staffing").get_data(as_text=True)
     assert 'value="12"' in reloaded and 'value="2"' in reloaded
 
@@ -1151,3 +1170,280 @@ def test_platform_overview_links_and_disable_reason_and_password_toggles(client,
     staff = app.test_client()
     login_staff(staff, "ops-co", "admin@ops.test")
     assert "password-wrap" in staff.get("/c/ops-co/app/account/password").get_data(as_text=True)
+
+
+def test_stage2_simplified_form_cascading_locations_and_ist_timezone(client, seed, app):
+    from app.services import scheduling
+
+    assert client.post("/register", data=_initial_reg_payload(slug="loc-co", email="lead@loc.test")).status_code == 200
+    admin_c = app.test_client()
+    login_staff(admin_c, "loc-co", "lead@loc.test")
+
+    page = admin_c.get("/c/loc-co/onboarding/complete")
+    assert page.status_code == 200
+    html = page.get_data(as_text=True)
+
+    # First-stage email is shown read-only; duplicate/removed representative inputs are absent
+    assert "lead@loc.test" in html
+    assert "readonly" in html
+    for removed in (
+        'name="business_email"',
+        'name="rep_name"',
+        'name="rep_designation"',
+        'name="rep_email"',
+        'name="rep_phone"',
+    ):
+        assert removed not in html
+
+    # Selectable Country -> State -> City dropdowns and progressive /locations/options API
+    assert '<select class="input" id="country" name="country"' in html
+    assert '<select class="input" id="state_region" name="state_region"' in html
+    assert '<select class="input" id="city" name="city"' in html
+
+    loc_india = client.get("/locations/options?country=India")
+    assert loc_india.status_code == 200
+    assert "Kerala" in loc_india.get_json()["states"]
+    assert "California" not in loc_india.get_json()["states"]
+
+    loc_kerala = client.get("/locations/options?country=India&state=Kerala")
+    assert loc_kerala.status_code == 200
+    assert "Kochi" in loc_kerala.get_json()["cities"]
+    assert "Seattle" not in loc_kerala.get_json()["cities"]
+
+    bad_loc = client.get("/locations/options?country=India&state=California")
+    assert bad_loc.status_code == 400 and "error" in bad_loc.get_json()
+
+    # Mismatched country/state/city rejected cleanly
+    bad_post = admin_c.post(
+        "/c/loc-co/onboarding/complete",
+        data=_complete_reg_payload(country="India", state_region="California", city="Kochi"),
+        content_type="multipart/form-data",
+    )
+    assert bad_post.status_code == 422
+
+    # Valid submission preserves address validation & copies stage-1 admin email to application records
+    ok_post = admin_c.post(
+        "/c/loc-co/onboarding/complete",
+        data=_complete_reg_payload(country="India", state_region="Kerala", city="Kochi"),
+        content_type="multipart/form-data",
+    )
+    assert ok_post.status_code == 302
+
+    def _check_app():
+        co_row = db.session.scalars(select(Company).where(Company.slug == "loc-co")).one()
+        with tenant_context(co_row.id):
+            app_row = db.session.scalars(select(CompanyApplication)).one()
+            assert app_row.country == "India"
+            assert app_row.state_region == "Kerala"
+            assert app_row.city == "Kochi"
+            assert app_row.address == "101 Marine Drive"
+            assert app_row.rep_email == "lead@loc.test"
+            assert app_row.business_email == "lead@loc.test"
+
+    seed.read(_check_app)
+
+    # IST timezone defaults cleanly on Indian registration and shows friendly label
+    opts = dict(scheduling.timezone_options())
+    assert "Asia/Kolkata" in opts
+    assert opts["Asia/Kolkata"] == "India Standard Time (IST, UTC+05:30) — Asia/Kolkata"
+    assert seed.read(lambda: db.session.scalars(select(Company).where(Company.slug == "loc-co")).one().timezone) == "Asia/Kolkata"
+
+    # Active company can save Asia/Kolkata in /app/hours without changing other companies' timezones
+    co_ist = seed.company("ist-co", status="active", name="IST Co")
+    co_utc = seed.company("utc-co", status="active", name="UTC Co")
+    seed.staff(co_ist, "adm@ist.test", "company_admin")
+    ist_c = app.test_client()
+    login_staff(ist_c, "ist-co", "adm@ist.test")
+    hours_html = ist_c.get("/c/ist-co/app/hours").get_data(as_text=True)
+    assert "India Standard Time (IST, UTC+05:30) — Asia/Kolkata" in hours_html
+    saved = ist_c.post(
+        "/c/ist-co/app/hours",
+        data={
+            "timezone": "Asia/Kolkata",
+            "slot_duration_minutes": "30",
+            "pending_expiry_hours": "48",
+            "day_0_open": "on",
+            "day_0_start": "09:00",
+            "day_0_end": "17:00",
+        },
+    )
+    assert saved.status_code == 302
+    assert seed.read(lambda: db.session.get(Company, co_ist).timezone) == "Asia/Kolkata"
+    assert seed.read(lambda: db.session.get(Company, co_utc).timezone) == "UTC"
+
+
+def test_visitor_portal_lighter_accent_and_button_layout_and_recruitment_perm(client, seed, app):
+    tokens_css = Path("app/static/css/tokens.css").read_text(encoding="utf-8")
+    layouts_css = Path("app/static/css/layouts.css").read_text(encoding="utf-8")
+    components_css = Path("app/static/css/components.css").read_text(encoding="utf-8")
+
+    # Visitor accent uses the selected Access Portal light teal (#16756e) with high-contrast ink
+    assert "#c96f52" not in tokens_css.lower()
+    assert "--role-visitor: #16756e" in tokens_css
+    assert "--role-visitor-on:" in tokens_css
+    assert ".btn-visitor" in components_css
+    assert ".portal-form-actions" in layouts_css
+    assert ".portal-subactions" in layouts_css
+    assert "@media (max-width: 640px)" in layouts_css
+
+    for auth_path in ("/access?tab=visitor", "/visitor/login", "/visitor/register"):
+        res = client.get(auth_path)
+        assert res.status_code == 200
+        body = res.get_data(as_text=True)
+        assert "visitor-auth" in body
+        assert "btn-visitor" in body
+    login_html = client.get("/visitor/login").get_data(as_text=True)
+    assert "portal-form-actions" in login_html
+    assert "portal-tl" in login_html
+    assert "Create a visitor account" in login_html or "Create visitor account" in login_html
+    assert "Find a company" in login_html
+
+    # Receptionist recruitment permission still toggles without enabling password self-change
+    co = seed.company("perm-co", status="active")
+    seed.staff(co, "admin@perm.test", "company_admin")
+    admin_c = app.test_client()
+    login_staff(admin_c, "perm-co", "admin@perm.test")
+    create_res = admin_c.post(
+        "/c/perm-co/app/receptionists/create",
+        data={
+            "full_name": "Rec Perm",
+            "login_id": "recperm",
+            "password": PASSWORD,
+            "confirm_password": PASSWORD,
+            "can_manage_recruitment": "on",
+        },
+    )
+    assert create_res.status_code == 200
+    assert "Receptionists only gain recruitment access when explicitly granted here." in create_res.get_data(as_text=True)
+    rec_c = app.test_client()
+    assert login_staff(rec_c, "perm-co", login_id="recperm", password=PASSWORD, login_role="receptionist").status_code == 302
+    assert rec_c.get("/c/perm-co/app/recruitment").status_code == 200
+    assert rec_c.get("/c/perm-co/app/account/password").status_code == 403
+
+
+def test_custom_departments_onboarding_and_platform_audit_filters(client, seed, app):
+    # 1. Initial company registration & onboarding form exposes custom department entry
+    assert client.post("/register", data=_initial_reg_payload(slug="cust-co")).status_code == 200
+    admin_c = app.test_client()
+    login_staff(admin_c, "cust-co", "asha@acme-new.test", login_role="company_admin", company_code="cust-co")
+
+    form_html = admin_c.get("/c/cust-co/onboarding/complete").get_data(as_text=True)
+    assert 'name="custom_dept_input"' in form_html
+    assert 'value="add_custom"' in form_html
+    assert "Add custom department" in form_html
+
+    # 2. Non-JS add_custom trims whitespace and preserves added custom chips
+    step1 = admin_c.post(
+        "/c/cust-co/onboarding/complete",
+        data={
+            "staff_dept": ["Engineering"],
+            "custom_dept_input": "  Research   & Development  ",
+            "staff_action": "add_custom",
+        },
+    )
+    assert step1.status_code == 200
+    step1_html = step1.get_data(as_text=True)
+    assert 'value="Research &amp; Development"' in step1_html or 'value="Research & Development"' in step1_html
+
+    # 3. Case-insensitive duplicates rejected against both predefined and custom lists
+    dup_predefined = admin_c.post(
+        "/c/cust-co/onboarding/complete",
+        data={
+            "staff_dept": ["Engineering"],
+            "custom_departments": ["Research & Development"],
+            "custom_dept_input": "engineering",
+            "staff_action": "add_custom",
+        },
+    )
+    assert "already been added" in dup_predefined.get_data(as_text=True)
+
+    dup_custom = admin_c.post(
+        "/c/cust-co/onboarding/complete",
+        data={
+            "staff_dept": ["Engineering"],
+            "custom_departments": ["Research & Development"],
+            "custom_dept_input": "research & development",
+            "staff_action": "add_custom",
+        },
+    )
+    assert "already been added" in dup_custom.get_data(as_text=True)
+
+    # 4. Removing custom department works without JS
+    removed = admin_c.post(
+        "/c/cust-co/onboarding/complete",
+        data={
+            "staff_dept": ["Engineering"],
+            "custom_departments": ["Research & Development", "Sustainability"],
+            "staff_action": "remove_custom:0",
+        },
+    )
+    assert removed.status_code == 200
+    rem_html = removed.get_data(as_text=True)
+    assert "Sustainability" in rem_html
+    assert 'value="Research &amp; Development"' not in rem_html
+    assert 'value="Research & Development"' not in rem_html
+
+    # 5. Submitting invalid/comma/oversized custom department is rejected with 422
+    bad_custom = _complete_reg_payload()
+    bad_custom.pop("departments")
+    bad_custom["staff_dept"] = [""]
+    bad_custom["custom_departments"] = ["A, B"]
+    assert admin_c.post("/c/cust-co/onboarding/complete", data=bad_custom).status_code == 422
+
+    # 6. Submitting multiple custom departments + predefined (including custom-only readiness) saves to DB
+    good_custom = _complete_reg_payload()
+    good_custom.pop("departments")
+    good_custom["staff_dept"] = ["Engineering"]
+    good_custom["custom_departments"] = ["Research & Development", "Sustainability"]
+    ok = admin_c.post("/c/cust-co/onboarding/complete", data=good_custom)
+    assert ok.status_code == 302
+
+    # Custom-only submission without predefined selection works too
+    assert client.post("/register", data=_initial_reg_payload(slug="onlycust", email="only@cust.test")).status_code == 200
+    only_c = app.test_client()
+    login_staff(only_c, "onlycust", "only@cust.test", login_role="company_admin", company_code="onlycust")
+    only_payload = _complete_reg_payload()
+    only_payload.pop("departments")
+    only_payload["staff_dept"] = [""]
+    only_payload["custom_departments"] = ["Robotics Lab", "Field Services"]
+    assert only_c.post("/c/onlycust/onboarding/complete", data=only_payload).status_code == 302
+
+    # 7. Approval seeds both predefined and custom departments without schema changes
+    seed.manager()
+    pm_c = app.test_client()
+    login_platform(pm_c)
+    cust_co_id = seed.read(lambda: db.session.scalars(select(Company.id).where(Company.slug == "cust-co")).one())
+    cust_app_id = seed.read(
+        lambda: db.session.scalars(
+            select(CompanyApplication.id).where(CompanyApplication.company_id == cust_co_id)
+        ).one()
+    )
+    assert pm_c.post(f"/platform/applications/{cust_app_id}/approve").status_code == 302
+    assert "Research &amp; Development" in admin_c.get("/c/cust-co/app/overview").get_data(as_text=True)
+    with app.app_context(), tenant_context(cust_co_id):
+        dept_names = set(db.session.scalars(select(Department.name)).all())
+        assert {"Engineering", "Research & Development", "Sustainability"}.issubset(dept_names)
+
+    # 8. Platform audit filters work cleanly (plain humanized actions, no raw codes or Metadata)
+    audit_all = pm_c.get("/platform/audit")
+    assert audit_all.status_code == 200
+    audit_body = audit_all.get_data(as_text=True)
+    assert "Platform Governance" in audit_body
+    assert "Company application approved" in audit_body
+    assert "Metadata" not in audit_body
+    assert "Time (UTC)" not in audit_body
+
+    filtered_cat = pm_c.get("/platform/audit?category=application&company_id=" + str(cust_co_id)).get_data(as_text=True)
+    cat_tbody = filtered_cat.split("<tbody>", 1)[1].split("</tbody>", 1)[0]
+    assert "Company application approved" in cat_tbody
+    assert "Platform admin signed in" not in cat_tbody
+
+    filtered_q = pm_c.get("/platform/audit?q=platform.login_succeeded&audience=platform").get_data(as_text=True)
+    q_tbody = filtered_q.split("<tbody>", 1)[1].split("</tbody>", 1)[0]
+    assert "Platform admin signed in" in q_tbody
+    assert "Company application approved" not in q_tbody
+
+    bad_filters = pm_c.get("/platform/audit?date_from=not-a-date&company_id=bad-uuid")
+    assert bad_filters.status_code == 200
+    assert "Start date must use YYYY-MM-DD format." in bad_filters.get_data(as_text=True)
+    assert "Invalid company filter ignored." in bad_filters.get_data(as_text=True)

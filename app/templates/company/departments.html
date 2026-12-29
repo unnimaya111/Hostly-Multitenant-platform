@@ -1,23 +1,157 @@
 {% extends "layouts/workspace.html" %}
 {% from "components/macros.html" import field, select_field, active_chip, flash_messages, empty_state %}
-{% block title %}Departments | {{ company_name }}{% endblock %}
+{% block title %}Employees &amp; Departments | {{ company_name }}{% endblock %}
 {% block content %}
 <div class="stack">
-  <div>
-    <h1>Departments</h1>
-    <p class="muted">Group the people in your company. Departments are made inactive, never deleted, so history is kept.</p>
+  <div class="section-head employees-page-head">
+    <div class="employees-title-block">
+      <h1>Employees &amp; Departments</h1>
+      <p class="muted">Employees count directory records, including receptionists. &#8220;Needed&#8221; is the staffing target you set.</p>
+      <div class="employees-summary-pills">
+        <span class="pill">Active employee records: <strong class="num">{{ active_employees_count }}</strong></span>
+        <span class="pill pill-platform">Departments: <strong class="num">{{ rows|length }}</strong></span>
+      </div>
+    </div>
+    <div class="row-actions">
+      <a class="btn btn-secondary btn-sm" href="{{ url_for('directory.employees') }}">All employees table</a>
+      <a class="btn btn-primary btn-add-employee" href="{{ url_for('directory.employee_new') }}">
+        <svg class="btn-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/>
+          <circle cx="9" cy="7" r="4"/>
+          <line x1="19" y1="8" x2="19" y2="14"/>
+          <line x1="22" y1="11" x2="16" y2="11"/>
+        </svg>
+        <span>Add employee</span>
+      </a>
+    </div>
   </div>
   {{ flash_messages() }}
 
+  {% if rows %}
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th>Department</th><th class="num">Employees</th><th>Status</th><th>Actions</th></tr></thead>
+    <tbody>
+    {% for row in rows %}
+      {% set d = row.Department %}
+      {% set is_editing = editing and editing.id == d.id %}
+      <tr{% if is_editing %} class="tr-selected"{% endif %}>
+        <td>
+          {% if is_editing %}
+          <form id="dept-edit-form-{{ d.id }}" method="post" action="{{ url_for('directory.department_update', department_id=d.id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            {% if q %}<input type="hidden" name="q" value="{{ q }}">{% endif %}
+            {% if status != 'all' %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
+          </form>
+          <div class="inline-edit-fields">
+            <label class="sr-only" for="edit-dept-name-{{ d.id }}">Department name</label>
+            <input class="input" id="edit-dept-name-{{ d.id }}" name="name" form="dept-edit-form-{{ d.id }}" value="{{ edit_form.name }}" placeholder="Department name" required{% if edit_errors.get('name') %} aria-invalid="true"{% endif %}>
+            {% if edit_errors.get('name') %}<span class="error">{{ edit_errors.get('name') }}</span>{% endif %}
+            <label class="sr-only" for="edit-dept-desc-{{ d.id }}">Description</label>
+            <input class="input" id="edit-dept-desc-{{ d.id }}" name="description" form="dept-edit-form-{{ d.id }}" value="{{ edit_form.description }}" placeholder="Description (optional)">
+            {% if edit_errors.get('description') %}<span class="error">{{ edit_errors.get('description') }}</span>{% endif %}
+          </div>
+          {% else %}
+          <strong>{{ d.name }}</strong>{% if d.description %}<br><span class="muted">{{ d.description }}</span>{% endif %}
+          {% endif %}
+        </td>
+        <td class="num">
+          {% if is_editing %}
+          <div class="inline-needed-wrap">
+            <span><strong>{{ row.active_count }}</strong> active</span>
+            <label class="sr-only" for="edit-dept-needed-{{ d.id }}">Positions needed</label>
+            <input class="input inline-needed-input num" id="edit-dept-needed-{{ d.id }}" type="number" min="0" max="10000" name="employees_needed" form="dept-edit-form-{{ d.id }}" value="{{ edit_form.employees_needed if edit_form.employees_needed is defined else (d.employees_needed or 0) }}" aria-label="Positions needed">
+            <span>needed</span>
+          </div>
+          {% if edit_errors.get('employees_needed') %}<span class="error">{{ edit_errors.get('employees_needed') }}</span>{% endif %}
+          {% else %}
+          <strong>{{ row.active_count }}</strong> active · <strong>{{ d.employees_needed or 0 }}</strong> needed
+          {% endif %}
+        </td>
+        <td>{{ active_chip(d.is_active) }}</td>
+        <td>
+          {% if is_editing %}
+          <div class="row-actions">
+            <button class="btn btn-primary btn-sm" type="submit" form="dept-edit-form-{{ d.id }}">Save</button>
+            <a class="btn btn-secondary btn-sm" href="{{ url_for('directory.departments', q=q or None, status=status if status != 'all' else None) }}">Cancel</a>
+          </div>
+          {% else %}
+          <div class="row-actions">
+            <a class="btn btn-secondary btn-sm" href="{{ url_for('directory.departments', dept=d.id, q=q or None, status=status if status != 'all' else None) }}#dept-employees-panel">Employees</a>
+            <a class="btn btn-secondary btn-sm" href="{{ url_for('directory.departments', edit=d.id, q=q or None, status=status if status != 'all' else None) }}">Edit</a>
+            {% if d.is_active %}
+            <form method="post" action="{{ url_for('directory.department_deactivate', department_id=d.id) }}" data-confirm="Deactivate department {{ d.name }}? Existing records are preserved.">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button class="btn btn-secondary btn-sm" type="submit"{% if row.active_count %} disabled title="Move or deactivate active employees first"{% endif %}>Deactivate</button>
+            </form>
+            {% else %}
+            <form method="post" action="{{ url_for('directory.department_activate', department_id=d.id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button class="btn btn-secondary btn-sm" type="submit">Activate</button>
+            </form>
+            {% endif %}
+          </div>
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+
+  {% if selected_dept %}
+  <section id="dept-employees-panel" class="panel stack" aria-label="{{ selected_dept.name }} employees">
+    <div class="section-head">
+      <h3>{{ selected_dept.name }} · employees</h3>
+      <div class="row-actions">
+        {% if selected_dept.is_active %}
+        <a class="btn btn-primary btn-sm" href="{{ url_for('directory.employee_new', department=selected_dept.id) }}">Add to {{ selected_dept.name }}</a>
+        {% endif %}
+        <a class="btn btn-secondary btn-sm" href="{{ url_for('directory.employees', department=selected_dept.id) }}">Open full list</a>
+      </div>
+    </div>
+    {% if selected_dept_employees %}
+    <div class="table-wrap"><table class="table">
+      <thead><tr><th>Name</th><th>Job title</th><th>Status</th><th>Actions</th></tr></thead>
+      <tbody>
+      {% for e in selected_dept_employees %}
+        <tr>
+          <td><a href="{{ url_for('directory.employee_detail', employee_id=e.id) }}"><strong>{{ e.full_name }}</strong></a></td>
+          <td>{{ e.job_title or '—' }}</td>
+          <td>
+            {% if e.staff_user_id %}
+              <span class="pill pill-assistant">Linked account</span>
+            {% else %}
+              {{ active_chip(e.is_active) }}
+            {% endif %}
+          </td>
+          <td>
+            <div class="row-actions">
+              <a class="btn btn-secondary btn-sm" href="{{ url_for('directory.employee_edit', employee_id=e.id) }}">Edit</a>
+              <a class="btn btn-secondary btn-sm" href="{{ url_for('directory.employee_detail', employee_id=e.id) }}">View</a>
+            </div>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    {% else %}
+    {{ empty_state('No employees in this department yet', 'Add an employee record or confirm a hire from Recruitment.') }}
+    {% endif %}
+  </section>
+  {% endif %}
+  {% elif q or status != 'all' %}
+  <div class="panel">{{ empty_state('No departments match', 'Try a different search or clear the filters.') }}</div>
+  {% else %}
+  <div class="panel">{{ empty_state('No departments yet', 'Add your first department below.') }}</div>
+  {% endif %}
+
   <section class="panel form-panel" aria-labelledby="dept-form-title">
-    <h2 id="dept-form-title">{{ 'Edit department' if editing else 'Add a department' }}</h2>
-    <form method="post" action="{{ url_for('directory.department_update', department_id=editing.id) if editing else url_for('directory.department_create') }}">
+    <h2 id="dept-form-title">Add a department</h2>
+    <form method="post" action="{{ url_for('directory.department_create') }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       {{ field('Department name', 'name', value=form.name, error=errors.get('name', ''), required=True) }}
       {{ field('Description (optional)', 'description', value=form.description, error=errors.get('description', '')) }}
       <div class="row-actions">
-        <button class="btn btn-primary" type="submit">{{ 'Save changes' if editing else 'Add department' }}</button>
-        {% if editing %}<a class="btn btn-secondary" href="{{ url_for('directory.departments') }}">Cancel</a>{% endif %}
+        <button class="btn btn-primary btn-sm" type="submit">Add department</button>
       </div>
     </form>
   </section>
@@ -28,46 +162,8 @@
       <input class="input" id="q" name="q" type="search" value="{{ q }}" maxlength="100">
     </div>
     {{ select_field('Status', 'status', [('all', 'All'), ('active', 'Active'), ('inactive', 'Inactive')], status) }}
-    <button class="btn btn-secondary" type="submit">Search</button>
-    {% if q or status != 'all' %}<a class="btn btn-quiet" href="{{ url_for('directory.departments') }}">Clear</a>{% endif %}
+    <button class="btn btn-secondary btn-sm" type="submit">Search</button>
+    {% if q or status != 'all' %}<a class="btn btn-quiet btn-sm" href="{{ url_for('directory.departments') }}">Clear</a>{% endif %}
   </form>
-
-  {% if rows %}
-  <div class="table-wrap"><table class="table">
-    <thead><tr><th>Department</th><th>Status</th><th class="num">Active employees</th><th class="num">Total employees</th><th>Actions</th></tr></thead>
-    <tbody>
-    {% for row in rows %}
-      {% set d = row.Department %}
-      <tr>
-        <td><strong>{{ d.name }}</strong>{% if d.description %}<br><span class="muted">{{ d.description }}</span>{% endif %}</td>
-        <td>{{ active_chip(d.is_active) }}</td>
-        <td class="num">{{ row.active_count }}</td>
-        <td class="num">{{ row.total_count }}</td>
-        <td>
-          <div class="row-actions">
-            <a class="btn btn-secondary btn-sm" href="{{ url_for('directory.employees', department=d.id) }}">Employees</a>
-            <a class="btn btn-secondary btn-sm" href="{{ url_for('directory.departments', edit=d.id) }}">Edit</a>
-            {% if d.is_active %}
-            <form method="post" action="{{ url_for('directory.department_deactivate', department_id=d.id) }}">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-              <button class="btn btn-secondary btn-sm" type="submit"{% if row.active_count %} disabled title="Move or deactivate its active employees first"{% endif %}>Deactivate</button>
-            </form>
-            {% else %}
-            <form method="post" action="{{ url_for('directory.department_activate', department_id=d.id) }}">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-              <button class="btn btn-secondary btn-sm" type="submit">Activate</button>
-            </form>
-            {% endif %}
-          </div>
-        </td>
-      </tr>
-    {% endfor %}
-    </tbody>
-  </table></div>
-  {% elif q or status != 'all' %}
-  <div class="panel">{{ empty_state('No departments match', 'Try a different search or clear the filters.') }}</div>
-  {% else %}
-  <div class="panel">{{ empty_state('No departments yet', 'Add your first department above. Every employee belongs to one.') }}</div>
-  {% endif %}
 </div>
 {% endblock %}

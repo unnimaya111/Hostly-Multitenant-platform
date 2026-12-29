@@ -1,10 +1,26 @@
 {% extends "layouts/auth.html" %}
 {% from "components/macros.html" import field, flash_messages %}
-{% block title %}{{ heading }} | {{ config.PRODUCT_NAME }}{% endblock %}
+{% block title %}Company sign in | {{ config.PRODUCT_NAME }}{% endblock %}
 {% block content %}
 {% set current_role = active_role|default('company_admin') %}
-<h1>{{ heading }}</h1>
-<p class="muted">{{ intro }}</p>
+{% set initials = (company.display_name[:2] if company.display_name else 'CO')|upper %}
+<h1>Company sign in</h1>
+<div class="portal-lk" aria-label="Company Portal options">
+  <a class="portal-lk-item is-active" href="{{ url_for('public.access', tab='company') }}">Sign in</a>
+  <a class="portal-lk-item" href="{{ url_for('public.register') }}">Register your company</a>
+</div>
+<div class="portal-steps" aria-label="Step 2 of 2">
+  <i class="is-on" aria-hidden="true"></i>
+  <i class="is-on" aria-hidden="true"></i>
+  <span>Step 2 of 2</span>
+</div>
+<div class="portal-pick">
+  <span class="portal-pick-meta">
+    <span class="portal-mono" aria-hidden="true">{{ initials }}</span>
+    <span>Signing in to <strong>{{ company.display_name }}</strong></span>
+  </span>
+  <a href="{{ url_for('public.access', tab='company') }}">Change</a>
+</div>
 {{ flash_messages() }}
 {% if error %}<div class="alert alert-error" role="alert">{{ error }}</div>{% endif %}
 
@@ -20,7 +36,7 @@
       aria-controls="role-panel-admin"
       aria-selected="{{ 'true' if current_role == 'company_admin' else 'false' }}"
       tabindex="{{ '0' if current_role == 'company_admin' else '-1' }}"
-    >Company Admin Login</button>
+    >Company Admin</button>
     <button
       id="role-tab-receptionist"
       class="login-tab{% if current_role == 'receptionist' %} is-active{% endif %}"
@@ -30,7 +46,7 @@
       aria-controls="role-panel-receptionist"
       aria-selected="{{ 'true' if current_role == 'receptionist' else 'false' }}"
       tabindex="{{ '0' if current_role == 'receptionist' else '-1' }}"
-    >Receptionist Login</button>
+    >Receptionist</button>
   </div>
 
   <section
@@ -44,9 +60,9 @@
     <form method="post" action="{{ action }}" class="form" novalidate>
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="login_role" value="company_admin">
-      {{ field('Company Code', 'company_code', value=submitted_code, autocomplete='organization', required=True, input_id='admin-company-code') }}
-      {{ field('Company Admin Email Address', 'email', 'email', value=(email if current_role == 'company_admin' else ''), autocomplete='username', required=True, input_id='admin-email') }}
-      {{ field('Password', 'password', 'password', autocomplete='current-password', required=True, password_toggle=True, input_id='admin-password') }}
+      <input type="hidden" name="company_code" value="{{ submitted_code }}">
+      {{ field('Email', 'email', 'email', value=(email if current_role == 'company_admin' else ''), autocomplete='username', required=True, input_id='admin-email', icon='mail') }}
+      {{ field('Password', 'password', 'password', autocomplete='current-password', required=True, password_toggle=True, input_id='admin-password', icon='lock') }}
       <button class="btn btn-primary btn-lg" type="submit">Sign in as Company Admin</button>
     </form>
   </section>
@@ -62,20 +78,25 @@
     <form method="post" action="{{ action }}" class="form" novalidate>
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="login_role" value="receptionist">
-      {{ field('Company Code', 'company_code', value=submitted_code, autocomplete='organization', required=True, input_id='rec-company-code') }}
-      {{ field('Receptionist Login ID', 'login_id', value=(login_id if current_role == 'receptionist' else ''), hint='Enter the Login ID assigned by your Company Admin (not your display name or email).', autocomplete='username', required=True, input_id='rec-login-id') }}
-      {{ field('Password', 'password', 'password', autocomplete='current-password', required=True, password_toggle=True, input_id='rec-password') }}
+      <input type="hidden" name="company_code" value="{{ submitted_code }}">
+      {{ field('Receptionist ID', 'login_id', value=(login_id if current_role == 'receptionist' else ''), autocomplete='username', required=True, input_id='rec-login-id', icon='user') }}
+      {{ field('Password', 'password', 'password', autocomplete='current-password', required=True, password_toggle=True, input_id='rec-password', icon='lock') }}
       <button class="btn btn-primary btn-lg" type="submit">Sign in as Receptionist</button>
     </form>
   </section>
 </div>
+<p class="portal-note">Only the account type you choose is checked.</p>
+<details class="portal-help">
+  <summary>Can&#39;t sign in?</summary>
+  <p>Receptionists: ask your Company Admin to reset your password. Company Admins: contact the {{ config.PRODUCT_NAME }} platform team.</p>
+</details>
 {% else %}
 <form method="post" action="{{ action }}" class="form" novalidate>
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <input type="hidden" name="login_role" value="company_admin">
-  {{ field('Company Code', 'company_code', value=submitted_code, autocomplete='organization', required=True, input_id='admin-company-code') }}
-  {{ field('Company Admin Email Address', 'email', 'email', value=email, autocomplete='username', required=True, input_id='admin-email') }}
-  {{ field('Password', 'password', 'password', autocomplete='current-password', required=True, password_toggle=True, input_id='admin-password') }}
+  <input type="hidden" name="company_code" value="{{ submitted_code }}">
+  {{ field('Email', 'email', 'email', value=email, autocomplete='username', required=True, input_id='admin-email', icon='mail') }}
+  {{ field('Password', 'password', 'password', autocomplete='current-password', required=True, password_toggle=True, input_id='admin-password', icon='lock') }}
   <button class="btn btn-primary btn-lg" type="submit">Sign in as Company Admin</button>
 </form>
 <p class="muted portal-note">Receptionist login becomes available once this company is approved by the platform team.</p>

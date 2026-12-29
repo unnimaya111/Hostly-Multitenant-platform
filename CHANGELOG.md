@@ -2,6 +2,44 @@
 
 All notable changes to Hostly are recorded by stage.
 
+## Stage 8.6 — Multilingual AI Assistant (English, Malayalam & Manglish)
+
+- **Hybrid Language Detector & Canonical Query Mapper (`app/ai/multilingual.py`):**
+  - Added `SUPPORTED_LANGUAGE_MODES` (`auto`, `en`, `ml`, `manglish`), `detect_language`, phonetic Latin canonicalization and morphological Manglish detection handling informal spellings and code-switching, `translate_to_canonical_query`, `resolve_relative_date_hint`, and natural Malayalam system/guide localization (`localize_guide_content`, `localize_system_text`) with zero external translation dependencies.
+- **Gateway, Context, Retrieval, Actions & Providers (`app/ai/gateway.py`, `app/ai/context.py`, `app/ai/retrieval.py`, `app/ai/actions.py`, `app/ai/fake_provider.py`, `app/ai/gemini_provider.py`, `app/ai/service.py`, `app/web/visitor.py`):**
+  - Enforced server-side `selected_language` / `response_language` resolution (`Auto` default, manual override, session + signed `conversation_token` continuity without schema changes), localized guardrails, localized single-use `.ha-card` confirmation/cancellation flows (`?lang=ml`), multi-turn Manglish appointment slot/booking/reschedule/cancel handling in `FakeAIProvider`, strict script prompting + `language_mismatch` output validation in `GeminiAIProvider`, and localized contextual navigation links.
+- **Multilingual Assistant Panel & Malayalam Font Support (`app/templates/components/_assistant_panel.html`, `app/static/js/assistant.js`, `app/static/css/components.css`):**
+  - Added the accessible 4-option language selector (`Auto`, `English`, `മലയാളം`, `Manglish`), preserves `conversation_token` across mid-chat language switches, applies `lang="ml"` with `"Noto Sans Malayalam"` on Malayalam bubbles/cards, and keeps full CSP compliance (`no-inline-scripts`).
+- **Stage 8.5 ML Scope Preserved (`app/ml/inference.py`):**
+  - Explicitly kept existing Stage 8.5 `scikit-learn` models, datasets, and `.joblib` artefacts untouched and English-only (`predict_task` cleanly flags Manglish as well as Malayalam script inputs as `uncertain=True`).
+
+## Stage 8.5 — Reproducible Machine Learning (TF-IDF + scikit-learn)
+
+- **Curated Synthetic Datasets & Validation (`data/ml/*`, `app/ml/datasets.py`, `app/ml/registry.py`):**
+  - Added documented English-only synthetic CSV datasets and `dataset_info.json` manifests for 4 tasks (`visitor_intent` 160 rows / 10 classes, `department_category` 120 rows / 5 classes, `faq_category` 144 rows / 8 classes, `sentiment` 120 rows / 3 classes) with strict normalization, empty/label/duplicate checks, and explicit Malayalam/Manglish non-coverage documentation.
+- **Training Pipeline, Comparison & CLI (`app/ml/training.py`, `app/cli.py`, `requirements.txt`):**
+  - Implemented `flask train-models` comparing `LogisticRegression`, `MultinomialNB`, and `LinearSVC` pipelines (`TfidfVectorizer` inside `Pipeline`) via stratified 80/20 splits (`random_state=42`) and 5-fold `StratifiedKFold` CV (`macro F1` selection) on the training split, evaluated once on held-out test sets, saving versioned `model.joblib`, `metadata.json`, `model_card.md`, `confusion_matrix.json`, `confusion_matrix.csv`, and SHA-256 `current.json` manifests in `ml_artefacts/` (outside `app/static/`).
+- **Verified Caching Inference & Advisory Integration (`app/ml/inference.py`, `app/ai/retrieval.py`, `app/ai/service.py`, `app/web/company_portal.py`):**
+  - Enforced SHA-256 verification before `joblib.load()`, cached verified models, flagged out-of-vocabulary and Malayalam/non-Latin inputs as `uncertain=True`, integrated `faq_category` within already-permitted guide filtering, exposed tenant-validated `map_category_to_company_department` (`General` fallback), and surfaced read-only advisory signals in assistant payloads and staff `appointment_detail` without bypassing confirmation, RLS, CV exclusion, or human decisions.
+- **Platform Manager Assistant Models (`/platform/models`, `app/web/platform.py`, `app/templates/platform/models.html`):**
+  - Added `@platform_required` dashboard displaying genuine training status (`Not trained`, `Trained & verified`, `Unavailable`, `Integrity warning`), algorithm comparisons, held-out metrics, confusion matrix tables/CSV downloads, SHA-256 digests, and dataset limitations.
+
+## Stage 8.3 — Controlled AI Actions (Visitor Appointment Workflow)
+
+- **Additive Migration `9c3d4e8f1a22` (`stage8_3_action_confirmations`, chained after `65a91b7e6ea6`; tested on `hostly_test` and left unapplied on `hostly`):**
+  - Added `assistant_action_confirmations` (`AssistantActionConfirmation` in `app/models/assistant.py`, `app/models/__init__.py`) with composite tenant FK `(company_id, appointment_id) -> appointments(company_id, id)`, `token_hash` unique constraint (SHA-256 hash only), `target_state_hash`, 15-minute `expires_at`, strict `scope = 'visitor'`, `action_name`, `status` (`pending` / `confirmed` / `cancelled` / `expired`), `resolved_at` pair check constraints, and PostgreSQL forced RLS (`assistant_action_confirmations_owner_isolation`) restricting access strictly to `app.visitor_id`.
+- **Closed 5-Action Visitor Registry & Atomic Single-Use Confirmation (`app/ai/actions.py`, `app/web/visitor.py`):**
+  - Exposed strictly 5 visitor-scoped actions (`check_available_slots`, `list_my_appointments`, `request_appointment`, `reschedule_appointment`, `cancel_appointment`) and refused/audited unapproved or non-visitor tool requests (`assistant.action_rejected`). Never trusts model-supplied IDs or roles; resolves companies via `CompanyStatus.ACTIVE` + `recruitment.is_company_publicly_eligible`.
+  - Read-only actions query existing availability/appointment logic immediately without DB writes.
+  - Mutating actions create a `pending` single-use `AssistantActionConfirmation` with 15-minute TTL and return a structured `action_card` without changing appointment tables until confirmed via CSRF-protected `@visitor_required` `POST /visitor/assistant/actions/<token>/confirm` or cancelled via `/cancel`.
+  - `confirm_action` uses `SELECT ... FOR UPDATE` inside `visitor_context(visitor.id)`, validates appointment expiry, visit status, company eligibility, locked slot capacity, and `target_state_hash` before marking `confirmed`, delegates execution to `app/services/appointments.py`, and records `assistant.action_read`, `assistant.action_proposed`, `assistant.action_confirmed`, `assistant.action_cancelled`, `assistant.action_rejected`, and `assistant.action_expired` audit entries without logging raw tokens or prompts. Confirmation/cancellation endpoints enforce `Cache-Control: no-store` and return JSON `401` on expired sessions.
+- **Provider & Frontend Integration (`app/ai/gateway.py`, `app/ai/gemini_provider.py`, `app/ai/fake_provider.py`, `app/ai/service.py`, `app/ai/context.py`, `app/static/js/assistant.js`, `app/static/css/components.css`):**
+  - Added `ActionProposal`, `available_tools`, and `tool_call` to `AssistantPrompt`/`GatewayResponse`, including declared tool size in worst-case cost reservation (`estimate_max_cost_inr`).
+  - Configured `GeminiAIProvider` with `FunctionDeclaration` schemas and `AutomaticFunctionCallingConfig(disable=True)`, and added deterministic offline action proposal matching in `FakeAIProvider` for tests and offline use.
+  - Updated `assistant.js` and `components.css` with CSP-safe DOM `.ha-card` confirmation cards (confirm/cancel buttons, single-flight disable guard, expiry/conflict messages, light/dark support).
+- **Automated Verification (`tests/unit/test_stage8_3_actions.py`, `tests/security/test_tenant_isolation.py`):**
+  - Added tests covering closed allowlist enforcement, non-visitor isolation, read-only actions, full confirmation/reschedule/cancel workflows, CSRF, cross-visitor denial, 15-minute expiry, stale state rejection, PostgreSQL `threading.Barrier(2)` single-use replay protection, mocked `gemini-3.5-flash-lite` tool calls, and forced RLS verification on `assistant_action_confirmations`.
+
 ## Stage 8.2 — Gemini AI Integration & Atomic ₹500 Monthly Ceiling
 
 - **Google Gemini Adapter (`app/ai/gemini_provider.py`, `app/ai/gateway.py`, `requirements.txt`):**

@@ -1,0 +1,10 @@
+{
+  "task": "department_category",
+  "version": "v1",
+  "model_file": "v1/model.joblib",
+  "metadata_file": "v1/metadata.json",
+  "confusion_matrix_csv": "v1/confusion_matrix.csv",
+  "model_sha256": "8d1462fca21e3f3a228ef5495da3253cf0fea7ad434dfd682f51c0b2851f09c8",
+  "metadata_sha256": "682ebe020f0123a0f20c09f447ca2b6455837d91086a7604b1da5025438ab5d7",
+  "updated_at": "2026-12-22T08:38:18.268072+00:00"
+}

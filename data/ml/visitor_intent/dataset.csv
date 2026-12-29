@@ -1,0 +1,161 @@
+text,label
+How do visitor appointments work at companies on Hostly?,appointment_enquiry
+Where can I see the status of my upcoming appointment?,appointment_enquiry
+Do I need an approval before visiting with an appointment?,appointment_enquiry
+What happens after I submit an appointment request?,appointment_enquiry
+Can you explain how appointment expiry works for pending visits?,appointment_enquiry
+How long does my appointment reference stay active?,appointment_enquiry
+What details do I need to bring for my scheduled visit?,appointment_enquiry
+How do I check my past appointment history on my dashboard?,appointment_enquiry
+Are appointments tied to a specific department at a company?,appointment_enquiry
+Why is my appointment status showing as pending review?,appointment_enquiry
+Who approves or rejects my requested meeting time?,appointment_enquiry
+Can I view notifications when reception approves my booking?,appointment_enquiry
+What does reschedule requested mean on my appointment page?,appointment_enquiry
+How does the Hostly appointment approval workflow operate?,appointment_enquiry
+Where do I find my APT reference code for tomorrow?,appointment_enquiry
+Is an appointment required before arriving at reception?,appointment_enquiry
+What time slots are open for Sales tomorrow morning?,appointment_availability
+Check available appointment slots for Engineering on Friday.,appointment_availability
+Are there any free slots left on 2027-02-10 afternoon?,appointment_availability
+Which hours are open for booking with Human Resources next week?,appointment_availability
+Can you look up slot availability for Monday at 10 AM?,appointment_availability
+How many openings remain in Support on Tuesday?,appointment_availability
+Check whether slots are open for Finance this Thursday.,appointment_availability
+Are any afternoon slots free for Operations next Wednesday?,appointment_availability
+Show remaining slot capacity for IT on 2027-03-04.,appointment_availability
+Is the company open for bookings on that public holiday?,appointment_availability
+Do they have any available times before noon tomorrow?,appointment_availability
+Please check slot availability for Procurement on Friday.,appointment_availability
+Let me know what times are bookable this week for Marketing.,appointment_availability
+Are morning appointment times still available today?,appointment_availability
+Can I check open department slots without submitting a request?,appointment_availability
+When is the earliest available slot for Legal this month?,appointment_availability
+Please book an appointment with Sales for tomorrow at 10:00.,appointment_request
+I want to request an appointment with Engineering for a demo.,appointment_request
+Schedule a meeting with Finance on Tuesday afternoon at 14:00.,appointment_request
+Can you set up a booking request for me at Harbor Works?,appointment_request
+Create a visit request for HR next Monday at 09:30.,appointment_request
+I would like to book a slot with Support for contract onboarding.,appointment_request
+Reserve an appointment with Operations for Friday morning.,appointment_request
+Help me submit an appointment request for equipment inspection.,appointment_request
+Please request a visit to Legal on 2027-03-12 at 11:00.,appointment_request
+Book me a meeting with Procurement for supplier review.,appointment_request
+Submit a new appointment request for IT & Security tomorrow.,appointment_request
+I need to schedule an in-person consultation with Marketing.,appointment_request
+Request a 10:00 appointment slot with Facilities for site tour.,appointment_request
+Set up a visitor booking for partner briefing next Wednesday.,appointment_request
+Can we arrange an appointment with Administration this Friday?,appointment_request
+Book an office visit with Sales for annual account planning.,appointment_request
+I need to reschedule my appointment APT-9012ABCD to Friday.,appointment_rescheduling
+Move my booking APT-4411EF22 to next Monday at 11:00.,appointment_rescheduling
+Can we change the date of my upcoming visit to Thursday?,appointment_rescheduling
+Please shift my appointment time from 10:00 to 14:00.,appointment_rescheduling
+I want to postpone my Tuesday meeting to next week.,appointment_rescheduling
+Reschedule appointment APT-7788CC11 to another department slot.,appointment_rescheduling
+Is it possible to move my approved visit to an afternoon slot?,appointment_rescheduling
+Change my scheduled appointment to a later day this month.,appointment_rescheduling
+Help me pick a new time for my existing appointment request.,appointment_rescheduling
+Can I update my booking date because my flight was delayed?,appointment_rescheduling
+Rebook my Thursday morning visit for Friday at 15:00.,appointment_rescheduling
+Please request a new slot for appointment APT-1234WXYZ.,appointment_rescheduling
+Switch my confirmed meeting to next Tuesday morning.,appointment_rescheduling
+I would like to adjust the time of my scheduled visit.,appointment_rescheduling
+Move my Harbor appointment to next month instead.,appointment_rescheduling
+Can you help reschedule my visit to a different slot?,appointment_rescheduling
+Please cancel my appointment APT-5566GH77.,appointment_cancellation
+I want to withdraw and cancel my upcoming visit tomorrow.,appointment_cancellation
+Cancel my scheduled meeting because I can no longer attend.,appointment_cancellation
+Remove my pending booking request for next Tuesday.,appointment_cancellation
+Can you cancel appointment APT-9900KK11 for me?,appointment_cancellation
+I need to call off my visit to Engineering this afternoon.,appointment_cancellation
+Abort my appointment reservation before the meeting time.,appointment_cancellation
+How do I cancel an approved appointment I cannot make?,appointment_cancellation
+Please mark my booking for Friday as cancelled.,appointment_cancellation
+I have a conflict so cancel my scheduled slot at Finance.,appointment_cancellation
+Stop my pending appointment request at Summit Corp.,appointment_cancellation
+Withdraw my appointment for 2027-02-18 right away.,appointment_cancellation
+Can you cancel the visit I booked earlier today?,appointment_cancellation
+I will not be travelling so cancel my office appointment.,appointment_cancellation
+Cancel my Harbor Works booking reference APT-3344MN99.,appointment_cancellation
+Close my upcoming appointment so the slot frees up.,appointment_cancellation
+Where is Harbor Works located and what is their website?,company_information
+Tell me about Summit Labs and the services they provide.,company_information
+Where can I find active companies registered on Hostly?,company_information
+What are the normal operating hours for Acme Technologies?,company_information
+Does this company publish contact email and office address?,company_information
+Show me public overview details for Harbor Logistics.,company_information
+Is Horizon Systems closed on national public holidays?,company_information
+Which timezone does this company operate in?,company_information
+How can I search the company directory by name?,company_information
+What kind of organisation is registered under slug harbor?,company_information
+Where can I check a company's visiting policy and parking?,company_information
+Does Apex Bio accept visitors on Saturday mornings?,company_information
+Are all listed organisations verified by the platform?,company_information
+Give me general profile information about Nova Retail.,company_information
+What office address is listed on the company public page?,company_information
+How do I register my own company on the Hostly portal?,company_information
+Which department handles vendor invoices and billing?,department_enquiry
+Who should I choose for software security onboarding?,department_enquiry
+What departments are active at Harbor Works right now?,department_enquiry
+Which team manages workplace maintenance and building access?,department_enquiry
+Should I meet Legal or Procurement for a master agreement?,department_enquiry
+Who handles employee verification and personnel records?,department_enquiry
+Which department looks after enterprise product demos?,department_enquiry
+Tell me which internal teams exist in this company workspace.,department_enquiry
+Where should I direct a network hardware audit visit?,department_enquiry
+Which unit manages customer escalations and service renewals?,department_enquiry
+What department covers office leasing and parking permits?,department_enquiry
+Who handles payroll compliance and expense reimbursements?,department_enquiry
+Which team oversees compliance contracts and NDAs?,department_enquiry
+Is there an Engineering department open for technical visits?,department_enquiry
+Who manages corporate media campaigns and brand partnerships?,department_enquiry
+Which group processes purchase orders and supplier quotes?,department_enquiry
+How do I apply for an open job vacancy at a company?,recruitment_enquiry
+Can I browse published vacancies without signing in first?,recruitment_enquiry
+What file formats are accepted when I upload my CV?,recruitment_enquiry
+Where can I track the status of my submitted job application?,recruitment_enquiry
+Can I submit a general-interest CV if no role fits?,recruitment_enquiry
+Is there a file size limit for PDF or DOCX resumes?,recruitment_enquiry
+Can I apply for a vacancy as a guest without registering?,recruitment_enquiry
+What does Shortlisted mean on my recruitment application?,recruitment_enquiry
+How can I check if jobs are open at Harbor Works?,recruitment_enquiry
+Why is my application marked Not selected after interview?,recruitment_enquiry
+Can I reapply after my previous job application closed?,recruitment_enquiry
+Where do I view messages from the hiring team?,recruitment_enquiry
+Do companies keep uploaded CV files private and secure?,recruitment_enquiry
+How long are CVs retained after a recruitment cycle closes?,recruitment_enquiry
+Where is the Jobs listing page on Hostly?,recruitment_enquiry
+Can the assistant read or summarise my uploaded resume?,recruitment_enquiry
+What do I say when I arrive at the reception front desk?,reception_check_in
+Can a walk-in visitor be checked in without a prior booking?,reception_check_in
+How does the receptionist verify my APT appointment reference?,reception_check_in
+Where is the reception desk located inside the lobby?,reception_check_in
+Do receptionists record when my meeting starts and ends?,reception_check_in
+What happens when I check out after finishing my visit?,reception_check_in
+Are QR codes needed at reception or only the APT reference?,reception_check_in
+How does reception handle late arrivals for approved visits?,reception_check_in
+Can I register at the desk if I arrived unexpectedly?,reception_check_in
+Does front desk check-in link walk-ins to my visitor login?,reception_check_in
+Who confirms visitor arrival at the entrance lobby?,reception_check_in
+Where should guests sign in upon entering the office?,reception_check_in
+How long does reception check-in normally take?,reception_check_in
+Should I show photo ID along with my appointment reference?,reception_check_in
+What should I do while waiting in the reception area?,reception_check_in
+How do reception staff log when an appointment is completed?,reception_check_in
+What does the Hostly platform do overall?,general_enquiry
+Who uses Hostly across companies and visitors?,general_enquiry
+Hello can you explain what features Hostly supports?,general_enquiry
+How do I update my visitor account password securely?,general_enquiry
+Does Hostly separate visitor accounts from company staff accounts?,general_enquiry
+What can this AI assistant help me with right now?,general_enquiry
+How does Hostly keep one company's data separate from another's?,general_enquiry
+Where do I sign in to my global visitor account?,general_enquiry
+Can I use one visitor account across multiple companies?,general_enquiry
+What privacy controls protect my personal visitor profile?,general_enquiry
+Why is my account temporarily locked after failed logins?,general_enquiry
+What browsers work best with the Hostly web portal?,general_enquiry
+Is there a quick overview of how Hostly works?,general_enquiry
+Who manages company approvals across the platform?,general_enquiry
+Can you clarify the difference between visitor and staff login?,general_enquiry
+Thanks for the help where can I read Hostly documentation?,general_enquiry

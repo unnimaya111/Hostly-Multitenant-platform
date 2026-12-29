@@ -1,0 +1,91 @@
+{% extends "layouts/workspace.html" %}
+{% from "components/macros.html" import textarea_field, flash_messages, empty_state %}
+{% block title %}Chat history | {{ company_name }}{% endblock %}
+{% block content %}
+<div class="stack">
+  <div class="section-head">
+    <div>
+      <h1>Chat history</h1>
+      <p class="muted">Read-only record. To reply, continue in the assistant.</p>
+    </div>
+    <div class="row-actions">
+      {% if channel == 'reception_admin' %}
+      <button class="btn btn-primary btn-sm" type="button" data-ha-new-channel="reception_admin">New conversation</button>
+      {% endif %}
+      <a class="btn btn-secondary btn-sm" href="{{ url_for('company.desk') }}">Reception desk</a>
+    </div>
+  </div>
+  {{ flash_messages() }}
+
+  <div class="login-tabs" role="tablist" aria-label="Reception communication channels">
+    <a class="login-tab{% if channel == 'visitor_reception' %} is-active{% endif %}" href="{{ url_for('company.reception_chats', channel='visitor_reception') }}">Visitor handover ({{ visitor_threads|length }})</a>
+    <a class="login-tab{% if channel == 'reception_admin' %} is-active{% endif %}" href="{{ url_for('company.reception_chats', channel='reception_admin') }}">Receptionist &lt;-&gt; Company Admin ({{ admin_threads|length }})</a>
+  </div>
+
+  {% set active_threads = admin_threads if channel == 'reception_admin' else visitor_threads %}
+  {% if active_threads %}
+  <div{% if selected_thread %} class="split-detail"{% endif %}>
+    <section class="panel stack" aria-label="Conversations list">
+      <h2>{{ 'Receptionist <-> Company Admin' if channel == 'reception_admin' else 'Visitor <-> Receptionist (Visitor handover)' }}</h2>
+      <div class="table-wrap"><table class="table">
+        <thead><tr><th>{{ 'Topic' if channel == 'reception_admin' else 'Visitor' }}</th><th>Status</th><th>Updated</th><th>Action</th></tr></thead>
+        <tbody>
+        {% for t in active_threads %}
+          {% set is_sel = selected_thread and selected_thread.id == t.id %}
+          <tr{% if is_sel %} class="tr-selected"{% endif %}>
+            <td>
+              <strong>{{ t.visitor.full_name if t.visitor else t.subject }}</strong>
+              {% if t.visitor %}<br><span class="hint">{{ t.visitor.email }}</span>{% endif %}
+            </td>
+            <td>
+              <span class="chip {{ 'chip-pending' if t.status == 'waiting' else ('chip-approved' if t.status == 'open' else 'chip-cancelled') }}">
+                {{ 'Waiting' if t.status == 'waiting' else ('Connected' if t.status == 'open' else 'Closed') }}
+              </span>
+            </td>
+            <td class="num">{{ when(t.last_message_at) }}</td>
+            <td><a class="btn btn-secondary btn-sm" href="{{ url_for('company.reception_chats', channel=channel, thread=t.id) }}">Open</a></td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table></div>
+    </section>
+
+    {% if selected_thread %}
+    <section class="panel stack" aria-label="Selected thread history">
+      <div class="feature-card-head">
+        <div>
+          <h2>{{ selected_thread.visitor.full_name if selected_thread.visitor else selected_thread.subject }}</h2>
+          <p class="muted">{{ selected_thread.subject }}</p>
+        </div>
+        <div class="row-actions">
+          <span class="chip {{ 'chip-pending' if selected_thread.status == 'waiting' else ('chip-approved' if selected_thread.status == 'open' else 'chip-cancelled') }}">
+            {{ 'Waiting' if selected_thread.status == 'waiting' else ('Connected' if selected_thread.status == 'open' else 'Closed') }}
+          </span>
+          {% if selected_thread.status != 'closed' %}
+          <button class="btn btn-primary btn-sm" type="button" data-continue-thread="{{ selected_thread.id }}" data-continue-channel="{{ selected_thread.channel_type }}">Continue in assistant</button>
+          {% elif selected_thread.channel_type == 'reception_admin' %}
+          <button class="btn btn-primary btn-sm" type="button" data-ha-new-channel="reception_admin">Start new conversation</button>
+          {% endif %}
+        </div>
+      </div>
+      <div class="ha-human-msgs is-page">
+        {% for m in selected_thread.messages %}
+        <div class="ha-human-msg {{ 'is-me' if m.sender_role == 'receptionist' else 'is-staff' }}">
+          <span class="ha-human-meta">{{ 'Receptionist' if m.sender_role == 'receptionist' else ('Visitor' if m.sender_role == 'visitor' else 'Company Admin') }} · <span class="num">{{ when(m.created_at) }}</span></span>
+          <p>{{ m.body }}</p>
+        </div>
+        {% endfor %}
+      </div>
+      {% if selected_thread.status == 'closed' %}
+      <p class="muted">This conversation is closed.</p>
+      {% endif %}
+    </section>
+    {% endif %}
+  </div>
+  {% else %}
+  <div class="panel">
+    {{ empty_state('No conversations yet', 'Messages from visitors requesting human help or discussions with Company Admin appear here.') }}
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

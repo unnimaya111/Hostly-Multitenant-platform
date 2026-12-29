@@ -12,6 +12,7 @@ from app.extensions import db
 from app.models.accounts import AccountStatus, StaffRole, StaffToken, StaffUser, TokenPurpose
 from app.models.base import utcnow
 from app.models.company import Company, CompanyStatus
+from app.models.directory import Department, Employee
 from app.security.auth import (
     INVITE_EXPIRY_HOURS,
     RESET_EXPIRY_HOURS,
@@ -23,8 +24,9 @@ from app.security.auth import (
     unusable_password_hash,
     verify_password,
 )
+from app.security.tenancy import tenant_context
 from app.services import audit
-from app.services.directory import EMAIL_PATTERN
+from app.services.directory import EMAIL_PATTERN, parse_uuid
 
 LOGIN_ID_PATTERN = re.compile(r"^[a-z0-9._-]{3,32}$")
 
@@ -187,6 +189,132 @@ def revoke_staff_token(
     return None
 
 
+def _resolve_receptionist_department(company_id, department_id=None) -> Department:
+    """Resolve an active department for a receptionist Employee record, creating 'Reception' if none exists."""
+    dept_uuid = parse_uuid(department_id)
+    if dept_uuid is not None:
+        chosen = db.session.scalar(
+            select(Department).where(
+                Department.company_id == company_id,
+                Department.id == dept_uuid,
+                Department.is_active.is_(True),
+            )
+        )
+        if chosen is not None:
+            return chosen
+
+    active_depts = list(
+        db.session.scalars(
+            select(Department)
+            .where(Department.company_id == company_id, Department.is_active.is_(True))
+            .order_by(func.lower(Department.name), Department.id)
+        ).all()
+    )
+    for preferred in ("reception", "front desk", "administration"):
+        for dept in active_depts:
+            if dept.name.strip().lower() == preferred:
+                return dept
+    if active_depts:
+        return active_depts[0]
+
+    # Inactive department named Reception? Reactivate or create cleanly if absent
+    existing_rec = db.session.scalar(
+        select(Department).where(
+            Department.company_id == company_id,
+            func.lower(Department.name) == "reception",
+        )
+    )
+    if existing_rec is not None:
+        existing_rec.is_active = True
+        db.session.flush()
+        return existing_rec
+
+    dept = Department(company_id=company_id, name="Reception", is_active=True)
+    db.session.add(dept)
+    db.session.flush()
+    return dept
+
+
+def sync_receptionist_employee(
+    company: Company,
+    staff_user: StaffUser,
+    *,
+    department_id=None,
+) -> tuple[Employee | None, bool]:
+    """Ensure a Receptionist StaffUser has a matching Employee record synced with their status."""
+    if staff_user.role != StaffRole.RECEPTIONIST.value or staff_user.company_id != company.id:
+        return None, False
+
+    target_active = staff_user.status == AccountStatus.ACTIVE.value
+    emp = db.session.scalar(
+        select(Employee).where(
+            Employee.company_id == company.id,
+            Employee.staff_user_id == staff_user.id,
+        )
+    )
+    if emp is not None:
+        emp.full_name = staff_user.full_name
+        if not emp.job_title:
+            emp.job_title = "Receptionist"
+        if target_active and emp.department is not None and not emp.department.is_active:
+            emp.department_id = _resolve_receptionist_department(company.id, department_id).id
+        emp.is_active = target_active
+        db.session.flush()
+        return emp, False
+
+    dept = _resolve_receptionist_department(company.id, department_id)
+    emp = Employee(
+        company_id=company.id,
+        department_id=dept.id,
+        staff_user_id=staff_user.id,
+        full_name=staff_user.full_name,
+        job_title="Receptionist",
+        is_active=target_active,
+    )
+    db.session.add(emp)
+    db.session.flush()
+    return emp, True
+
+
+def receptionist_employee_map(company_id) -> dict:
+    """Return {staff_user_id: Employee} with loaded department for the company."""
+    rows = list(
+        db.session.scalars(
+            select(Employee).where(
+                Employee.company_id == company_id,
+                Employee.staff_user_id.is_not(None),
+            )
+        ).all()
+    )
+    return {row.staff_user_id: row for row in rows}
+
+
+def backfill_receptionist_employees() -> tuple[int, int]:
+    """Idempotently link/create Employee rows for every Receptionist across all companies."""
+    created = 0
+    synced = 0
+    companies = list(db.session.scalars(select(Company).order_by(Company.created_at.asc())).all())
+    for company in companies:
+        with tenant_context(company.id):
+            recs = list(
+                db.session.scalars(
+                    select(StaffUser).where(
+                        StaffUser.company_id == company.id,
+                        StaffUser.role == StaffRole.RECEPTIONIST.value,
+                    )
+                ).all()
+            )
+            for user in recs:
+                emp, was_created = sync_receptionist_employee(company, user)
+                if emp is not None:
+                    if was_created:
+                        created += 1
+                    else:
+                        synced += 1
+            db.session.commit()
+    return created, synced
+
+
 def create_receptionist(
     company: Company,
     *,
@@ -196,6 +324,7 @@ def create_receptionist(
     confirm_password: str,
     actor_id,
     can_manage_recruitment: bool = False,
+    department_id=None,
 ) -> tuple[StaffUser | None, dict[str, str]]:
     """Create an active Receptionist account directly (no invitation link, must change password at first login)."""
     errors: dict[str, str] = {}
@@ -235,7 +364,7 @@ def create_receptionist(
         role=StaffRole.RECEPTIONIST.value,
         status=AccountStatus.ACTIVE.value,
         can_manage_recruitment=bool(can_manage_recruitment),
-        must_change_password=True,
+        must_change_password=False,
     )
     try:
         db.session.add(user)
@@ -244,6 +373,7 @@ def create_receptionist(
         db.session.rollback()
         return None, {"login_id": "A staff account with this Login ID already exists in this company."}
 
+    emp, _ = sync_receptionist_employee(company, user, department_id=department_id)
     audit.record(
         "staff.receptionist_created",
         actor_audience="staff",
@@ -251,7 +381,11 @@ def create_receptionist(
         company_id=company.id,
         target_type="staff_user",
         target_id=user.id,
-        detail={"login_id": norm_id, "can_manage_recruitment": bool(can_manage_recruitment)},
+        detail={
+            "login_id": norm_id,
+            "can_manage_recruitment": bool(can_manage_recruitment),
+            "employee_id": str(emp.id) if emp else None,
+        },
     )
     db.session.commit()
     return user, {}
@@ -300,6 +434,7 @@ def enable_staff_account(
     staff_user.status = AccountStatus.ACTIVE.value
     staff_user.failed_attempts = 0
     staff_user.locked_until = None
+    sync_receptionist_employee(company, staff_user)
     audit.record(
         "staff.account_enabled",
         actor_audience=actor_audience,
@@ -340,7 +475,7 @@ def reset_receptionist_password(
         return errors
 
     staff_user.password_hash = hash_password(password)
-    staff_user.must_change_password = True
+    staff_user.must_change_password = False
     staff_user.failed_attempts = 0
     staff_user.locked_until = None
     revoked = revoke_subject_sessions("staff", staff_user.id)
@@ -372,6 +507,7 @@ def disable_staff_account(
     now = utcnow()
     staff_user.status = AccountStatus.DISABLED.value
     revoke_subject_sessions("staff", staff_user.id)
+    sync_receptionist_employee(company, staff_user)
     open_tokens = db.session.scalars(
         select(StaffToken).where(
             StaffToken.company_id == company.id,

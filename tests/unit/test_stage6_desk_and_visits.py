@@ -190,7 +190,7 @@ def test_reception_desk_reference_lookup_checkin_meeting_checkout_and_audit(app,
         db.session.commit()
         pending_ref = pending_appt.reference
 
-    # Company Admin is blocked (403) from operational desk routes, but gets read-only /app/visits.
+    # Company Admin is blocked (403) from operational desk routes and Receptionist-only /app/visits.
     admin_c = app.test_client()
     login_staff(
         admin_c,
@@ -204,7 +204,9 @@ def test_reception_desk_reference_lookup_checkin_meeting_checkout_and_audit(app,
     assert admin_c.post("/c/acme/app/desk/lookup", data={"reference": s_a["appt_ref"]}).status_code == 403
     assert admin_c.post("/c/acme/app/desk/check-in", data={"reference": s_a["appt_ref"]}).status_code == 403
     assert admin_c.post("/c/acme/app/desk/walk-in", data={}).status_code == 403
-    assert admin_c.get("/c/acme/app/visits").status_code == 200
+    assert admin_c.get("/c/acme/app/visits").status_code == 403
+    admin_overview = admin_c.get("/c/acme/app/overview").get_data(as_text=True)
+    assert "/c/acme/app/visits" not in admin_overview
 
     # Receptionist of Beta cannot open Acme desk or check in Acme appointment reference.
     rec_b = app.test_client()
@@ -278,14 +280,31 @@ def test_reception_desk_reference_lookup_checkin_meeting_checkout_and_audit(app,
     assert rec_b.post(f"/c/acme/app/desk/visits/{visit_id}/start-meeting").status_code == 403
     assert rec_b.post(f"/c/beta/app/desk/visits/{visit_id}/start-meeting").status_code == 404
 
+    inside_desk_html = rec_a.get("/c/acme/app/desk").get_data(as_text=True)
+    assert "Start meeting" in inside_desk_html
+    assert "Complete &amp; Check out" in inside_desk_html or "Complete & Check out" in inside_desk_html
+
+    # Company Admin sees live "Checked in" progress on Appointment oversight (without desk actions)
+    admin_checked_in = admin_c.get("/c/acme/app/appointments?status=Checked+in").get_data(as_text=True)
+    assert s_a["appt_ref"] in admin_checked_in and "Checked in" in admin_checked_in
+    assert "/desk/check-out" not in admin_checked_in and "/desk/visits/" not in admin_checked_in
+
     # Start meeting once succeeds; second fails 422.
     assert rec_a.post(f"/c/acme/app/desk/visits/{visit_id}/start-meeting").status_code == 302
     assert rec_a.post(f"/c/acme/app/desk/visits/{visit_id}/start-meeting").status_code == 422
+    admin_meeting = admin_c.get("/c/acme/app/appointments?status=Meeting+started").get_data(as_text=True)
+    assert s_a["appt_ref"] in admin_meeting and "Meeting started" in admin_meeting
 
-    # Check out succeeds; second checkout and post-checkout start-meeting fail 422.
+    # Complete & Check out succeeds; second checkout and post-checkout start-meeting fail 422.
     assert rec_a.post(f"/c/acme/app/desk/visits/{visit_id}/check-out").status_code == 302
     assert rec_a.post(f"/c/acme/app/desk/visits/{visit_id}/check-out").status_code == 422
     assert rec_a.post(f"/c/acme/app/desk/visits/{visit_id}/start-meeting").status_code == 422
+
+    # Completed visit appears cleanly in Receptionist visit history and is searchable by appointment reference
+    hist_html = rec_a.get(f"/c/acme/app/visits?q={s_a['appt_ref']}").get_data(as_text=True)
+    assert "Checked out" in hist_html and "Completed" in hist_html and "Alice Acme" in hist_html
+    admin_completed = admin_c.get("/c/acme/app/appointments?status=Completed").get_data(as_text=True)
+    assert s_a["appt_ref"] in admin_completed and "Completed" in admin_completed
 
     with app.app_context(), tenant_context(s_a["company_id"]):
         visit = db.session.get(Visit, visit_id)

@@ -25,12 +25,22 @@
   <section class="panel form-panel stack">
     {% if existing_active %}
       <div class="alert alert-info" role="status">
-        You already have an active submission (<strong>{{ existing_active.reference }}</strong>, status: <strong>{{ existing_active.status }}</strong>).
-        A new submission can only be sent after an existing one is closed as Not selected.
+        {% if mode == 'vacancy' %}
+          You have already applied for this job at this company.
+          (<strong>{{ existing_active.reference }}</strong>, status: <strong>{{ existing_active.status }}</strong>)
+        {% else %}
+          You already have an active submission (<strong>{{ existing_active.reference }}</strong>, status: <strong>{{ existing_active.status }}</strong>).
+          A new submission can only be sent after an existing one is closed as Not selected.
+        {% endif %}
       </div>
       <div class="row-actions">
-        <a class="btn btn-primary" href="{{ url_for('visitor.application_detail', application_id=existing_active.id) }}">View active submission</a>
+        <a class="btn btn-primary" href="{{ url_for('visitor.application_detail', application_id=existing_active.id) }}">View application</a>
         <a class="btn btn-secondary" href="{{ url_for('visitor.dashboard', tab='applications') }}">Back to dashboard</a>
+      </div>
+    {% elif capacity is defined and capacity and capacity.is_filled %}
+      <div class="alert alert-info" role="status">All positions for this vacancy have been filled.</div>
+      <div class="row-actions">
+        <a class="btn btn-secondary" href="{{ url_for('public.jobs') }}">Browse other jobs</a>
       </div>
     {% else %}
       <div class="token-box">

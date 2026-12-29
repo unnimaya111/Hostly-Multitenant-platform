@@ -103,10 +103,10 @@ def test_company_login_enforces_role_tabs_and_company_code(client, seed, app):
     seed.staff(company, "desk@acme.test", "receptionist", name="Rita Desk")
 
     login_html = client.get("/c/acme/login").get_data(as_text=True)
-    assert "Company Admin Login" in login_html
-    assert "Receptionist Login" in login_html
-    assert "Company Admin Email Address" in login_html
-    assert "Receptionist Login ID" in login_html
+    assert "Company Admin" in login_html
+    assert "Receptionist" in login_html
+    assert "Email" in login_html
+    assert "Receptionist ID" in login_html
     assert 'name="login_id"' in login_html
     assert 'name="company_code"' in login_html
 

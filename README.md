@@ -1,7 +1,7 @@
 # Hostly — AI-Powered Multi-Tenant Reception & Visitor Management Platform
 
 <p align="center">
-  **A centralized platform for smarter reception, visitor management, recruitment, and company communication.**
+**A centralized platform for smarter reception, visitor management, recruitment, and company communication.**
 </p>
 
 ---

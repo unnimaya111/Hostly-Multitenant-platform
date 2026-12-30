@@ -1447,3 +1447,92 @@ def test_custom_departments_onboarding_and_platform_audit_filters(client, seed, 
     assert bad_filters.status_code == 200
     assert "Start date must use YYYY-MM-DD format." in bad_filters.get_data(as_text=True)
     assert "Invalid company filter ignored." in bad_filters.get_data(as_text=True)
+
+
+def test_vercel_readonly_filesystem_and_missing_logo_fail_gracefully(
+    app, client, seed, monkeypatch, tmp_path
+):
+    """Reading missing/inaccessible uploads must never create dirs or crash public/company routes."""
+    import errno
+
+    from werkzeug.datastructures import FileStorage
+
+    from app.services import onboarding, recruitment
+
+    co_id = seed.company("vercelco", status="active", name="Vercel Safe Co")
+    seed.application(co_id, status="approved")
+    with app.app_context():
+        co = db.session.get(Company, co_id)
+        co.logo_stored_name = "missing-logo-token.png"
+        co.logo_content_type = "image/png"
+        db.session.commit()
+
+    # 1. Missing directory on read must not call mkdir or create folders
+    missing_dir = tmp_path / "never_created_uploads"
+    orig_upload_folder = app.config.get("UPLOAD_FOLDER")
+    orig_instance_path = app.instance_path
+    try:
+        app.config["UPLOAD_FOLDER"] = str(missing_dir)
+        with app.app_context():
+            assert onboarding.resolve_stored_file("missing-logo-token.png") is None
+            assert not missing_dir.exists()
+            assert recruitment.cv_upload_root(create=False) == (missing_dir / "cvs").resolve()
+            assert not (missing_dir / "cvs").exists()
+
+        # 2. Simulated Vercel read-only deployment bundle (/var/task/instance, VERCEL=1, no UPLOAD_FOLDER)
+        app.config["UPLOAD_FOLDER"] = None
+        app.instance_path = "/var/task/instance"
+        mkdir_calls = []
+
+        def _fail_mkdir(self, *args, **kwargs):
+            mkdir_calls.append(str(self))
+            raise OSError(errno.EROFS, "Read-only file system", str(self))
+
+        with monkeypatch.context() as mp:
+            mp.setenv("VERCEL", "1")
+            mp.setattr(Path, "mkdir", _fail_mkdir)
+
+            home_res = client.get("/")
+            assert home_res.status_code == 200
+            assert "Vercel Safe Co" in home_res.get_data(as_text=True)
+            assert "/c/vercelco/branding/logo" not in home_res.get_data(as_text=True)
+
+            companies_res = client.get("/companies")
+            assert companies_res.status_code == 200
+            assert "Vercel Safe Co" in companies_res.get_data(as_text=True)
+
+            co_res = client.get("/c/vercelco")
+            assert co_res.status_code == 200
+            assert "/c/vercelco/branding/logo" not in co_res.get_data(as_text=True)
+
+            assert client.get("/c/vercelco/branding/logo").status_code == 404
+            assert mkdir_calls == []
+
+            # Write helpers must fail gracefully (never write to /tmp or call mkdir inside /var/task)
+            with app.app_context():
+                fake_pdf = FileStorage(stream=io.BytesIO(PDF_BYTES), filename="doc.pdf", content_type="application/pdf")
+                meta, err = onboarding.validate_and_store_upload(fake_pdf)
+                assert meta is None and err is not None and "read-only" in err.lower()
+                fake_cv = FileStorage(stream=io.BytesIO(PDF_BYTES), filename="cv.pdf", content_type="application/pdf")
+                cv_meta, cv_err = recruitment.validate_and_store_cv(fake_cv)
+                assert cv_meta is None and cv_err is not None and "read-only" in cv_err.lower()
+                assert mkdir_calls == []
+    finally:
+        app.config["UPLOAD_FOLDER"] = orig_upload_folder
+        app.instance_path = orig_instance_path
+
+    # 3. Local writable development behavior remains preserved
+    local_dir = tmp_path / "local_uploads"
+    try:
+        app.config["UPLOAD_FOLDER"] = str(local_dir)
+        with app.app_context():
+            fake_png = FileStorage(stream=io.BytesIO(PNG_BYTES), filename="logo.png", content_type="image/png")
+            stored_meta, stored_err = onboarding.validate_and_store_upload(fake_png, kind="image")
+            assert stored_err is None and stored_meta is not None
+            resolved = onboarding.resolve_stored_file(stored_meta["stored_name"])
+            assert resolved is not None and resolved.is_file()
+            onboarding.remove_upload_file(stored_meta["stored_name"])
+            assert onboarding.resolve_stored_file(stored_meta["stored_name"]) is None
+    finally:
+        app.config["UPLOAD_FOLDER"] = orig_upload_folder
+

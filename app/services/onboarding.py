@@ -1,6 +1,8 @@
 """Company onboarding, document uploads, platform review, and one-time information responses."""
+import errno
 import hashlib
 import hmac
+import os
 import re
 import secrets
 from datetime import timedelta
@@ -96,14 +98,34 @@ ALLOWED_IMAGE_FORMATS = {
 ALLOWED_UPLOAD_FORMATS = ALLOWED_DOCUMENT_FORMATS
 
 
-def upload_root() -> Path:
+def _is_vercel_readonly_target(root: Path, resolved: Path) -> bool:
+    """Return True when targeting Vercel's read-only deployment bundle or unconfigured instance path."""
+    if os.environ.get("VERCEL") or os.environ.get("VERCEL_ENV"):
+        configured = (current_app.config.get("UPLOAD_FOLDER") or "").strip()
+        if not configured:
+            return True
+    for candidate in (root, resolved):
+        posix = candidate.as_posix()
+        if posix == "/var/task" or posix.startswith("/var/task/") or "/var/task/" in posix:
+            return True
+    return False
+
+
+def upload_root(*, create: bool = False) -> Path:
     configured = current_app.config.get("UPLOAD_FOLDER")
     root = Path(configured) if configured else Path(current_app.instance_path) / "uploads"
     static_root = Path(current_app.static_folder).resolve()
     resolved = root.resolve()
     if resolved == static_root or static_root in resolved.parents:
         raise RuntimeError("Upload directory must never reside inside static/.")
-    resolved.mkdir(parents=True, exist_ok=True)
+    if create:
+        if _is_vercel_readonly_target(root, resolved):
+            raise OSError(
+                errno.EROFS,
+                "Upload storage directory cannot be created inside Vercel's read-only filesystem.",
+                str(resolved),
+            )
+        resolved.mkdir(parents=True, exist_ok=True)
     return resolved
 
 
@@ -152,8 +174,11 @@ def validate_and_store_upload(
 
     stored_name = f"{secrets.token_hex(24)}{ext}"
     digest = hashlib.sha256(data).hexdigest()
-    dest = upload_root() / stored_name
-    dest.write_bytes(data)
+    try:
+        dest = upload_root(create=True) / stored_name
+        dest.write_bytes(data)
+    except OSError:
+        return None, "File uploads are unavailable because storage is read-only or not writable."
     return {
         "original_filename": original,
         "stored_name": stored_name,
@@ -164,24 +189,32 @@ def validate_and_store_upload(
 
 
 def remove_upload_file(stored_name: str | None) -> None:
-    if not stored_name:
+    if not stored_name or "/" in stored_name or "\\" in stored_name or ".." in stored_name:
         return
     try:
-        path = (upload_root() / stored_name).resolve()
-        if path.is_relative_to(upload_root()) and path.is_file():
+        root = upload_root(create=False)
+        if not root.is_dir():
+            return
+        path = (root / stored_name).resolve()
+        if path.is_relative_to(root) and path.is_file():
             path.unlink()
     except OSError:
         pass
 
 
 def resolve_stored_file(stored_name: str | None) -> Path | None:
-    if not stored_name or "/" in stored_name or "\\" in stored_name:
+    if not stored_name or "/" in stored_name or "\\" in stored_name or ".." in stored_name:
         return None
-    root = upload_root()
-    candidate = (root / stored_name).resolve()
-    if not candidate.is_relative_to(root) or not candidate.is_file():
+    try:
+        root = upload_root(create=False)
+        if not root.is_dir():
+            return None
+        candidate = (root / stored_name).resolve()
+        if not candidate.is_relative_to(root) or not candidate.is_file():
+            return None
+        return candidate
+    except OSError:
         return None
-    return candidate
 
 
 def resolve_document_file(doc: ApplicationDocument) -> Path | None:

@@ -1,4 +1,5 @@
 """Stage 7A recruitment service: vacancies, applications, private CV validation/storage, messages, and retention."""
+import errno
 import hashlib
 import io
 import secrets
@@ -83,14 +84,21 @@ def _require_recruitment_staff(staff_user: StaffUser, company: Company) -> None:
         raise PermissionError("Recruitment permission is required.")
 
 
-def cv_upload_root() -> Path:
+def cv_upload_root(*, create: bool = False) -> Path:
     """Private directory `<upload_root>/cvs` kept strictly outside `static/`."""
-    base = onboarding.upload_root()
+    base = onboarding.upload_root(create=create)
     static_root = Path(current_app.static_folder).resolve()
     cvs_root = (base / "cvs").resolve()
     if cvs_root == static_root or static_root in cvs_root.parents:
         raise RuntimeError("CV upload directory must never reside inside static/.")
-    cvs_root.mkdir(parents=True, exist_ok=True)
+    if create:
+        if onboarding._is_vercel_readonly_target(base / "cvs", cvs_root):
+            raise OSError(
+                errno.EROFS,
+                "CV upload directory cannot be created inside Vercel's read-only filesystem.",
+                str(cvs_root),
+            )
+        cvs_root.mkdir(parents=True, exist_ok=True)
     return cvs_root
 
 
@@ -151,8 +159,11 @@ def validate_and_store_cv(file_storage) -> tuple[dict | None, str | None]:
 
     stored_name = f"{secrets.token_hex(24)}{ext}"
     digest = hashlib.sha256(data).hexdigest()
-    dest = cv_upload_root() / stored_name
-    dest.write_bytes(data)
+    try:
+        dest = cv_upload_root(create=True) / stored_name
+        dest.write_bytes(data)
+    except OSError:
+        return None, "CV uploads are unavailable because storage is read-only or not writable."
     return {
         "original_filename": original,
         "stored_name": stored_name,
@@ -166,7 +177,9 @@ def remove_cv_file(stored_name: str | None) -> None:
     if not stored_name or "/" in stored_name or "\\" in stored_name or ".." in stored_name:
         return
     try:
-        root = cv_upload_root()
+        root = cv_upload_root(create=False)
+        if not root.is_dir():
+            return
         candidate = (root / stored_name).resolve()
         if candidate.is_relative_to(root) and candidate.is_file():
             candidate.unlink()
@@ -181,11 +194,16 @@ def resolve_cv_file(cv_file: JobApplicationFile | None) -> Path | None:
     name = cv_file.stored_name or ""
     if not name or "/" in name or "\\" in name or ".." in name:
         return None
-    root = cv_upload_root()
-    candidate = (root / name).resolve()
-    if not candidate.is_relative_to(root) or not candidate.is_file():
+    try:
+        root = cv_upload_root(create=False)
+        if not root.is_dir():
+            return None
+        candidate = (root / name).resolve()
+        if not candidate.is_relative_to(root) or not candidate.is_file():
+            return None
+        return candidate
+    except OSError:
         return None
-    return candidate
 
 
 def _active_approved_companies() -> list[Company]:
@@ -1720,7 +1738,9 @@ def purge_expired_cvs(*, now_utc: datetime | None = None) -> int:
                     continue
 
                 try:
-                    root = cv_upload_root().resolve()
+                    root = cv_upload_root(create=False).resolve()
+                    if not root.is_dir():
+                        continue
                     candidate = (root / stored_name).resolve()
 
                     if not candidate.is_relative_to(root):
